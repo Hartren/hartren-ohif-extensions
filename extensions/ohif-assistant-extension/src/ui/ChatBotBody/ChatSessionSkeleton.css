@@ -1,0 +1,96 @@
+.rcb-session-skeleton {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px 8px 8px;
+	width: 100%;
+}
+
+.rcb-session-skeleton-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.rcb-session-skeleton-row--user {
+	justify-content: flex-end;
+}
+
+.rcb-session-skeleton-row--bot {
+	justify-content: flex-start;
+}
+
+.rcb-session-skeleton-avatar {
+	flex-shrink: 0;
+	width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	background: linear-gradient(
+		90deg,
+		rgba(255, 255, 255, 0.06) 25%,
+		rgba(255, 255, 255, 0.14) 50%,
+		rgba(255, 255, 255, 0.06) 75%
+	);
+	background-size: 200% 100%;
+	animation: rcb-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.rcb-session-skeleton-bubble {
+	height: 44px;
+	border-radius: 6px;
+	background-image: linear-gradient(
+		90deg,
+		rgba(255, 255, 255, 0.06) 25%,
+		rgba(255, 255, 255, 0.14) 50%,
+		rgba(255, 255, 255, 0.06) 75%
+	);
+	background-size: 200% 100%;
+	animation: rcb-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.rcb-session-skeleton-row--user .rcb-session-skeleton-bubble {
+	background-image: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--rpt-gold) 15%, transparent) 25%,
+		color-mix(in srgb, var(--rpt-gold) 35%, transparent) 50%,
+		color-mix(in srgb, var(--rpt-gold) 15%, transparent) 75%
+	);
+}
+
+.rcb-session-skeleton-row--bot .rcb-session-skeleton-bubble {
+	background-image: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--rpt-bubble) 20%, transparent) 25%,
+		color-mix(in srgb, var(--rpt-bubble) 40%, transparent) 50%,
+		color-mix(in srgb, var(--rpt-bubble) 20%, transparent) 75%
+	);
+}
+
+.rcb-session-skeleton-row:nth-child(2) .rcb-session-skeleton-bubble,
+.rcb-session-skeleton-row:nth-child(2) .rcb-session-skeleton-avatar {
+	animation-delay: 0.15s;
+}
+
+.rcb-session-skeleton-row:nth-child(3) .rcb-session-skeleton-bubble,
+.rcb-session-skeleton-row:nth-child(3) .rcb-session-skeleton-avatar {
+	animation-delay: 0.3s;
+}
+
+.rcb-session-skeleton-row:nth-child(4) .rcb-session-skeleton-bubble,
+.rcb-session-skeleton-row:nth-child(4) .rcb-session-skeleton-avatar {
+	animation-delay: 0.45s;
+}
+
+.rcb-session-skeleton-row:nth-child(5) .rcb-session-skeleton-bubble,
+.rcb-session-skeleton-row:nth-child(5) .rcb-session-skeleton-avatar {
+	animation-delay: 0.6s;
+}
+
+@keyframes rcb-skeleton-shimmer {
+	0% {
+		background-position: 200% 0;
+	}
+	100% {
+		background-position: -200% 0;
+	}
+}

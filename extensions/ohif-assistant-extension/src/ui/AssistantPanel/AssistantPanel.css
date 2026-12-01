@@ -1,0 +1,11 @@
+img.rcw-close-launcher {
+    margin: auto;
+}
+
+img.rcw-open-launcher {
+    margin: auto;
+}
+
+.assistant-chatbot {
+    height: calc(100% - 38px);
+}

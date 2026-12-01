@@ -1,0 +1,105 @@
+/**
+ * Shapes shared by the reporting code. They mirror what the Hartren API sends and expects:
+ * report items (`StructuredReportItem`), templates (`StructuredReportTemplate`) and the suggestions
+ * returned by `ProcessTemplateByData`.
+ */
+
+export interface ReportItem {
+  itemID: string;
+  /** `Finding`, `Impression`, `Recommendation`, `Technique`, `ClinicalInfo`, `Image`, ... */
+  itemType: string;
+  itemText: string;
+  organ?: string;
+  /**
+   * Key image identity (`s:<series>|i:<instance>` with an optional `|f:<frame>` and `auto:` prefix).
+   * Already a field on the Hartren API's report image. Never a DICOM UID.
+   */
+  imageId?: string;
+  [extra: string]: unknown;
+}
+
+export interface TemplateField {
+  /** Unique per field once the template is normalised; used as `data-field-name` in the editor. */
+  name: string;
+  displayName?: string;
+  /** HTML of the field. AI fields carry `data-field-type="GENERATIVE"`. */
+  template: string;
+  mergeField?: boolean;
+  /** Set when the radiologist changed the field in the editor. */
+  edited?: boolean;
+  [extra: string]: unknown;
+}
+
+export interface TemplateSection {
+  sectionName: string;
+  displayName?: string;
+  /** `0` = single line (label and value side by side). */
+  sectionType?: number | string;
+  includeInreport?: boolean;
+  fields: TemplateField[];
+  [extra: string]: unknown;
+}
+
+export interface ReportTemplate {
+  templateId: string;
+  name: string;
+  templateType?: string;
+  status?: string;
+  selected?: boolean;
+  /** "tenant" for organization (org) templates, "user" (or missing) for personal ones. */
+  owner?: string;
+  sections: TemplateSection[];
+  [extra: string]: unknown;
+}
+
+/** One suggestion returned by the API. `xpath: null` marks findings that fit no field.
+ * Extra properties (for example a future orphan `reason`) are ignored by applyResults. */
+export interface GenerateReportResult {
+  xpath: string | null;
+  value: string | null;
+  itemIds: string[] | null;
+  contentType: string | null;
+  [extra: string]: unknown;
+}
+
+export interface ReportSession {
+  sessionId: string;
+  reportId?: string | null;
+}
+
+export interface Report {
+  reportID?: string;
+  items: ReportItem[];
+  /** The template the saved letter was written in. */
+  templateId?: string;
+  /** The saved letter, as the server stored (and sanitised) it. Empty until a letter was saved. */
+  letterHtml?: string;
+  /** `Draft`, `Preliminary` or `Signed`. Empty until a letter was saved. */
+  letterStatus?: string;
+  /** UTC time of the last letter save. */
+  letterUpdatedAt?: string;
+  [extra: string]: unknown;
+}
+
+export type StaleReason = 'data' | 'rendered' | 'template' | 'loaded' | 'reset';
+
+export interface StaleChange {
+  isStale: boolean;
+  reason: StaleReason;
+}
+
+/** What went wrong with a request, ready to show in a dialog. */
+export interface RenderFailure {
+  title: string;
+  messages: string[];
+}
+
+/** Result of writing the suggestions into the editor. */
+export interface ApplyOutcome {
+  /** Suggestions written into the document. */
+  applied: number;
+  /** Suggestions whose target element does not exist in the document. */
+  missing: number;
+  /** Item ids of findings that fit no AI field and could not be placed anywhere. */
+  unplacedItemIds: string[];
+}

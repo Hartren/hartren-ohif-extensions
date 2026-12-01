@@ -1,0 +1,373 @@
+import { camelizeKeys } from '../utils/camelizeKeys';
+import type { LetterAction } from '../letter';
+import { priorReportErrorFor } from '../priorReport';
+import type { ExtractedText } from '../priorReport';
+import type { GenerateReportResult, Report, ReportItem, ReportTemplate } from '../types';
+import type { TemplateDefaults } from '../template/templateOwner';
+import { ReportApiError } from './ReportApiError';
+import { isSavedTemplateResponse, savedTemplateOwner, templateRequestId } from '../template/templateOwner';
+
+export interface ReportApiClientOptions {
+  /** Base URL of the API, e.g. `https://host/api`. Read on every call so a config change is picked up. */
+  baseUrl: () => string;
+  /** Returns a bearer token. Called again once after a `401`, so it should re-resolve rather than cache. */
+  getAccessToken: () => Promise<string | null | undefined>;
+  fetchImpl?: typeof fetch;
+  /** Normal calls. Default 30 s. */
+  requestTimeoutMs?: number;
+  /** The render call waits for the model. Default 3 min. */
+  renderTimeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_RENDER_TIMEOUT_MS = 180_000;
+
+const query = (params: Record<string, string>) => new URLSearchParams(params).toString();
+
+/**
+ * The calls the Reporting panel makes to the Hartren API.
+ *
+ * Every failure is thrown as a {@link ReportApiError} (non-2xx, unreachable, timed out, unexpected
+ * answer). Nothing here swallows an error or returns a failed answer as if it were data.
+ */
+export class ReportApiClient {
+  private readonly fetchImpl: typeof fetch;
+  private readonly requestTimeoutMs: number;
+  private readonly renderTimeoutMs: number;
+
+  constructor(private readonly options: ReportApiClientOptions) {
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.renderTimeoutMs = options.renderTimeoutMs ?? DEFAULT_RENDER_TIMEOUT_MS;
+  }
+
+  // ---- report -------------------------------------------------------------------------------
+
+  async getReport(session: string, reportId: string): Promise<Report> {
+    const response = await this.send(
+      `/StructuredReport?${query({ session, structuredReportId: reportId })}`,
+      { method: 'GET' }
+    );
+    return this.toReport(await this.readJson(response));
+  }
+
+  /** Creates an empty report. Only used when the session has no report yet. */
+  async createReport(session: string): Promise<Report> {
+    const response = await this.send(`/StructuredReport?${query({ session })}`, {
+      method: 'POST',
+      body: JSON.stringify({ items: [] }),
+    });
+    return this.toReport(await this.readJson(response));
+  }
+
+  // ---- the letter ---------------------------------------------------------------------------
+
+  /**
+   * Saves the letter with a status: `SaveDraft`, `Prelim` or `Sign`. The answer is the report as the
+   * server stored it, so `letterHtml` is the sanitised text with the status line it added, and
+   * `letterStatus` / `letterUpdatedAt` are the server's.
+   *
+   * A signed report refuses every later save with a 409, and a letter over the size limit with a 413.
+   */
+  async saveLetter(
+    session: string,
+    reportId: string,
+    action: LetterAction,
+    letter: { letterHtml: string; templateId?: string }
+  ): Promise<Report> {
+    const response = await this.send(`/StructuredReport/${action}?${query({ session })}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        structuredReportId: reportId,
+        letterHtml: letter.letterHtml,
+        ...(letter.templateId ? { templateId: letter.templateId } : {}),
+      }),
+    });
+    return this.toReport(await this.readJson(response));
+  }
+
+  // ---- templates and user data -------------------------------------------------------------
+
+  async listTemplates(): Promise<ReportTemplate[]> {
+    const response = await this.send('/StructuredReportTemplate', { method: 'GET' });
+    const data = await this.readJson(response);
+    if (!Array.isArray(data)) {
+      throw this.unexpected('The template list has an unexpected format.');
+    }
+    return data as ReportTemplate[];
+  }
+
+  /**
+   * One template by id, including DRAFT and RETIRED, so a saved report can reopen the template it was written
+   * in when that template is not in the list (GET /StructuredReportTemplate/{uid}).
+   * The route takes the bare uid; `owner` says which one ("{userId}/{uid}" is personal, a bare id is the org's).
+   * Returns null on 404 and when another template came back (its templateId is not the saved id: the server
+   * resolves personal first). Other failures are thrown.
+   */
+  async getTemplate(templateId: string): Promise<ReportTemplate | null> {
+    const id = templateRequestId(templateId);
+    if (!id) return null;
+    const owner = savedTemplateOwner(templateId);
+    try {
+      const response = await this.send(`/StructuredReportTemplate/${encodeURIComponent(id)}?owner=${owner}`, { method: 'GET' });
+      const data = await this.readJson(response);
+      if (!data || typeof data !== 'object') {
+        throw this.unexpected('The template has an unexpected format.');
+      }
+      if (!isSavedTemplateResponse(data, templateId)) {
+        return null;
+      }
+      return data as ReportTemplate;
+    } catch (error) {
+      if (error instanceof ReportApiError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  // ---- template defaults (/api/TemplateDefaults) -------------------------------------------
+  // The tenant and the user come from the token; nothing here sends them.
+
+  /** The organization default, the user's own default (null = inherit), the effective one and a one-time notice. */
+  async getTemplateDefaults(): Promise<TemplateDefaults> {
+    const response = await this.send('/TemplateDefaults', { method: 'GET' });
+    return this.toDefaults(await this.readJson(response));
+  }
+
+  // A personal default is set in Template Builder (PUT/DELETE /TemplateDefaults/user), not here.
+
+  /** The one-time fallback notice was shown: do not show it again. */
+  async acknowledgeTemplateNotice(key: string): Promise<TemplateDefaults> {
+    const response = await this.send('/TemplateDefaults/notice/acknowledge', {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+    });
+    return this.toDefaults(await this.readJson(response));
+  }
+
+  /** Values for `{{U:...}}` placeholders. */
+  async getUserData(): Promise<Record<string, unknown>> {
+    const response = await this.send('/userData/', { method: 'GET' });
+    const data = await this.readJson(response);
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  }
+
+  // ---- report items -------------------------------------------------------------------------
+
+  async createItem(
+    session: string,
+    reportId: string,
+    item: { itemType: string; itemText: string; organ?: string; imageId?: string }
+  ): Promise<ReportItem> {
+    const { organ, imageId, ...rest } = item;
+    const body: Record<string, unknown> = { ...rest };
+    if (organ !== undefined) {
+      body.Organ = organ;
+    }
+    if (imageId !== undefined) {
+      body.imageId = imageId;
+    }
+    const response = await this.send(
+      `/StructuredReport/StructuredReportItem?${query({ session, structuredReportId: reportId })}`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+    return this.toItem(await this.readJson(response));
+  }
+
+  async updateItem(session: string, reportId: string, item: Partial<ReportItem> & { itemID: string }): Promise<ReportItem> {
+    const response = await this.send(
+      `/StructuredReport/StructuredReportItem?${query({ session, structuredReportId: reportId })}`,
+      { method: 'PATCH', body: JSON.stringify(item) }
+    );
+    return this.toItem(await this.readJson(response));
+  }
+
+  async deleteItem(session: string, reportId: string, itemId: string): Promise<void> {
+    await this.send(
+      `/StructuredReport/StructuredReportItem?${query({
+        session,
+        structuredReportId: reportId,
+        reportItemId: itemId,
+      })}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  /** The report expert's answer about the saved letter. Allowed after Sign. */
+  async askReportExpert(session: string, reportId: string, question: string): Promise<string> {
+    const response = await this.send(
+      `/StructuredReport/AskReportExpert?${query({ session, structuredReportId: reportId })}`,
+      { method: 'POST', body: JSON.stringify({ question }) }
+    );
+    const data = await this.readJson(response);
+    const answer = data?.answer ?? data?.Answer;
+    if (typeof answer !== 'string') {
+      throw this.unexpected('The report expert did not answer.');
+    }
+    return answer;
+  }
+
+  /** The bytes of a stored image item. The address in the item's text needs the bearer token. */
+  async fetchImage(session: string, reportId: string, itemId: string): Promise<Blob> {
+    const response = await this.send(
+      `/StructuredReport/Image?${query({ session, structuredReportId: reportId, itemId })}`,
+      { method: 'GET' }
+    );
+    return response.blob();
+  }
+
+  // ---- documents ----------------------------------------------------------------------------
+
+  /**
+   * The text of a PDF (`POST /Document/ExtractText`). Nothing is stored by the server. A failure the
+   * server explains (scanned PDF, password, too large, ...) is thrown as a {@link PriorReportError}.
+   */
+  async extractText(file: Blob & { name?: string }): Promise<ExtractedText> {
+    const form = new FormData();
+    form.append('file', file, file.name || 'document.pdf');
+    try {
+      const response = await this.send('/Document/ExtractText', { method: 'POST', body: form });
+      const data = await this.readJson(response);
+      return {
+        text: typeof data?.text === 'string' ? data.text : '',
+        pageCount: typeof data?.pageCount === 'number' ? data.pageCount : undefined,
+        truncated: data?.truncated === true,
+      };
+    } catch (error) {
+      // A 401 stays a sign-in problem; the network errors keep their own message.
+      if (error instanceof ReportApiError && error.status !== undefined && error.status !== 401) {
+        throw priorReportErrorFor(error.status, error.code);
+      }
+      throw error;
+    }
+  }
+
+  // ---- generate -----------------------------------------------------------------------------
+
+  /** `ProcessTemplateByData`: the whole template in, one suggestion per AI field out. */
+  async render(
+    session: string,
+    reportId: string,
+    template: ReportTemplate,
+    signal?: AbortSignal
+  ): Promise<GenerateReportResult[]> {
+    const response = await this.send(
+      `/StructuredReport/ProcessTemplateByData?${query({ session, structuredReportId: reportId })}`,
+      { method: 'POST', body: JSON.stringify(template), signal },
+      this.renderTimeoutMs
+    );
+    const data = await this.readJson(response);
+    if (!Array.isArray(data)) {
+      throw this.unexpected('The server answered with an unexpected format.');
+    }
+    return data as GenerateReportResult[];
+  }
+
+  // ---- recorder -----------------------------------------------------------------------------
+
+  async startRecording(session: string, reportId: string): Promise<void> {
+    await this.send(`/StructuredReportRecorder/StartRecording/?${query({ session, structuredReportId: reportId })}`, {
+      method: 'GET',
+    });
+  }
+
+  async stopRecording(session: string, reportId: string): Promise<void> {
+    await this.send(`/StructuredReportRecorder/StopRecording/?${query({ session, structuredReportId: reportId })}`, {
+      method: 'GET',
+    });
+  }
+
+  // ---- plumbing -----------------------------------------------------------------------------
+
+  /**
+   * One request with the bearer token. A `401` asks for a token once more and retries once; any
+   * non-2xx answer after that is thrown. Unreachable and timed-out requests are thrown too.
+   */
+  private async send(
+    path: string,
+    init: RequestInit & { signal?: AbortSignal },
+    timeoutMs: number = this.requestTimeoutMs
+  ): Promise<Response> {
+    const url = `${this.options.baseUrl().replace(/\/+$/, '')}${path}`;
+
+    const attempt = async (): Promise<Response> => {
+      const token = await this.options.getAccessToken();
+      if (init.signal?.aborted) {
+        // cancelled while the token was being resolved: do not start the request
+        throw new DOMException('The request was cancelled.', 'AbortError');
+      }
+      const headers = new Headers(init.headers);
+      // A JSON body gets its type here; a file upload (FormData) must not, or the boundary is lost.
+      if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+
+      const timeout = new AbortController();
+      const timer = setTimeout(() => timeout.abort(), timeoutMs);
+      const onCallerAbort = () => timeout.abort();
+      init.signal?.addEventListener('abort', onCallerAbort);
+
+      try {
+        return await this.fetchImpl(url, { ...init, headers, signal: timeout.signal });
+      } catch (error) {
+        if (init.signal?.aborted) {
+          throw error;
+        }
+        if (timeout.signal.aborted) {
+          throw ReportApiError.timedOut();
+        }
+        throw ReportApiError.unreachable();
+      } finally {
+        clearTimeout(timer);
+        init.signal?.removeEventListener('abort', onCallerAbort);
+      }
+    };
+
+    let response = await attempt();
+    if (response.status === 401) {
+      response = await attempt();
+    }
+    if (!response.ok) {
+      throw await ReportApiError.fromResponse(response);
+    }
+    return response;
+  }
+
+  private async readJson(response: Response): Promise<any> {
+    try {
+      return await response.json();
+    } catch {
+      throw this.unexpected('The server answered with something that is not JSON.');
+    }
+  }
+
+  private unexpected(message: string): ReportApiError {
+    return new ReportApiError(message, undefined, 'Something went wrong', [message]);
+  }
+
+  private toDefaults(raw: any): TemplateDefaults {
+    const defaults = camelizeKeys<TemplateDefaults>(raw);
+    if (!defaults || typeof defaults !== 'object') {
+      throw this.unexpected('The template defaults have an unexpected format.');
+    }
+    return defaults;
+  }
+
+  private toItem(raw: any): ReportItem {
+    const item = camelizeKeys<ReportItem>(raw);
+    if (!item || typeof item !== 'object' || !item.itemID) {
+      throw this.unexpected('The server did not return the saved item.');
+    }
+    return item;
+  }
+
+  private toReport(raw: any): Report {
+    const report = camelizeKeys<Report>(raw) ?? ({} as Report);
+    report.items = Array.isArray(report.items) ? report.items : [];
+    return report;
+  }
+}

@@ -1,0 +1,37 @@
+.htrn-popup-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.htrn-popup-signin-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.htrn-popup-signin-hint {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.8;
+  max-width: 280px;
+}
+
+.htrn-popup-signin-button {
+  margin-top: 8px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.htrn-popup-signin-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

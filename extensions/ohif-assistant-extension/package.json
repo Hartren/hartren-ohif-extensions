@@ -1,0 +1,55 @@
+{
+  "name": "@hartren/ohif-assistant-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Assistant extension for the OHIF viewer: dictation, typed messages, audio upload and spoken replies for radiology reporting.",
+  "author": "Hartren LLC",
+  "license": "MIT",
+  "homepage": "https://www.hartren.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hartren/hartren-ohif-extensions.git",
+    "directory": "extensions/ohif-assistant-extension"
+  },
+  "keywords": [
+    "ohif",
+    "ohif-extension",
+    "hartren",
+    "assistant",
+    "radiology"
+  ],
+  "main": "dist/umd/ohif-assistant-extension/index.umd.js",
+  "module": "src/index.tsx",
+  "files": [
+    "dist/**",
+    "public/**",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@cornerstonejs/core": "^5.0.0",
+    "@ohif/core": "workspace:*",
+    "@ohif/extension-cornerstone": "workspace:*",
+    "@ohif/extension-default": "workspace:*",
+    "@ohif/i18n": "workspace:*",
+    "@ohif/ui": "workspace:*",
+    "@ohif/ui-next": "workspace:*",
+    "prop-types": "^15.6.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-i18next": "^12.2.2",
+    "react-router": "^6.8.1",
+    "react-router-dom": "^6.8.1"
+  },
+  "dependencies": {
+    "@babel/runtime": "^7.20.13",
+    "@hartren/assistant-js": "3.0.0",
+    "@hartren/auth": "0.3.1",
+    "buffer": "^6.0.3"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3"
+  }
+}

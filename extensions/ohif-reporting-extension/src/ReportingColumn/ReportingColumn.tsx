@@ -1,0 +1,889 @@
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { signInPrompt, useViewerAuthStatus } from './viewerAuth';
+import TenantPicker from './TenantPicker';
+import { getPopupViewerAuth } from '../../../ohif-assistant-extension/src/utils/popupSignIn';
+import { popupSignInView, waitsForPopupSignIn } from './popupSignInView';
+import { useReportingState } from '../hooks/useReportingState';
+import {
+  exportReport,
+  issuePrelim,
+  notifyReporting,
+  openReporting,
+  retrySave,
+  signReport,
+  startNewReport,
+  updateReport,
+} from '../reportingActions';
+import {
+  canGenerate,
+  canPrelim,
+  canSign,
+  isSigned,
+  signBlockedMessage,
+} from '../services/ReportingStateService/reportingState';
+import { ReportingMark, ExpandIcon, DockIcon, NewReportIcon, OpenChevronIcon } from './ReportingMark';
+import { blockEnterWhileCreating, useReportItemBusy } from './useReportItemBusy';
+import { currentImageSourceFromServices } from '../reporting/currentImage';
+import ReportContent from '../reporting/ui/ReportContent';
+import ConfirmDialog from '../reporting/ui/ConfirmDialog';
+import TemplateDropdown from '../reporting/ui/TemplateDropdown';
+import { formatLetterTime } from '../reporting/ui/ReportView';
+import '../reporting/ui/reporting.css';
+import './ReportingColumn.css';
+import { REPORT_PREVIEW_LABEL } from '../reporting/ui/labels';
+import { AUTO_GENERATE_KEY, WARN_HAND_EDITS_KEY, readSetting, writeSetting } from '../reporting/assistantEdits';
+import { REPORTING_EVENTS } from '../reporting/service/events';
+import type { RequiredFieldAction, RequiredFieldCheck } from '../reporting/service/ReportingDataService';
+import { requiredFieldMessage } from '../reporting/template/omitEmptyOptional';
+import { CopyIcon, FileDownIcon, PrinterIcon } from '../reporting/ui/menuIcons';
+
+/**
+ * Report preview's Auto-generate option and the hand-edit warning's checkbox. Same as
+ * the standalone report editor. The warning's on/off choice is made only on the warning popup.
+ */
+export const AUTO_GENERATE_LABEL = 'Auto-generate';
+export const DONT_SHOW_AGAIN_LABEL = 'Do not show this again';
+
+type Dialog = 'generate' | 'prelim' | 'sign' | 'newReport' | null;
+
+/**
+ * The Download menu: a PDF file, an HTML file, the browser's print dialog, or Copy. Each item has
+ * its icon, and Copy is called Copy, as in the standalone report editor's menu.
+ */
+export const DOWNLOADS = [
+  { kind: 'pdf', label: 'PDF', Icon: FileDownIcon },
+  { kind: 'html', label: 'HTML', Icon: FileDownIcon },
+  { kind: 'print', label: 'Print', Icon: PrinterIcon },
+  { kind: 'copy', label: 'Copy', Icon: CopyIcon },
+] as const;
+
+export type DownloadKind = (typeof DOWNLOADS)[number]['kind'];
+
+/** The open Download menu. Picking an item closes it first (the caller's onPick does both). */
+export function DownloadMenu({ onPick }: { onPick: (kind: DownloadKind) => void }) {
+  return (
+    <div className="rpt-export-menu" role="menu">
+      {DOWNLOADS.map(({ kind, label, Icon }) => (
+        <button key={kind} type="button" role="menuitem" data-kind={kind} onClick={() => onPick(kind)}>
+          <Icon />
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const STATUS_LABEL = { draft: 'Draft', preliminary: 'Preliminary', signed: 'Signed' } as const;
+
+/**
+ * The required fields still empty, in the Prelim and Sign dialogs. Each name closes the dialog
+ * and puts the cursor in that field. Same words as the standalone report editor.
+ */
+export function RequiredFieldsNotice({
+  check,
+  action,
+  onJump,
+}: {
+  check: RequiredFieldCheck | null;
+  action: RequiredFieldAction;
+  onJump: (field: Element) => void;
+}) {
+  if (!check || check.missing.length === 0) {
+    return null;
+  }
+  return (
+    <div className="rpt-required-warning" role="alert" data-testid="required-fields-warning">
+      <p>{requiredFieldMessage(check, action)}</p>
+      <ul>
+        {check.missing.map(({ label, field }) => (
+          <li key={label}>
+            <button type="button" className="rpt-field-jump" onClick={() => onJump(field)}>
+              {label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The New report question, asked only when the report on screen has changes not saved yet. */
+export const NEW_REPORT_UNSAVED_BODY =
+  'This report has changes that are not saved yet. They are saved to this report first; then a new report opens for this study.';
+
+/** Shown when captured data is newer than the letter, until the next successful Generate. */
+export const PREVIEW_STALE_HINT = 'New dictation not yet in report. Press Generate.';
+
+/** A small, non-blocking hint next to Generate when the preview is out of date. */
+export function PreviewStaleHint({ show }: { show: boolean }) {
+  if (!show) {
+    return null;
+  }
+  return (
+    <p className="rpt-stale-hint" role="status" data-cy="preview-stale-hint">
+      {PREVIEW_STALE_HINT}
+    </p>
+  );
+}
+
+/** The tooltip on Generate while the preview has manual edits. */
+export const GENERATE_OVERWRITE_TIP = 'Manual preview edits may get overwritten.';
+
+/** The small warning mark on Generate while the preview has manual edits. */
+function WarnIcon() {
+  return (
+    <svg className="rpt-generate-warn" data-cy="generate-warn" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.2 14.3 13.2H1.7Z" />
+      <path d="M8 6.5v3" />
+      <path d="M8 11.4h.01" />
+    </svg>
+  );
+}
+
+/** Generate's mark, as in the standalone report editor: the one gold action of the panel. */
+function SparkleIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="currentColor">
+      <path d="M8 1.5 9.3 5.6a1.6 1.6 0 0 0 1.1 1.1L14.5 8l-4.1 1.3a1.6 1.6 0 0 0-1.1 1.1L8 14.5l-1.3-4.1a1.6 1.6 0 0 0-1.1-1.1L1.5 8l4.1-1.3a1.6 1.6 0 0 0 1.1-1.1Z" />
+    </svg>
+  );
+}
+
+/**
+ * Generate / Update. While the preview has manual edits it carries a small warning mark, with a
+ * tooltip on hover and keyboard focus (also read by screen readers through aria-describedby).
+ */
+export function GenerateButton({
+  label,
+  emphasis,
+  warn,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  emphasis: boolean;
+  warn: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const tipId = useId();
+  return (
+    <span className="rpt-generate-wrap">
+      <button
+        type="button"
+        className="rpt-outline-button rpt-generate"
+        data-emphasis={emphasis ? 'true' : undefined}
+        onClick={onClick}
+        disabled={disabled}
+        aria-describedby={warn ? tipId : undefined}
+      >
+        <SparkleIcon />
+        <span>{label}</span>
+        {warn && <WarnIcon />}
+      </button>
+      {warn && (
+        <span className="rpt-generate-tip" role="tooltip" id={tipId}>
+          {GENERATE_OVERWRITE_TIP}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Where the letter stands with the server. There is no Save button: the letter saves itself after
+ * Generate and after every change, and this says so. A failed save stays here, in red, with Try again,
+ * until a save succeeds.
+ */
+/**
+ * The header's save state. Saving… and Saved change with every pause in typing, so they are not
+ * announced; a failure is, and so is the Saved that ends it.
+ */
+export function SaveStatus({ state, onRetry }) {
+  const signed = isSigned(state);
+  const failed = !signed && state.autosave === 'failed';
+  const wasFailed = useRef(false);
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    if (failed) {
+      wasFailed.current = true;
+      setAnnouncement('The report could not be saved.');
+    } else if (wasFailed.current && state.autosave === 'saved') {
+      wasFailed.current = false;
+      setAnnouncement('The report is saved.');
+    } else if (signed) {
+      wasFailed.current = false;
+      setAnnouncement('');
+    }
+  }, [failed, signed, state.autosave]);
+
+  let shown = null;
+  if (failed) {
+    shown = (
+      <button
+        type="button"
+        className="rpt-save-status"
+        data-state="failed"
+        onClick={onRetry}
+        title="The report could not be saved. Click to try again."
+      >
+        Not saved · Try again
+      </button>
+    );
+  } else if (!signed && (state.autosave === 'pending' || state.autosave === 'saving')) {
+    shown = (
+      <span className="rpt-save-status" data-state="saving">
+        Saving…
+      </span>
+    );
+  } else if (!signed && state.autosave === 'saved') {
+    const at = formatLetterTime(state.letterUpdatedAt);
+    shown = (
+      <span className="rpt-save-status" data-state="saved" title={at ? `Saved ${at}` : undefined}>
+        Saved
+      </span>
+    );
+  }
+  return (
+    <>
+      {shown}
+      <span className="rpt-sr-only" role="status" aria-live="polite" data-cy="save-announcement">
+        {announcement}
+      </span>
+    </>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5.5a2.5 2.5 0 0 1 5 0V7" />
+    </svg>
+  );
+}
+
+export default function ReportingColumn({ servicesManager }) {
+  const { reportingStateService, reportingDataService, ohifAssistantService, assistantStateService } =
+    servicesManager.services;
+  const currentImage = useMemo(
+    () => currentImageSourceFromServices(servicesManager, reportingDataService),
+    [servicesManager, reportingDataService]
+  );
+
+  const state = useReportingState(reportingStateService);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  // The required-field check of the Prelim or Sign dialog that is open, read from the letter when it opens
+  //. REQUIRED_FIELD_POLICY decides per action: Sign blocks, Prelim warns.
+  const required = useMemo<RequiredFieldCheck | null>(
+    () => (dialog === 'prelim' || dialog === 'sign' ? reportingDataService.getRequiredFieldCheck?.(dialog) ?? null : null),
+    [dialog, reportingDataService]
+  );
+  // A field to jump to once the dialog has closed (it gives focus back to its opener first).
+  const pendingJumpRef = useRef<Element | null>(null);
+  const [acting, setActing] = useState(false);
+
+  // One data service serves every session; the binding in reportingActions points it at the active one.
+  const [sessionId, setSessionId] = useState<string | null>(() => ohifAssistantService.getSessionId());
+  const [sessionError, setSessionError] = useState<string | null>(() => ohifAssistantService.getSessionError?.() ?? null);
+  // Report data items are saved with a backend call: show it, and refuse a second Enter while one runs.
+  const { isCreating, isBusy } = useReportItemBusy(reportingDataService);
+
+  useEffect(() => {
+    const { unsubscribe } = assistantStateService.subscribe(
+      assistantStateService.EVENTS.ACTIVE_SESSION_CHANGED,
+      () => {
+        setSessionId(ohifAssistantService.getSessionId());
+        setSessionError(ohifAssistantService.getSessionError?.() ?? null);
+      }
+    );
+    return unsubscribe;
+  }, [assistantStateService, ohifAssistantService]);
+
+  // The Download menu closes on Escape and on a click anywhere else.
+  useEffect(() => {
+    if (!downloadOpen) {
+      return undefined;
+    }
+    const onPointer = (event: PointerEvent) => {
+      if (!exportRef.current?.contains(event.target as Node)) {
+        setDownloadOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDownloadOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [downloadOpen]);
+
+  // "Sign in with Hartren" (config.hartren): the panel waits for the sign-in, then starts the session.
+  const popupAuth = getPopupViewerAuth();
+  const awaitingPopupSignIn = waitsForPopupSignIn(popupAuth);
+
+  const notify = (type: 'success' | 'warning' | 'error', message: string) =>
+    notifyReporting(servicesManager, type, message);
+
+  // Terms of Use accepted on the website: check again here, then start Reporting.
+  const [checkingTerms, setCheckingTerms] = useState(false);
+  const continueAfterTerms = async () => {
+    setCheckingTerms(true);
+    const ready = await viewerAuth.recheckTerms();
+    setCheckingTerms(false);
+    if (ready) {
+      openReporting(servicesManager);
+    } else {
+      notify('warning', 'The Terms of Use are not accepted yet. Accept them on the Hartren website, then continue.');
+    }
+  };
+
+  const sessionReady = Boolean(sessionId);
+  // Opened directly and not signed in: say so, with a Sign in button, instead of "Starting" forever.
+  // The subscription stays live for the panel's lifetime on purpose, also once a session exists: a
+  // session that ends later (refresh refused) has to bring the prompt back without a reload.
+  const viewerAuth = useViewerAuthStatus();
+
+  // The first time the panel opens there may be no session yet (the chat panel may never have been opened).
+  // With the popup sign-in it starts once signed in, without a reload. While the viewer is not signed in
+  // (or a tenant or the Terms are still pending) openReporting starts nothing and the prompt shows; once
+  // the status changes, this runs again and starts the session.
+  useEffect(() => {
+    if (state.hasOpened && !sessionId && !awaitingPopupSignIn) {
+      openReporting(servicesManager);
+    }
+  }, [state.hasOpened, sessionId, servicesManager, awaitingPopupSignIn, viewerAuth.status]);
+  const { prompt, signInLabel, signingIn: popupSigningIn } = popupSignInView(
+    sessionReady ? null : signInPrompt(viewerAuth.status, viewerAuth.lastError, Boolean(sessionError)),
+    viewerAuth.lastError,
+    popupAuth
+  );
+  const signed = isSigned(state);
+  // Typed in the preview since the last Generate, and Generate can still rebuild it: say so on the button.
+  const generateWarn = state.previewEdited && !signed && !state.updating;
+
+  // Saved in this browser, shared with the standalone report editor. Auto-generate is read again at each turn end.
+  const [autoGenerate, setAutoGenerateState] = useState(() => readSetting(AUTO_GENERATE_KEY, true));
+  const setAutoGenerate = (value: boolean) => {
+    writeSetting(AUTO_GENERATE_KEY, value);
+    setAutoGenerateState(value);
+  };
+  const setWarnHandEdits = (value: boolean) => writeSetting(WARN_HAND_EDITS_KEY, value);
+  // Auto-generate sits on the Report preview heading line, so it takes no row of its own.
+  const autoGenerateOption = sessionReady ? (
+    <label className="rpt-auto-generate">
+      <input
+        type="checkbox"
+        data-testid="auto-generate"
+        checked={autoGenerate}
+        onChange={event => setAutoGenerate(event.target.checked)}
+      />
+      <span>{AUTO_GENERATE_LABEL}</span>
+    </label>
+  ) : null;
+  // "Do not show this again" on the hand-edit warning: checked by default, applied when Generate is confirmed.
+  const dontShowAgainRef = useRef(true);
+
+  // An Assistant turn wants a regenerate over hand edits: the same warning first.
+  useEffect(() => {
+    const { unsubscribe } = reportingDataService.subscribe(REPORTING_EVENTS.GENERATE_CONFIRM_REQUESTED, () => {
+      dontShowAgainRef.current = true;
+      setDialog(current => current ?? 'generate');
+    });
+    return unsubscribe;
+  }, [reportingDataService]);
+
+  const onGenerate = () => {
+    // Generate may replace what was typed in the AI fields: ask first, every time the letter may hold
+    // hand-typed text (edited since the last Generate, saved or not, or a saved letter loaded back),
+    // unless the radiologist turned the warning off.
+    if (state.hasRendered && state.handEdited && readSetting(WARN_HAND_EDITS_KEY, true)) {
+      dontShowAgainRef.current = true;
+      setDialog('generate');
+      return;
+    }
+    updateReport(servicesManager);
+  };
+
+  const jumpToRequiredField = (field: Element) => {
+    pendingJumpRef.current = field;
+    reportingStateService.setView?.('reporting');
+    setDialog(null);
+  };
+  useEffect(() => {
+    if (dialog === null && pendingJumpRef.current) {
+      const field = pendingJumpRef.current;
+      pendingJumpRef.current = null;
+      reportingDataService.jumpToField?.(field);
+    }
+  }, [dialog, reportingDataService]);
+
+  // New report: asks first only when this report has changes that are not saved yet.
+  const [startingNew, setStartingNew] = useState(false);
+  const runNewReport = async () => {
+    setStartingNew(true);
+    try {
+      await startNewReport(servicesManager);
+    } finally {
+      setStartingNew(false);
+    }
+  };
+  const onNewReport = () => {
+    if (startingNew) {
+      return;
+    }
+    if (reportingDataService.hasUnsavedLetter?.()) {
+      setDialog('newReport');
+      return;
+    }
+    void runNewReport();
+  };
+
+  const onPrelim = () => {
+    if (canPrelim(state)) {
+      setDialog('prelim');
+    }
+  };
+
+  // Sign stays clickable when it is not allowed yet, to say what to do first.
+  const onSign = () => {
+    if (signed) {
+      return;
+    }
+    const blocked = signBlockedMessage(state);
+    if (blocked) {
+      notify('warning', blocked);
+      return;
+    }
+    setDialog('sign');
+  };
+
+  // The Assistant's signReport opens this same confirmation; it never signs.
+  // Re-checked here against the state on screen, so a report that changed meanwhile is not offered.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    const { unsubscribe } = reportingDataService.subscribe(REPORTING_EVENTS.SIGN_CONFIRM_REQUESTED, () => {
+      if (canSign(stateRef.current)) {
+        setDialog(current => current ?? 'sign');
+      }
+    });
+    return unsubscribe;
+  }, [reportingDataService]);
+
+  const confirm = async () => {
+    const action = dialog;
+    if (!action) {
+      return;
+    }
+    if ((action === 'prelim' || action === 'sign') && required?.blocked) {
+      return;
+    }
+    setActing(true);
+    try {
+      if (action === 'newReport') {
+        setDialog(null);
+        await runNewReport();
+      } else if (action === 'generate') {
+        if (dontShowAgainRef.current) {
+          setWarnHandEdits(false);
+        }
+        setDialog(null);
+        await updateReport(servicesManager);
+      } else if (action === 'prelim') {
+        await issuePrelim(servicesManager);
+        setDialog(null);
+      } else {
+        await signReport(servicesManager);
+        setDialog(null);
+      }
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const isRail = state.mode === 'rail';
+  const isExpanded = state.mode === 'expanded';
+  const studyLine = reportingDataService.getStudyLine?.() ?? '';
+  const statusLabel = STATUS_LABEL[state.status];
+  const signedAt = signed ? formatLetterTime(state.letterUpdatedAt) : '';
+
+  return (
+    <aside className="rpt-column" data-mode={state.mode} aria-label="Reporting">
+      {isRail && (
+        <button
+          type="button"
+          className="rpt-rail"
+          onClick={() => reportingStateService.open()}
+          aria-label={state.isStale ? 'Open Reporting (report is out of date)' : 'Open Reporting'}
+        >
+          <span className="rpt-rail-chevron">
+            <OpenChevronIcon />
+          </span>
+          <span className="rpt-rail-mark">
+            <ReportingMark size={20} />
+          </span>
+          <span className="rpt-rail-label">
+            Reporting{state.isStale && <span className="rpt-star">*</span>}
+          </span>
+        </button>
+      )}
+
+      {state.hasOpened && (
+        <div className="rpt-body" hidden={isRail}>
+          <header className="rpt-header">
+            <div className="rpt-title">
+              <span className="rpt-mark">
+                <ReportingMark size={28} />
+              </span>
+              <div className="rpt-title-text">
+                {/* No template subtitle: the template is shown (and changed) in the dropdown below. */}
+                <h2>Reporting</h2>
+                {studyLine && (
+                  <p className="rpt-study" title={studyLine}>
+                    {studyLine}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="rpt-header-actions">
+              <SaveStatus state={state} onRetry={() => retrySave(servicesManager)} />
+              <span
+                className={`rpt-status rpt-status-${state.status}`}
+                title={signed && signedAt ? `Signed ${signedAt}` : undefined}
+              >
+                {signed ? <LockIcon /> : <i className="rpt-status-dot" aria-hidden="true" />}
+                {statusLabel}
+              </span>
+              {/* New report for this study: small, beside Expand, never in the way. */}
+              <button
+                type="button"
+                className="rpt-icon-button rpt-new-report"
+                onClick={onNewReport}
+                disabled={!sessionReady || startingNew || state.updating || state.saving}
+                aria-label="Start a new report for this study"
+                title="New report"
+                data-testid="rpt-new-report"
+              >
+                <NewReportIcon />
+              </button>
+              {/* Expand ↔ Dock toggle */}
+              <button
+                type="button"
+                className="rpt-icon-button rpt-toggle"
+                onClick={() => (isExpanded ? reportingStateService.dock() : reportingStateService.expand())}
+                aria-label={isExpanded ? 'Dock Reporting beside the image' : 'Expand Reporting to full width'}
+                title={isExpanded ? 'Dock beside the image' : 'Expand to full width'}
+              >
+                {isExpanded ? <DockIcon /> : <ExpandIcon />}
+              </button>
+              {/* Collapse to rail */}
+              <button
+                type="button"
+                className="rpt-icon-button"
+                onClick={() => reportingStateService.collapse()}
+                aria-label="Collapse Reporting"
+                title="Collapse Reporting"
+              >
+                ×
+              </button>
+            </div>
+          </header>
+
+          {/* The template is chosen here, above both views, before anything is generated. */}
+          {sessionId && (
+            <div className="rpt-template">
+              <TemplateDropdown
+                key={sessionId}
+                service={reportingDataService}
+                disabled={state.updating || signed}
+              />
+            </div>
+          )}
+
+          {/* Expanded shows both views side by side (data left, report right), so the chips become column headings. */}
+          {isExpanded && (
+            <div className="rpt-split-heads">
+              <span className="rpt-split-head" aria-hidden="true">Report data</span>
+              <span className="rpt-split-head rpt-split-head--preview">
+                <span aria-hidden="true">
+                  {REPORT_PREVIEW_LABEL}
+                  {state.isStale && <span className="rpt-star">*</span>}
+                </span>
+                {autoGenerateOption}
+              </span>
+            </div>
+          )}
+
+          <div className="rpt-chips" role="tablist" aria-label="Report view" hidden={isExpanded}>
+            <div className="rpt-tab-track">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={state.view === 'data'}
+                className={`rpt-chip${state.view === 'data' ? ' rpt-chip-active' : ''}`}
+                disabled={!sessionReady}
+                onClick={() => reportingStateService.setView('data')}
+              >
+                Report data
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={state.view === 'reporting'}
+                className={`rpt-chip${state.view === 'reporting' ? ' rpt-chip-active' : ''}`}
+                disabled={!sessionReady}
+                onClick={() => reportingStateService.setView('reporting')}
+              >
+                {REPORT_PREVIEW_LABEL}
+                {state.isStale && (
+                  <span className="rpt-star" title="Captured data is newer than the report. Update report to refresh.">
+                    *
+                  </span>
+                )}
+              </button>
+            </div>
+            {state.view === 'reporting' && autoGenerateOption}
+          </div>
+
+          <div
+            className="rpt-content"
+            data-starting={sessionReady ? undefined : 'true'}
+            data-item-saving={isCreating ? 'create' : isBusy ? 'write' : undefined}
+            aria-busy={isBusy || state.saving}
+            onKeyDownCapture={blockEnterWhileCreating(isCreating)}
+          >
+            {sessionId ? (
+              // Both views are always mounted; expanded CSS lays them out side by side, so the
+              // chip selection (state.view) is left alone and comes back when docked again.
+              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={isExpanded} currentImage={currentImage} />
+            ) : prompt ? (
+              <div className="rpt-starting rpt-signin" role="status" aria-live="polite" data-cy="reporting-signin">
+                <span className="rpt-starting-mark rpt-signin-mark">
+                  <ReportingMark size={22} />
+                </span>
+                <p className="rpt-starting-title">{prompt.title}</p>
+                <p className="rpt-starting-hint">{prompt.hint}</p>
+                {prompt.canSignIn && (
+                  <button
+                    type="button"
+                    className="rpt-outline-button rpt-signin-button"
+                    data-emphasis="true"
+                    onClick={viewerAuth.signIn}
+                    disabled={popupSigningIn}
+                    aria-busy={popupSigningIn || undefined}
+                  >
+                    {signInLabel}
+                  </button>
+                )}
+                {prompt.canSignUp && viewerAuth.links && (
+                  <a
+                    className="rpt-outline-button rpt-signin-button rpt-signin-link"
+                    href={viewerAuth.links.signUp}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-cy="reporting-signup"
+                  >
+                    Create an account
+                  </a>
+                )}
+                {prompt.acceptTerms && viewerAuth.links && (
+                  <a
+                    className="rpt-outline-button rpt-signin-button rpt-signin-link"
+                    data-emphasis="true"
+                    href={viewerAuth.links.acceptTerms}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-cy="reporting-accept-terms"
+                  >
+                    Accept the Terms of Use
+                  </a>
+                )}
+                {prompt.acceptTerms && (
+                  <button
+                    type="button"
+                    className="rpt-outline-button rpt-signin-button"
+                    onClick={() => void continueAfterTerms()}
+                    disabled={checkingTerms}
+                    aria-busy={checkingTerms || undefined}
+                    data-cy="reporting-terms-continue"
+                  >
+                    {checkingTerms ? 'Checking…' : 'Continue'}
+                  </button>
+                )}
+                {prompt.pickTenant && <TenantPicker tenants={viewerAuth.tenants} onSelect={viewerAuth.selectTenant} />}
+                {prompt.showProfile && viewerAuth.links && (
+                  <a
+                    className="rpt-outline-button rpt-signin-button rpt-signin-link"
+                    href={viewerAuth.links.profile}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-cy="reporting-profile"
+                  >
+                    Your profile
+                  </a>
+                )}
+                {prompt.canSignOut && (
+                  <button type="button" className="rpt-outline-button rpt-signin-button" onClick={viewerAuth.signOut}>
+                    Sign out
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="rpt-starting" role="status" aria-live="polite">
+                <span className="rpt-starting-mark">
+                  <ReportingMark size={22} />
+                </span>
+                <p className="rpt-starting-title">Starting the reporting session</p>
+                <p className="rpt-starting-hint">The editor will appear here in a moment.</p>
+              </div>
+            )}
+            {(state.updating || state.saving || isBusy) && (
+              <div className="rpt-working" role="status" aria-live="polite">
+                <i aria-hidden="true" />
+                <span>{state.updating ? 'Generating' : state.saving ? 'Saving' : 'Saving report item'}</span>
+              </div>
+            )}
+          </div>
+
+          <PreviewStaleHint show={state.isStale && !state.updating && !signed} />
+          <footer className="rpt-footer">
+            <GenerateButton
+              label={state.updating ? 'Generating…' : state.hasRendered ? 'Update' : 'Generate'}
+              emphasis={state.isStale || !state.hasRendered}
+              warn={generateWarn}
+              disabled={!sessionReady || !canGenerate(state)}
+              onClick={onGenerate}
+            />
+            <div className="rpt-export" ref={exportRef}>
+              <button
+                type="button"
+                className="rpt-footer-icon"
+                aria-haspopup="menu"
+                aria-expanded={downloadOpen}
+                aria-label="Download"
+                title="Download"
+                disabled={!sessionReady}
+                onClick={() => setDownloadOpen(open => !open)}
+              >
+                <DownloadIcon />
+              </button>
+              {downloadOpen && (
+                <DownloadMenu
+                  onPick={kind => {
+                    setDownloadOpen(false);
+                    exportReport(servicesManager, kind);
+                  }}
+                />
+              )}
+            </div>
+            <span className="rpt-footer-gap" aria-hidden="true" />
+            <button
+              type="button"
+              className="rpt-outline-button rpt-prelim"
+              onClick={onPrelim}
+              disabled={!sessionReady || !canPrelim(state)}
+            >
+              Prelim
+            </button>
+            <button
+              type="button"
+              className="rpt-sign"
+              data-emphasis={canSign(state) ? 'true' : undefined}
+              onClick={onSign}
+              disabled={!sessionReady}
+              aria-disabled={!sessionReady || !canSign(state)}
+              title={signed && signedAt ? `Signed ${signedAt}` : undefined}
+            >
+              {signed ? 'Signed' : 'Sign'}
+            </button>
+          </footer>
+
+          {dialog === 'generate' && (
+            <ConfirmDialog
+              title="Generate may overwrite edits"
+              body={
+                <>
+                  <p>You edited the report by hand. Generate may replace those fields. The current text is sent as context, and Undo brings it back.</p>
+                  <label className="rpt-dont-show">
+                    <input
+                      type="checkbox"
+                      data-testid="dont-show-again"
+                      defaultChecked
+                      onChange={event => {
+                        dontShowAgainRef.current = event.target.checked;
+                      }}
+                    />
+                    <span>{DONT_SHOW_AGAIN_LABEL}</span>
+                  </label>
+                </>
+              }
+              confirmLabel="Generate"
+              busy={acting}
+              onConfirm={confirm}
+              onCancel={() => setDialog(null)}
+            />
+          )}
+          {dialog === 'newReport' && (
+            <ConfirmDialog
+              title="Start a new report?"
+              body={NEW_REPORT_UNSAVED_BODY}
+              confirmLabel="New report"
+              busy={acting}
+              onConfirm={confirm}
+              onCancel={() => setDialog(null)}
+            />
+          )}
+          {dialog === 'prelim' && (
+            <ConfirmDialog
+              title="Issue a preliminary"
+              body={
+                <>
+                  <p>This marks the report preliminary and saves it. You can keep editing; signing replaces the preliminary mark.</p>
+                  <RequiredFieldsNotice check={required} action="prelim" onJump={jumpToRequiredField} />
+                </>
+              }
+              confirmLabel="Issue prelim"
+              confirmDisabled={!!required?.blocked}
+              busy={acting}
+              onConfirm={confirm}
+              onCancel={() => setDialog(null)}
+            />
+          )}
+          {dialog === 'sign' && (
+            <ConfirmDialog
+              title="Sign this report"
+              body={
+                <>
+                  <p>This stores the report as signed, with your name and the time from the server, and locks further edits.</p>
+                  <p>It is not a cryptographic signature, and it cannot be undone.</p>
+                  <RequiredFieldsNotice check={required} action="sign" onJump={jumpToRequiredField} />
+                </>
+              }
+              confirmLabel="Sign"
+              confirmDisabled={!!required?.blocked}
+              busy={acting}
+              onConfirm={confirm}
+              onCancel={() => setDialog(null)}
+            />
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}

@@ -1,0 +1,37 @@
+{
+  "name": "@hartren/ohif-reporting-mode",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OHIF mode that mounts the Hartren Assistant and Reporting extensions.",
+  "author": "Hartren LLC",
+  "license": "MIT",
+  "homepage": "https://www.hartren.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hartren/hartren-ohif-extensions.git",
+    "directory": "modes/ohif-reporting-mode"
+  },
+  "keywords": [
+    "ohif",
+    "ohif-mode",
+    "hartren",
+    "reporting"
+  ],
+  "main": "dist/umd/ohif-reporting-mode/index.umd.js",
+  "module": "src/index.tsx",
+  "files": [
+    "dist/**",
+    "public/**",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@ohif/core": "workspace:*",
+    "@ohif/mode-basic": "workspace:*"
+  },
+  "dependencies": {
+    "@babel/runtime": "^7.20.13"
+  }
+}

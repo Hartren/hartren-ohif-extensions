@@ -1,0 +1,17 @@
+/*
+ * Palette for Reporting, the assistant widget and the chat panel.
+ *
+ * Prefixed `--rpt-*` so the tokens do not collide with OHIF / Tailwind variables (`--text`, `--line` ...).
+ * Components reference these variables; do not hardcode the hex values elsewhere.
+ */
+:root {
+  --rpt-ink: #1c2430;
+  --rpt-canvas: #0b1220;
+  --rpt-panel: #101826;
+  --rpt-line: #2e3a4c;
+  --rpt-gold: #c4a574;
+  --rpt-gold-dim: #8c7350;
+  --rpt-text: #ece8e0;
+  --rpt-muted: #9aa6b6;
+  --rpt-bubble: #5b3cc4;
+}

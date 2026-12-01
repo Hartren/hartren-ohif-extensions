@@ -1,0 +1,53 @@
+{
+  "name": "@hartren/ohif-reporting-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reporting extension for the OHIF viewer: Report data, report preview, Generate and Update from a template, Prelim, Sign and export.",
+  "author": "Hartren LLC",
+  "license": "MIT",
+  "homepage": "https://www.hartren.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hartren/hartren-ohif-extensions.git",
+    "directory": "extensions/ohif-reporting-extension"
+  },
+  "keywords": [
+    "ohif",
+    "ohif-extension",
+    "hartren",
+    "reporting",
+    "radiology",
+    "mrrt"
+  ],
+  "main": "dist/umd/ohif-reporting-extension/index.umd.js",
+  "module": "src/index.tsx",
+  "files": [
+    "dist/**",
+    "public/**",
+    "README.md",
+    "src/reporting/template/fonts/OFL-NotoSans.txt"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@cornerstonejs/tools": "^5.6.8",
+    "@ohif/core": "workspace:*",
+    "@ohif/extension-cornerstone": "workspace:*",
+    "@ohif/extension-default": "workspace:*",
+    "@ohif/i18n": "workspace:*",
+    "@ohif/ui-next": "workspace:*",
+    "prop-types": "^15.6.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-i18next": "^12.2.2",
+    "react-router": "^6.8.1",
+    "react-router-dom": "^6.8.1"
+  },
+  "dependencies": {
+    "@babel/runtime": "^7.20.13",
+    "@hartren/assistant-js": "3.0.0",
+    "@hartren/auth": "0.3.1",
+    "regenerator-runtime": "^0.14.1"
+  }
+}

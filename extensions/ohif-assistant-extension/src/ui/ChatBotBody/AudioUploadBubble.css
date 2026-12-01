@@ -1,0 +1,16 @@
+.rcb-audio-upload-bubble {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--rpt-text);
+}
+
+.rcb-audio-bubble-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.rcb-audio-bubble-text {
+	overflow-wrap: anywhere;
+	font-weight: 500;
+}

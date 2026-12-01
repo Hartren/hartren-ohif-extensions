@@ -1,0 +1,7 @@
+extensions/ohif-assistant-extension/tests/private-denylist.local.json
+node_modules/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*

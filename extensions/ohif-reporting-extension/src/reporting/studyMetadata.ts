@@ -1,0 +1,69 @@
+import { readPath } from './template/placeholders';
+import type { StudyMetadata } from './service/ReportingDataService';
+
+/**
+ * The study open in the active viewport, for `{{D:...}}` placeholders: its UID and one naturalised
+ * DICOM instance of it. Returns null when nothing is open or the services are not there.
+ *
+ * OHIF registers the display set service under two names, `displaySetService` and `DisplaySetService`.
+ */
+export function getActiveStudyMetadata(servicesManager: any): StudyMetadata | null {
+  try {
+    const services = servicesManager?.services ?? {};
+    const { viewportGridService } = services;
+    const displaySetService = services.displaySetService ?? services.DisplaySetService;
+    if (!viewportGridService || !displaySetService) {
+      return null;
+    }
+
+    const { viewports, activeViewportId } = viewportGridService.getState();
+    if (activeViewportId == null) {
+      return null;
+    }
+
+    const viewport = viewports?.get?.(activeViewportId);
+    const displaySetInstanceUID = viewport?.displaySetInstanceUIDs?.[0];
+    if (!displaySetInstanceUID) {
+      return null;
+    }
+
+    const displaySet = displaySetService.getDisplaySetByUID(displaySetInstanceUID);
+    const instance = displaySet?.instances?.[0] ?? displaySet?.instance;
+    if (!displaySet?.StudyInstanceUID || !instance) {
+      return null;
+    }
+    return { studyInstanceUID: displaySet.StudyInstanceUID, instance };
+  } catch {
+    return null;
+  }
+}
+
+/** `DOE^JANE^^` -> `DOE, JANE`. */
+function formatPersonName(raw: string): string {
+  return raw
+    .split('^')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** `20260302` -> `2026-03-02`; anything else is shown as it is. */
+function formatStudyDate(raw: string): string {
+  const match = /^(\d{4})(\d{2})(\d{2})$/.exec(raw.trim());
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : raw.trim();
+}
+
+/**
+ * The line that identifies the study at the top of the letter: patient name, patient id and study date,
+ * so that the radiologist and the reader of a printed copy can tell whose report it is. Whatever the
+ * study does not carry is left out. Returns an empty string when it carries none of them.
+ */
+export function studyLineOf(instance: unknown): string {
+  if (!instance) {
+    return '';
+  }
+  const name = formatPersonName(readPath(instance, 'PatientName') || readPath(instance, 'PatientName.Alphabetic') || '');
+  const id = (readPath(instance, 'PatientID') || '').trim();
+  const date = formatStudyDate(readPath(instance, 'StudyDate') || '');
+  return [name, id, date].filter(Boolean).join(' · ');
+}

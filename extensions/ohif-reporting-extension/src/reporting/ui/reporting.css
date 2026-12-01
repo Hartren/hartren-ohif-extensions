@@ -1,0 +1,1901 @@
+/*
+ * The Reporting panel's content: the template picker, the report editor (the letter on cream paper)
+ * and the Report data view, in the Hartren reporting theme.
+ *
+ * Colours come from the `--rpt-*` tokens. The column (ReportingColumn.css) defines the Hartren values
+ * for them; the fallbacks here are the same values so this renders alone too.
+ *
+ * Everything is scoped by `rr-` classes. Nothing here reaches into OHIF's own markup.
+ */
+
+/* ---- Layout: both views stay mounted, only the active one is shown ---- */
+.rr-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--rpt-preview, #1a212b);
+  color: var(--rpt-text, #f4efe6);
+  font-family: Roboto, Inter, 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+
+.rr-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rr-view[data-active='false'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.rr-view--data {
+  background: var(--rpt-data, #171e28);
+}
+
+.rr-view--reporting {
+  background: var(--rpt-preview, #1a212b);
+}
+
+/* ---- Template picker ---- */
+.rr-template-row {
+  flex-shrink: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+}
+
+.rr-select {
+  position: relative;
+}
+
+/* Org (tenant) templates: owner filter beside the picker, and a short note. */
+.rr-template-pickers {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rr-template-label {
+  flex: none;
+  margin: 0;
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.rr-template-pickers > .rr-select:not(.rr-owner-filter) {
+  flex: 1;
+  min-width: 0;
+}
+
+.rr-owner-filter {
+  flex: none;
+  width: 96px;
+}
+
+.rr-template-note {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--rpt-dim, rgba(244, 239, 230, 0.6));
+}
+
+/* The one-time template-default notice, and the missing-template warning. Wraps on a phone. */
+.rr-template-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(196, 165, 116, 0.12);
+  color: var(--rpt-text, #f4efe6);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.rr-template-notice span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rr-template-notice .rr-link {
+  flex: none;
+  margin-top: 0;
+}
+
+.rr-select select {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 34px 0 12px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 8px;
+  background: var(--rpt-canvas, #10161e);
+  color: var(--rpt-text, #f4efe6);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.rr-select select:hover:not(:disabled) {
+  border-color: var(--rpt-gold-dim, #8c7350);
+}
+
+.rr-select select:focus-visible {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 2px;
+}
+
+.rr-select select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rr-select option,
+.rr-tool-select option {
+  background: var(--rpt-header, #1c2430);
+  color: var(--rpt-text, #f4efe6);
+}
+
+.rr-select-chevron {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  color: var(--rpt-muted, #9aa3b0);
+  pointer-events: none;
+}
+
+/*
+ * The open list of the dropdowns: the template picker, and the font and size of the toolbar.
+ *
+ * Browsers with customizable selects (`appearance: base-select`) get the panel's own list: ink
+ * background, rounded corners, the gold accent on the highlighted option and a gold check on the
+ * chosen one. The others keep the plain list above, which already has the panel colours.
+ */
+@supports (appearance: base-select) {
+  .rr-select select,
+  .rr-select select::picker(select),
+  .rr-tool-select,
+  .rr-tool-select::picker(select) {
+    appearance: base-select;
+  }
+
+  /* the selected text is centred in the box, as it is in the plain select */
+  .rr-select select,
+  .rr-tool-select {
+    align-items: center;
+  }
+
+  /* the toolbar's text on the left, its chevron on the right edge (the extra class outranks the
+     plain .rr-tool-select padding, which comes later in this file) */
+  .rr-toolbar .rr-tool-select {
+    justify-content: space-between;
+    padding: 0 6px 0 8px;
+  }
+
+  /* the template picker draws its own chevron, which the other browsers need as well */
+  .rr-select select::picker-icon {
+    display: none;
+  }
+
+  /* this kind of select is as wide as what is selected; the toolbar must not shift as the font changes */
+  .rr-tool-select {
+    width: 112px;
+  }
+
+  .rr-tool-select--size {
+    width: 70px;
+  }
+
+  /* the toolbar selects get the same chevron, instead of the browser's triangle */
+  .rr-tool-select::picker-icon {
+    content: '';
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    margin-left: 2px;
+    background: currentColor;
+    color: var(--rpt-muted, #9aa3b0);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+
+  .rr-tool-select:open {
+    border-color: var(--rpt-gold, #c4a574);
+  }
+
+  .rr-tool-select:open::picker-icon {
+    color: var(--rpt-gold, #c4a574);
+    rotate: 180deg;
+  }
+
+  .rr-select select:open {
+    border-color: var(--rpt-gold, #c4a574);
+  }
+
+  .rr-select select:open ~ .rr-select-chevron {
+    color: var(--rpt-gold, #c4a574);
+    transform: translateY(-50%) rotate(180deg);
+  }
+
+  .rr-select select::picker(select),
+  .rr-tool-select::picker(select) {
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 4px;
+    border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+    border-radius: 10px;
+    background: var(--rpt-header, #1c2430);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+    scrollbar-color: var(--rpt-gold-dim, #8c7350) transparent;
+    scrollbar-width: thin;
+  }
+
+  .rr-select option,
+  .rr-tool-select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--rpt-text, #f4efe6);
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .rr-tool-select option {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .rr-select option:hover,
+  .rr-select option:focus-visible,
+  .rr-tool-select option:hover,
+  .rr-tool-select option:focus-visible {
+    /* a gold tint over the dark ink reads as grey, so the thin gold ring is what carries the accent */
+    background: color-mix(in srgb, var(--rpt-gold, #c4a574) 14%, transparent);
+    box-shadow: inset 0 0 0 1px var(--rpt-gold-dim, #8c7350);
+    outline: none;
+  }
+
+  .rr-select option:checked,
+  .rr-tool-select option:checked {
+    color: var(--rpt-gold, #c4a574);
+  }
+
+  /* the check sits at the end of the row, in the accent colour */
+  .rr-select option::checkmark,
+  .rr-tool-select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--rpt-gold, #c4a574);
+  }
+}
+
+/* ---- Reporting view ---- */
+.rr-report {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.rr-report-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.rr-state {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 32px 28px 96px;
+  text-align: center;
+}
+
+.rr-state-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rr-state-text {
+  margin: 0;
+  max-width: 280px;
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* A signed report is final: a banner above the letter says so in words. */
+.rr-locked-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--rpt-gold-dim, #8c7350);
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 14%, var(--rpt-preview, #1a212b));
+  color: var(--rpt-gold, #c4a574);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rr-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 12px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--rpt-gold-dim, #8c7350);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 10%, var(--rpt-preview, #1a212b));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* The report was generated but its draft could not be saved: not an error of the report itself. */
+.rr-notice--warning {
+  border-color: color-mix(in srgb, #e5a04d 70%, var(--rpt-line, rgba(236, 232, 224, 0.12)));
+  background: color-mix(in srgb, #e5a04d 12%, var(--rpt-preview, #1a212b));
+}
+
+.rr-notice-text {
+  flex: 1;
+}
+
+.rr-notice ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* ---- Editor: toolbar ---- */
+.rr-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/*
+ * One row, always: a second row would take the height of the letter below it. When the panel is too
+ * narrow for every tool the row scrolls sideways (the wheel moves it, see RichEditor) instead of
+ * wrapping. The scrollbar is hidden, as it would take back the height this saves; a soft gold glow at
+ * an edge shows where more tools are hidden. The glow is the "scrolling shadows" technique: the
+ * `scroll` gradients stay at the edges of the box, the `local` ones are the toolbar colour, move with
+ * the content and cover the glow once that edge has been reached.
+ */
+/* The toolbar and the Edit pill: the toolbar scrolls sideways, the pill stays at the right. */
+.rr-toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+  background: var(--rpt-header, #1c2430);
+}
+
+.rr-toolbar-row .rr-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+/* The preview is read-only until Edit is confirmed: a quiet pill, gold while editing. */
+.rr-edit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin: 0 8px 0 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.22));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rr-edit-pill:hover:not(:disabled) {
+  border-color: var(--rpt-gold, #c4a574);
+  color: var(--rpt-text, #f4efe6);
+}
+
+.rr-edit-pill:focus-visible {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 2px;
+}
+
+.rr-edit-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.rr-edit-pill--on {
+  border-color: var(--rpt-gold, #c4a574);
+  color: var(--rpt-gold, #c4a574);
+}
+
+@media (pointer: coarse) {
+  .rr-edit-pill {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+}
+
+.rr-toolbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+  background:
+    linear-gradient(to right, var(--rpt-header, #1c2430) 30%, transparent) left center / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--rpt-header, #1c2430) 30%, transparent) right center / 24px 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--rpt-gold, #c4a574) 38%, transparent), transparent) left center / 14px 100% no-repeat scroll,
+    linear-gradient(to left, color-mix(in srgb, var(--rpt-gold, #c4a574) 38%, transparent), transparent) right center / 14px 100% no-repeat scroll,
+    var(--rpt-header, #1c2430);
+}
+
+.rr-root .rr-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.rr-toolbar > * {
+  flex: 0 0 auto;
+}
+
+.rr-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.rr-toolbar-group + .rr-toolbar-group {
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+}
+
+.rr-tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rpt-text, #f4efe6);
+  cursor: pointer;
+}
+
+.rr-tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rpt-header, #1c2430) 70%, white 8%);
+}
+
+.rr-tool[aria-pressed='true'] {
+  background: var(--rpt-gold, #c4a574);
+  border-color: var(--rpt-gold, #c4a574);
+  color: #1c2430;
+}
+
+.rr-tool:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.rr-tool-select {
+  height: 26px;
+  max-width: 118px;
+  padding: 0 4px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 6px;
+  background: var(--rpt-canvas, #10161e);
+  color: var(--rpt-text, #f4efe6);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rr-tool-select:hover:not(:disabled) {
+  border-color: var(--rpt-gold-dim, #8c7350);
+}
+
+.rr-tool-select--size {
+  max-width: 78px;
+}
+
+.rr-tool-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rr-tool-select:focus-visible,
+.rr-tool--color:focus-within {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 1px;
+}
+
+/* the colour picker: a swatch on the toolbar, the native input laid over it */
+.rr-tool--color {
+  overflow: hidden;
+}
+
+.rr-color-swatch {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 4px;
+}
+
+.rr-tool--color input[type='color'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.rr-tool--color input[type='color']:disabled {
+  cursor: not-allowed;
+}
+
+/* ---- Editor: the letter, on paper ---- */
+/* No padding: the paper uses the whole width of the panel, so the letter gets as much room as it can. */
+.rr-paper-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--rpt-preview, #1a212b);
+}
+
+.rr-image-drop-placeholder {
+  display: block;
+  width: min(240px, 100%);
+  height: 72px;
+  margin: 8px 0;
+  box-sizing: border-box;
+  border: 2px dashed var(--rpt-gold, #c4a574);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 16%, transparent);
+  pointer-events: none;
+}
+
+.rr-image-resize-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  background: var(--rpt-gold, #c4a574);
+  border: 2px solid #1c2430;
+  border-radius: 2px;
+  cursor: nwse-resize;
+  z-index: 12;
+  padding: 0;
+  touch-action: none;
+}
+
+/* The top-right and bottom-left handles resize along the other diagonal. */
+/* A section's Copy button (as in the standalone report editor): over the paper beside its title, never part of the report. */
+.rr-section-copy {
+  position: absolute;
+  z-index: 11;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--rpt-paper-rule, #e4ddd2);
+  border-radius: 6px;
+  background: var(--rpt-paper, #f7f4ee);
+  color: #6c645b;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.rr-section-copy:hover,
+.rr-section-copy:focus-visible,
+.rr-section-copy[data-copied='true'] {
+  opacity: 1;
+  color: var(--rpt-paper-ink, #1c2430);
+  border-color: var(--rpt-gold, #c4a574);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-section-copy {
+    transition: none;
+  }
+}
+
+.rr-image-resize-handle[data-corner='ne'],
+.rr-image-resize-handle[data-corner='sw'] {
+  cursor: nesw-resize;
+}
+
+.rr-doc img[data-report-item] {
+  cursor: pointer;
+  max-width: 100%;
+  height: auto;
+}
+
+.rr-doc {
+  box-sizing: border-box;
+  min-height: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 10px 12px 16px;
+  /* square: the paper touches the edges of the panel, rounded corners would leave notches there */
+  border-radius: 0;
+  background: var(--rpt-paper, #f7f4ee);
+  color: var(--rpt-paper-ink, #1c2430);
+  font-family: 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-size: 16.5px;
+  line-height: 1.45;
+  outline: none;
+  caret-color: var(--rpt-paper-ink, #1c2430);
+}
+
+/* inside the paper's edge: a ring outside it would be cut off by the scrolling box around the paper */
+.rr-doc:focus-within {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--rpt-gold, #c4a574) 55%, transparent);
+}
+
+.rr-doc ::selection {
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 45%, transparent);
+  color: inherit;
+}
+
+/* letters saved before the study line was removed still start with it */
+.rr-doc .mast {
+  margin: 0 0 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rpt-paper-rule, #e4ddd2);
+  font-family: Roboto, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 14px;
+}
+
+/* section headings: small caps in the brand's gold-brown */
+.rr-doc h4,
+.rr-doc h5 {
+  margin: 0 0 8px;
+  color: var(--rpt-paper-label, #7a6340);
+  font-family: Roboto, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.rr-doc a {
+  color: #6b5330;
+}
+
+.rr-doc hr {
+  border: 0;
+  border-top: 1px solid var(--rpt-paper-rule, #e4ddd2);
+}
+
+.rr-doc p {
+  margin: 0 0 10px;
+}
+
+/* Lists in the letter (Impression and the other AI fields). The viewer's Tailwind preflight sets
+   list-style: none on ol and ul, so the markers are set here. The exported and printed letter is its
+   own document with browser defaults, which is why bullets showed there and not on screen. */
+.rr-doc ul,
+.rr-doc ol {
+  margin: 6px 0 12px;
+  padding-left: 22px;
+  list-style-position: outside;
+}
+
+.rr-doc ul {
+  list-style-type: disc;
+}
+
+.rr-doc ol {
+  list-style-type: decimal;
+}
+
+.rr-doc ul ul,
+.rr-doc ol ul {
+  list-style-type: circle;
+}
+
+.rr-doc li {
+  display: list-item;
+  margin: 4px 0;
+}
+
+.rr-doc .form-section {
+  margin: 0 0 26px;
+}
+
+.rr-doc .form-section.single-line {
+  display: flex;
+}
+
+.rr-doc label {
+  color: var(--rpt-paper-label, #7a6340);
+  font-family: Roboto, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 12px;
+}
+
+/* what can be typed or picked is outlined in gold, so it reads as a field */
+.rr-doc input[type='text'],
+.rr-doc input[type='number'],
+.rr-doc input[type='date'],
+.rr-doc input[type='time'],
+.rr-doc select,
+.rr-doc textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--rpt-gold, #c4a574);
+  color: var(--rpt-paper-ink, #1c2430);
+  font: inherit;
+  font-size: 15px;
+}
+
+.rr-doc input:focus-visible,
+.rr-doc select:focus-visible,
+.rr-doc textarea:focus-visible {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 1px;
+}
+
+.rr-doc input:disabled,
+.rr-doc select:disabled,
+.rr-doc textarea:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.rr-doc textarea {
+  width: 100%;
+  resize: none;
+}
+
+.rr-doc input[type='checkbox'],
+.rr-doc input[type='radio'] {
+  accent-color: #8c7350;
+}
+
+.rr-doc [data-input] {
+  margin-left: 0.8rem;
+}
+
+/* an AI field is a box the radiologist can type in, whether or not it holds text yet */
+.rr-doc [data-field-type='GENERATIVE'] [data-generative] {
+  min-height: 1.6em;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--rpt-gold, #c4a574);
+}
+
+/* a field the model wrote: tinted, so it is clear which text is the draft's */
+.rr-doc .rr-ai-applied > [data-generative] {
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 14%, #fff);
+}
+
+/* the assistant points at a section */
+.rr-doc .rr-section-focus {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* images on the letter, and the thumbnails of a template's own images block */
+.rr-doc img {
+  max-width: 100%;
+  height: auto;
+  margin: 6px 6px 6px 0;
+  border-radius: 6px;
+  vertical-align: top;
+}
+
+.rr-doc .sc-image-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rr-doc .key-image__item {
+  border: 1px solid var(--rpt-paper-rule, #e4ddd2);
+  line-height: 0;
+}
+
+.rr-doc .key-image-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+}
+
+/* a signed letter: still readable and selectable, not editable */
+.rr-doc.rr-locked {
+  cursor: default;
+}
+
+.rr-doc.rr-locked:focus-within {
+  box-shadow: none;
+}
+
+.rr-doc.rr-locked [data-field-type='GENERATIVE'] [data-generative],
+.rr-doc.rr-locked input,
+.rr-doc.rr-locked select,
+.rr-doc.rr-locked textarea {
+  box-shadow: inset 0 0 0 1px var(--rpt-paper-rule, #e4ddd2);
+  background: transparent;
+}
+
+/* ---- Editor: loading skeleton ---- */
+.rr-doc.rr-loading {
+  cursor: progress;
+}
+
+.rr-doc .skeleton h4,
+.rr-doc .skeleton > p,
+.rr-doc .skeleton [data-field-type],
+.rr-doc .skeleton input,
+.rr-doc .skeleton select,
+.rr-doc .skeleton textarea,
+.rr-doc .skeleton .image-section-body {
+  color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #e9e3d8 25%, #f3eee5 50%, #e9e3d8 75%);
+  background-size: 200% 100%;
+  animation: rr-shimmer 1.3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.rr-doc .skeleton [data-field-type] {
+  min-height: 2.6em;
+}
+
+.rr-doc .skeleton [data-field-type] *,
+.rr-doc .skeleton .image-section-body * {
+  visibility: hidden;
+}
+
+.rr-doc .skeleton .image-section-body {
+  min-height: 2.6em;
+}
+
+@keyframes rr-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-doc .skeleton h4,
+  .rr-doc .skeleton > p,
+  .rr-doc .skeleton [data-field-type],
+  .rr-doc .skeleton input,
+  .rr-doc .skeleton select,
+  .rr-doc .skeleton textarea,
+  .rr-doc .skeleton .image-section-body {
+    animation: none;
+  }
+}
+
+/* ---- Dialogs: cream cards on a dimmed panel ---- */
+.rr-dialog-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 10, 14, 0.62);
+}
+
+.rr-dialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 380px;
+  padding: 20px 22px;
+  border-radius: 14px;
+  background: var(--rpt-paper, #f7f4ee);
+  color: var(--rpt-paper-ink, #1c2430);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+
+.rr-dialog-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.rr-dialog-body p {
+  margin: 0 0 8px;
+  color: #3a4452;
+  font-size: 13.5px;
+  line-height: 1.5;
+  /* no single word left alone on the last line */
+  text-wrap: pretty;
+}
+
+.rr-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* the buttons inside a cream card: ink on cream, gold for the action */
+.rr-dialog .rpt-outline-button {
+  background: transparent;
+  border-color: rgba(28, 36, 48, 0.25);
+  color: var(--rpt-paper-ink, #1c2430);
+}
+
+.rr-dialog .rpt-outline-button:hover:not(:disabled) {
+  background: rgba(28, 36, 48, 0.06);
+  border-color: rgba(28, 36, 48, 0.4);
+  color: var(--rpt-paper-ink, #1c2430);
+}
+
+.rr-dialog .rpt-primary-button,
+.rr-dialog .rpt-primary-button:hover:not(:disabled) {
+  color: #1c2430;
+}
+
+/* deleting: the action is red, as the delete buttons are, and the question says what is deleted */
+.rr-dialog--danger .rpt-primary-button {
+  background: #b3402f;
+  border-color: #b3402f;
+}
+
+.rr-dialog--danger .rpt-primary-button,
+.rr-dialog--danger .rpt-primary-button:hover:not(:disabled) {
+  color: #fff7f3;
+}
+
+.rr-dialog--danger .rpt-primary-button:hover:not(:disabled) {
+  background: #9d3626;
+  border-color: #9d3626;
+}
+
+/* the start of the item that is about to go */
+.rr-dialog-quote {
+  display: -webkit-box;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-left: 3px solid rgba(28, 36, 48, 0.3);
+  border-radius: 0 6px 6px 0;
+  background: rgba(28, 36, 48, 0.06);
+  color: #2a3340;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+/* ---- Report data view ---- */
+.rr-data {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.rr-data-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 24px;
+}
+
+.rr-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, #e5484d 60%, var(--rpt-line, rgba(236, 232, 224, 0.12)));
+  border-radius: 8px;
+  background: color-mix(in srgb, #e5484d 14%, var(--rpt-data, #171e28));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.rr-banner span {
+  flex: 1;
+}
+
+.rr-empty {
+  margin: 14px 0 4px;
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* the jump bar: the groups at a glance, with how many items each holds */
+.rr-nav {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  /* a sideways swipe at either end must not turn into the browser's back / forward gesture */
+  overscroll-behavior-x: contain;
+  border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+  background: var(--rpt-nav, #0c1218);
+}
+
+.rr-nav-heading {
+  flex: 0 0 auto;
+  margin: 0 2px 0 6px;
+  color: var(--rpt-dim, #8993a1);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.rr-nav-heading:first-child {
+  margin-left: 0;
+}
+
+.rr-nav-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rpt-muted, #9aa3b0);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rr-nav-chip:hover {
+  background: var(--rpt-header, #1c2430);
+  color: var(--rpt-text, #f4efe6);
+}
+
+.rr-nav-count {
+  min-width: 10px;
+  color: var(--rpt-dim, #8993a1);
+  text-align: right;
+}
+
+/* a group with items added, changed or removed since the last Generate */
+.rr-nav-chip[data-dirty='true'] .rr-nav-count {
+  color: var(--rpt-gold, #c4a574);
+  font-weight: 600;
+}
+
+.rr-nav-chip[data-dirty='true'] .rr-nav-label::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--rpt-gold, #c4a574);
+  vertical-align: middle;
+}
+
+/* loading skeleton: shaped like the jump bar and the first groups, so nothing jumps when they arrive */
+.rr-skel {
+  display: block;
+  flex: 0 0 auto;
+  height: 10px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--rpt-text, #f4efe6) 7%, transparent) 25%,
+    color-mix(in srgb, var(--rpt-text, #f4efe6) 14%, transparent) 50%,
+    color-mix(in srgb, var(--rpt-text, #f4efe6) 7%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: rr-shimmer 1.3s ease-in-out infinite;
+}
+
+/* a short delay before showing it, so a fast load does not flash */
+.rr-nav--skeleton,
+.rr-data-skeleton {
+  animation: rr-skel-in 0.2s ease-out 0.12s both;
+}
+
+.rr-nav--skeleton {
+  overflow: hidden;
+}
+
+.rr-skel--chip {
+  height: 12px;
+  margin: 6px 4px;
+  border-radius: 6px;
+}
+
+.rr-skel--heading {
+  width: 62px;
+  height: 8px;
+  margin: 0 4px 0 10px;
+  opacity: 0.6;
+}
+
+.rr-skel--heading:first-child {
+  margin-left: 0;
+}
+
+.rr-skel-group {
+  padding: 14px 0 10px;
+  border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+}
+
+.rr-skel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 13px;
+  margin-bottom: 8px;
+}
+
+.rr-skel--title {
+  height: 9px;
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--rpt-gold, #c4a574) 18%, transparent) 25%,
+    color-mix(in srgb, var(--rpt-gold, #c4a574) 30%, transparent) 50%,
+    color-mix(in srgb, var(--rpt-gold, #c4a574) 18%, transparent) 75%
+  );
+}
+
+.rr-skel--count {
+  width: 12px;
+  height: 9px;
+}
+
+.rr-skel-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 7px 4px 7px 0;
+}
+
+.rr-skel-ord {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rr-skel--ord {
+  width: 8px;
+  margin-top: 5px;
+}
+
+.rr-skel-lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* one line of 13px text at a 1.45 line height */
+.rr-skel--line {
+  margin: 4.5px 0;
+}
+
+.rr-skel--add {
+  width: 104px;
+  margin: 9px 0 8px 30px;
+  opacity: 0.6;
+}
+
+@keyframes rr-skel-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-skel,
+  .rr-nav--skeleton,
+  .rr-data-skeleton {
+    animation: none;
+  }
+}
+
+/* groups */
+.rr-group {
+  padding: 14px 0 10px;
+  border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+  scroll-margin-top: 8px;
+}
+
+.rr-group-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 8px;
+  color: var(--rpt-gold, #c4a574);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.rr-group-count,
+.rr-group-hint {
+  color: var(--rpt-dim, #8993a1);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.rr-group-hint {
+  font-size: 12px;
+}
+
+.rr-group-count {
+  font-size: 12px;
+}
+
+.rr-why {
+  margin: 0 0 8px;
+  color: var(--rpt-dim, #8993a1);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rr-note {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #f3e2c4;
+  color: #1c2430;
+  font-size: 12px;
+}
+
+.rr-items,
+.rr-chips,
+.rr-meas-list,
+.rr-files,
+.rr-image-grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rr-item {
+  /* The height of the edit and delete buttons, which sets the height of a one-line row. The number
+     and the first line of the text are centred in a band this high, so they sit in the middle of the
+     row (and level with the buttons) whether the text is one line or several. */
+  --rr-item-line: 26px;
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 7px 4px 7px 0;
+  border-radius: 8px;
+}
+
+.rr-item:hover,
+.rr-item:focus-within {
+  background: color-mix(in srgb, var(--rpt-header, #1c2430) 80%, transparent);
+}
+
+.rr-ord {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--rr-item-line);
+  color: var(--rpt-dim, #8993a1);
+  font-size: 12px;
+}
+
+/*
+ * The edge of an item the last Generate used, or one added, changed or removed since: a short bar
+ * inset from the corners. (An inset shadow follows the rounded corners and curls into a bracket.)
+ */
+.rr-item--cited::before,
+.rr-item--hot::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--rpt-gold-dim, #8c7350);
+}
+
+/* items added, changed or removed since the last Generate */
+.rr-item--hot {
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 9%, transparent);
+}
+
+.rr-item--hot::before {
+  background: var(--rpt-gold, #c4a574);
+}
+
+.rr-item-main {
+  min-width: 0;
+}
+
+.rr-item-text {
+  min-width: 0;
+}
+
+.rr-item-body {
+  /* half of what the first line lacks to fill the band, above and below: one line is centred in the row */
+  margin: calc((var(--rr-item-line, 26px) - 1.45em) / 2) 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rr-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rr-link {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rpt-gold, #c4a574);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rr-link:hover {
+  text-decoration: underline;
+}
+
+.rr-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.rr-item:hover .rr-item-actions,
+.rr-item:focus-within .rr-item-actions {
+  opacity: 1;
+}
+
+.rr-danger {
+  color: var(--rpt-danger, #e08a7a);
+}
+
+/* the organ of a finding */
+.rr-tag {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 18px;
+  /* the tag is the first line of its row: centred in the band the number is centred in */
+  margin: calc((var(--rr-item-line, 26px) - 18px) / 2) 0 3px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rpt-muted, #9aa3b0) 18%, transparent);
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* under a tag the text follows it directly: the tag already took the first line's band */
+.rr-tag + .rr-item-text .rr-item-body {
+  margin: 0;
+}
+
+.rr-textarea,
+.rr-input {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 8px;
+  background: var(--rpt-canvas, #10161e);
+  color: var(--rpt-text, #f4efe6);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.rr-textarea {
+  flex: 1;
+  grid-column: 2 / -1;
+  min-height: 34px;
+  resize: none;
+}
+
+.rr-input {
+  height: 32px;
+}
+
+.rr-textarea:focus-visible,
+.rr-input:focus-visible {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 0;
+}
+
+.rr-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rr-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0 30px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--rpt-muted, #9aa3b0);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.rr-add-btn:hover:not(:disabled) {
+  color: var(--rpt-text, #f4efe6);
+}
+
+.rr-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rr-add-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 0 30px;
+  padding: 3px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 8px;
+  /* the textarea inside is the same colour, so the row reads as one field and not a box in a box */
+  background: var(--rpt-canvas, #10161e);
+}
+
+/*
+ * The row is the field; the textarea inside has no border of its own. So the row carries the focus
+ * ring, once: the 1px border turns gold and the 1px shadow makes it the same 2px ring the other inputs
+ * have. The transparent outline keeps a ring in forced-colours mode, where shadows are dropped.
+ */
+.rr-add-row:focus-within {
+  border-color: var(--rpt-gold, #c4a574);
+  box-shadow: 0 0 0 1px var(--rpt-gold, #c4a574);
+  outline: 2px solid transparent;
+}
+
+.rr-add-row .rr-textarea {
+  border: 0;
+}
+
+/* ...which is why the textarea must not draw the ring of the plain inputs as well */
+.rr-add-row .rr-textarea:focus-visible {
+  outline: none;
+}
+
+/* while the row's own text is being saved: dimmed, and Enter and the buttons are ignored */
+.rr-add-row[aria-busy='true'],
+.rr-edit-row[aria-busy='true'] {
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+/* an item being edited: the box, then the same check and X as the add row */
+.rr-edit-row {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Save (check) and Cancel (X) of an open add or edit row: always visible, side by side. */
+.rr-row-buttons {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  align-self: flex-start;
+  padding-top: 2px;
+}
+
+.rr-row-buttons .rpt-icon-button {
+  width: 28px;
+  height: 28px;
+  border-color: var(--rpt-line, #2e3a4c);
+}
+
+.rr-row-buttons .rpt-icon-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.rr-confirm {
+  color: var(--rpt-ok, #7cc49a);
+}
+
+.rr-row-buttons .rr-confirm:hover:not(:disabled) {
+  color: var(--rpt-ok, #7cc49a);
+  border-color: var(--rpt-ok, #7cc49a);
+}
+
+.rr-row-buttons .rr-cancel:hover:not(:disabled) {
+  color: var(--rpt-danger, #e08a7a);
+  border-color: var(--rpt-danger, #e08a7a);
+}
+
+.rr-row-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: rr-row-spin 0.8s linear infinite;
+}
+
+@keyframes rr-row-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-row-spinner {
+    animation: none;
+  }
+}
+
+/* kits: the inputs to the draft */
+.rr-kit .rr-group-title {
+  margin-bottom: 2px;
+}
+
+.rr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.rr-chip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--rpt-gold, #c4a574) 45%, transparent);
+  border-radius: 999px;
+  background: #2a241c;
+  color: var(--rpt-gold, #c4a574);
+  font-size: 13px;
+}
+
+.rr-chip-item span {
+  overflow-wrap: anywhere;
+}
+
+.rr-chip-remove {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.rr-chip-remove:hover:not(:disabled) {
+  background: rgba(196, 165, 116, 0.2);
+}
+
+.rr-inline-form {
+  display: flex;
+  gap: 6px;
+}
+
+.rr-inline-form .rr-input {
+  flex: 1;
+}
+
+.rr-meas {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 56px auto;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.rr-meas--new {
+  margin-top: 4px;
+}
+
+/* Where a measurement from the viewer was taken. Read-only. */
+.rr-meas-context {
+  grid-column: 1 / -1;
+  margin: -2px 0 0;
+  overflow: hidden;
+  color: var(--rpt-dim, #8993a1);
+  font-size: 11px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rr-file {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rr-file-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: #2a241c;
+  color: var(--rpt-gold, #c4a574);
+  font-size: 10px;
+}
+
+.rr-file-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.rr-file-text span {
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 12px;
+}
+
+.rr-drop {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 10px;
+  background: transparent;
+  color: var(--rpt-muted, #9aa3b0);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rr-drop:hover:not(:disabled) {
+  border-color: var(--rpt-gold-dim, #8c7350);
+  color: var(--rpt-text, #f4efe6);
+}
+
+/* images */
+.rr-image-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rr-image {
+  position: relative;
+  box-sizing: border-box;
+  width: 84px;
+  height: 84px;
+  overflow: hidden;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 8px;
+  padding: 0;
+  background: var(--rpt-canvas, #10161e);
+}
+
+.rr-image[draggable='true'] {
+  cursor: grab;
+}
+
+.rr-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rr-image-missing {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--rpt-dim, #8993a1);
+  font-size: 11px;
+}
+
+.rr-image-remove,
+.rr-image-place {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--rpt-canvas, #10161e) 82%, transparent);
+  color: var(--rpt-text, #f4efe6);
+  cursor: pointer;
+}
+
+.rr-image-remove {
+  top: 4px;
+  right: 4px;
+}
+
+.rr-image-place {
+  bottom: 4px;
+  right: 4px;
+  font-size: 12px;
+}
+
+.rr-image-place:hover:not(:disabled),
+.rr-image-remove:hover:not(:disabled) {
+  background: var(--rpt-gold, #c4a574);
+  color: #1c2430;
+}
+
+.rr-image-add-cell {
+  list-style: none;
+}
+
+.rr-image-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.rr-image-add:hover:not(:disabled) {
+  background: var(--rpt-header, #1c2430);
+  color: var(--rpt-text, #f4efe6);
+}
+
+.rr-add-current-image {
+  margin: 0 0 10px;
+}
+
+.rr-add-current-image-btn {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rpt-text, #f4efe6);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rr-add-current-image-btn:hover:not([aria-disabled='true']) {
+  border-color: var(--rpt-gold, #c4a574);
+}
+
+.rr-add-current-image-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rr-add-current-image-reason,
+.rr-add-current-image-hint {
+  margin: 0;
+}
+
+/* ---- Expanded: Report data on the left, the report on the right ---- */
+.rpt-column[data-mode='expanded'] .rr-root {
+  display: grid;
+  grid-template-columns: var(--rpt-split-left, 40%) 1fr;
+}
+
+.rpt-column[data-mode='expanded'] .rr-view {
+  position: static;
+  min-width: 0;
+}
+
+.rpt-column[data-mode='expanded'] .rr-view--data {
+  grid-column: 1;
+  grid-row: 1;
+  border-right: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12));
+}
+
+.rpt-column[data-mode='expanded'] .rr-view--reporting {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.rr-dialog-image {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.rr-dialog-image img {
+  width: 72px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.rr-dialog-image figcaption {
+  font-weight: 600;
+}

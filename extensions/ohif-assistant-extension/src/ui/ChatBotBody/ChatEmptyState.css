@@ -1,0 +1,38 @@
+.rcb-chat-empty-state {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	padding: 48px 24px 32px;
+	min-height: 200px;
+	height: 100%;
+	box-sizing: border-box;
+}
+
+.rcb-chat-empty-icon {
+	width: 56px;
+	height: 56px;
+	margin-bottom: 16px;
+	color: color-mix(in srgb, var(--rpt-gold) 55%, transparent);
+}
+
+.rcb-chat-empty-icon svg {
+	width: 100%;
+	height: 100%;
+}
+
+.rcb-chat-empty-title {
+	margin: 0 0 8px;
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--rpt-text);
+}
+
+.rcb-chat-empty-subtitle {
+	margin: 0;
+	max-width: 240px;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--rpt-muted);
+}

@@ -1,0 +1,65 @@
+/*
+ * Floating assistant (the round head at the bottom right of the viewport).
+ * Every rule is scoped under #floating-assistant so nothing here can reach OHIF's own UI.
+ * Colours, radii and type come from theme/assistantTheme.css, which matches
+ * the standalone report editor's Assistant (ReportingShell.css).
+ */
+#floating-assistant {
+  position: absolute;
+  bottom: 6%;
+  right: 4%;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  z-index: 9999;
+  top: auto;
+  left: auto;
+}
+
+#floating-assistant.sr-report-assistant {
+  position: absolute !important;
+  display: flex;
+  align-items: center;
+  left: 30% !important;
+  right: auto !important;
+}
+
+#floating-assistant .assistant-overlay-tooltip {
+  display: block;
+  max-width: 260px;
+  margin: 0;
+  cursor: pointer;
+  white-space: pre-line;
+}
+
+#floating-assistant .assistant-toggle-button {
+  position: relative;
+  z-index: 9999;
+  box-sizing: border-box;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+#floating-assistant .htrn-assistant-cluster {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#floating-assistant .htrn-mic-cluster { display: flex; align-items: center; gap: 6px; }
+#floating-assistant .htrn-mic-pills { display: flex; align-items: center; gap: 10px; }
+
+/* ---- One Assistant widget. The shared look is AssistantWidget/assistantWidget.css. ---- */
+#floating-assistant .htrn-aw-dock { gap: 8px; }
+#floating-assistant .htrn-aw-dock .assistant-toggle-button { cursor: pointer; }
+#floating-assistant .htrn-aw-nudge { position: absolute; right: 0; bottom: calc(100% + 10px); width: 280px; }
+
+/* The mic is the main control: bigger than the speaker, gold, always readable. */
+#floating-assistant .htrn-aw-dock .htrn-mic-pill { height: 40px; padding: 0 14px 0 12px; font-size: 13px; border-width: 2px; border-color: #C4A574; color: #C4A574; }
+#floating-assistant .htrn-aw-dock .htrn-mic-pill svg { width: 20px; height: 20px; flex-basis: 20px; }
+#floating-assistant .htrn-aw-dock .htrn-mic-cluster.collapsed .htrn-mic-pill { width: 40px; height: 40px; }
+#floating-assistant .htrn-aw-dock .htrn-mic-pill.listening,
+#floating-assistant .htrn-aw-dock .htrn-mic-pill.speaking { background: #C4A574; color: #1C2430; }
+#floating-assistant .htrn-aw-dock .htrn-speaker-pill { height: 28px; }
+#floating-assistant .htrn-aw-dock .htrn-mic-cluster.collapsed .htrn-speaker-pill { width: 28px; height: 28px; }

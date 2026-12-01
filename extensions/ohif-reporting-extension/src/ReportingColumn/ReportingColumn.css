@@ -1,0 +1,1089 @@
+/*
+ * Reporting column, in the Hartren reporting theme: deep ink backgrounds, cream text, a gold accent,
+ * and the letter on cream "paper".
+ *
+ * The tokens below shadow the shared `--rpt-*` ones (the Assistant extension's theme/reportingTheme.css)
+ * inside the column only, so the assistant widget and the chat panel keep their own look. Every rule in
+ * this extension reads `var(--rpt-*, fallback)`, so changing a value here re-themes the whole panel.
+ * The column is the right-most child of the viewer stage, so a width is all it needs.
+ */
+.rpt-column {
+  --rpt-ink: #1c2430;
+  --rpt-canvas: #10161e;
+  --rpt-panel: #10161e;
+  --rpt-line: rgba(236, 232, 224, 0.12);
+  --rpt-line-strong: rgba(236, 232, 224, 0.2);
+  --rpt-text: #f4efe6;
+  --rpt-muted: #9aa3b0;
+  /* quiet text: lighter than the brand's #6e7886, which is only 3.6:1 on the data column */
+  --rpt-dim: #8993a1;
+  --rpt-gold: #c4a574;
+  --rpt-gold-dim: #8c7350;
+  --rpt-header: #1c2430;
+  --rpt-data: #171e28;
+  --rpt-preview: #1a212b;
+  --rpt-nav: #0c1218;
+  /* the letter */
+  --rpt-paper: #f7f4ee;
+  --rpt-paper-ink: #1c2430;
+  --rpt-paper-rule: #e4ddd2;
+  /* section labels on paper: the brand's #8c7350 is 4.1:1 there, this one passes 4.5:1 */
+  --rpt-paper-label: #7a6340;
+  --rpt-danger: #e08a7a;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: var(--rpt-panel);
+  border-left: 1px solid var(--rpt-line);
+  color: var(--rpt-text);
+  font-family: Roboto, Inter, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 14px;
+}
+
+/* The brand's scrollbar: a gold thumb on the ink header colour. */
+.rpt-column *::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.rpt-column *::-webkit-scrollbar-track {
+  background: var(--rpt-header);
+}
+.rpt-column *::-webkit-scrollbar-thumb {
+  background: var(--rpt-gold);
+  border-radius: 999px;
+  border: 2px solid var(--rpt-header);
+}
+
+.rpt-column[data-mode='rail'] {
+  flex: 0 0 48px;
+}
+
+.rpt-column[data-mode='docked'] {
+  flex: 0 0 440px;
+  max-width: 60%;
+}
+
+.rpt-column[data-mode='expanded'] {
+  flex: 1 1 0;
+  /* Width of the Report data column when expanded (see the Expanded section below). */
+  --rpt-split-left: 40%;
+}
+
+.rpt-column [hidden] {
+  display: none !important;
+}
+
+/*
+ * A stage too narrow for the docked width (side panels open in a small window or frame): Reporting
+ * covers the stage instead of being squeezed, so it always opens fully. 733px = 440px / 60%.
+ */
+@container rpt-stage (max-width: 733px) {
+  .rpt-column[data-mode='docked'],
+  .rpt-column[data-mode='expanded'] {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    max-width: none;
+  }
+  /* Docked already fills the stage here, so Expand would change nothing visible; Dock stays when expanded. */
+  .rpt-column[data-mode='docked'] .rpt-toggle {
+    display: none;
+  }
+}
+
+/* Phones (`html.rpt-compact`, the Assistant mode's phone breakpoint): Reporting covers the viewer.
+   The cover declarations match the narrow-stage rule above (tests/ReportingColumn/coverRules.test.ts). */
+html.rpt-compact .rpt-column[data-mode='docked'],
+html.rpt-compact .rpt-column[data-mode='expanded'] {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  max-width: none;
+  /* Under viewport-fit=cover: Export and Sign stay above the home indicator, the text off a notch. */
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+/* Phones: docked already covers the viewer, so Expand would change nothing visible. */
+html.rpt-compact .rpt-column[data-mode='docked'] .rpt-toggle {
+  display: none;
+}
+
+/* ---- Rail ---- */
+/* One full-height button: open chevron, the mark in a tile, then the name written vertically. */
+.rpt-rail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0 20px;
+  background: transparent;
+  border: 0;
+  color: var(--rpt-gold, #c4a574);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.rpt-rail:hover,
+.rpt-rail:focus-visible {
+  background: color-mix(in srgb, var(--rpt-ink, #1c2430) 70%, transparent);
+}
+
+.rpt-rail-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--rpt-muted, #9aa6b6);
+  transition: color 0.15s, transform 0.15s;
+}
+
+/* The chevron nudges toward the viewer, the direction the panel opens. */
+.rpt-rail:hover .rpt-rail-chevron,
+.rpt-rail:focus-visible .rpt-rail-chevron {
+  color: var(--rpt-gold, #c4a574);
+  transform: translateX(-2px);
+}
+
+.rpt-rail-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  background: var(--rpt-ink, #1c2430);
+  border: 1px solid var(--rpt-line, #2e3a4c);
+  border-radius: 9px;
+  color: var(--rpt-gold, #c4a574);
+  transition: border-color 0.15s;
+}
+
+.rpt-rail:hover .rpt-rail-mark,
+.rpt-rail:focus-visible .rpt-rail-mark {
+  border-color: var(--rpt-gold, #c4a574);
+}
+
+.rpt-rail-label {
+  writing-mode: vertical-rl;
+  padding-top: 4px;
+  color: var(--rpt-muted, #9aa6b6);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.rpt-rail:hover .rpt-rail-label,
+.rpt-rail:focus-visible .rpt-rail-label {
+  color: var(--rpt-text, #ece8e0);
+}
+
+.rpt-rail-label .rpt-star {
+  margin: 6px 0 0;
+  font-size: 15px;
+  line-height: 1;
+}
+
+/* ---- Body ---- */
+.rpt-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rpt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--rpt-header);
+  border-bottom: 1px solid var(--rpt-line);
+}
+
+.rpt-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rpt-mark {
+  color: var(--rpt-gold, #c4a574);
+  display: inline-flex;
+}
+
+.rpt-title-text {
+  min-width: 0;
+}
+
+.rpt-title-text h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--rpt-text);
+  letter-spacing: 0.01em;
+}
+
+/* Who the report is for: patient, id and study date. It is also the first line of the letter. */
+.rpt-study {
+  margin: 1px 0 0;
+  max-width: 230px;
+  overflow: hidden;
+  color: var(--rpt-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rpt-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/*
+ * Status of the letter, as the server holds it. Draft, Preliminary and Signed differ by wording, a
+ * mark and the colour, so the locked state is not told by colour alone.
+ */
+.rpt-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--rpt-line-strong);
+  border-radius: 999px;
+  color: var(--rpt-gold);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.rpt-status-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rpt-status-preliminary {
+  border-color: var(--rpt-gold-dim);
+  background: color-mix(in srgb, var(--rpt-gold) 14%, transparent);
+}
+
+.rpt-status-signed {
+  border-color: var(--rpt-gold);
+  background: var(--rpt-gold);
+  color: #1c2430;
+  font-weight: 600;
+}
+
+/* ---- Buttons ---- */
+.rpt-column button {
+  font: inherit;
+  white-space: nowrap;
+}
+
+.rpt-outline-button,
+.rpt-primary-button,
+.rpt-chip {
+  background: transparent;
+  color: var(--rpt-text);
+  border: 1px solid var(--rpt-line-strong);
+  border-radius: 8px;
+  padding: 5px 11px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+/* The one action a dialog or a panel is about: gold, with ink text (6.7:1). */
+.rpt-primary-button,
+.rpt-outline-button[data-emphasis='true'] {
+  background: var(--rpt-gold);
+  border-color: var(--rpt-gold);
+  color: #1c2430;
+  font-weight: 600;
+}
+
+.rpt-primary-button:hover:not(:disabled),
+.rpt-outline-button[data-emphasis='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rpt-gold) 88%, white);
+  border-color: color-mix(in srgb, var(--rpt-gold) 88%, white);
+  color: #1c2430;
+}
+
+/* Icon buttons in the header: compact, borderless by default. */
+.rpt-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--rpt-muted, #9aa6b6);
+  font-size: 16px;
+  line-height: 1;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+/* Expand ↔ Dock: gold so it reads as the primary layout control. */
+.rpt-toggle {
+  color: var(--rpt-gold, #c4a574);
+}
+
+.rpt-icon-button:hover {
+  background: var(--rpt-ink, #1c2430);
+  border-color: var(--rpt-line, #2e3a4c);
+  color: var(--rpt-text, #ece8e0);
+}
+
+.rpt-toggle:hover {
+  color: var(--rpt-gold, #c4a574);
+  border-color: var(--rpt-gold, #c4a574);
+}
+
+.rpt-outline-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rpt-ink) 70%, white 6%);
+  border-color: var(--rpt-gold-dim);
+  color: var(--rpt-text);
+}
+
+/* Generate / Update: gold while the letter is behind the captured data (or was never generated), quiet
+   once it is current. Sign takes over the gold then. */
+
+.rpt-column button:focus-visible {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 2px;
+}
+
+.rpt-column button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Sign: quiet until the letter is current, then the gold action. It stays clickable while it is not
+   allowed (aria-disabled), so a click can say what to do first. */
+.rpt-sign {
+  margin-left: auto;
+  background: transparent;
+  color: var(--rpt-gold);
+  border: 1px solid var(--rpt-gold-dim);
+  border-radius: 8px;
+  padding-left: 14px;
+  padding-right: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.rpt-sign[data-emphasis='true'] {
+  background: var(--rpt-gold);
+  border-color: var(--rpt-gold);
+  color: #1c2430;
+}
+
+.rpt-sign[data-emphasis='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rpt-gold) 88%, white);
+}
+
+.rpt-sign[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---- Chips / Segmented control ---- */
+.rpt-chips {
+  display: flex;
+  align-items: center;
+  padding: 4px 12px 8px;
+}
+
+/* The track holds both tabs in one visual unit */
+.rpt-tab-track {
+  display: flex;
+  align-items: center;
+  background: var(--rpt-header);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Individual tab — no borders, no padding carried over from .rpt-chip base */
+.rpt-chip {
+  position: relative;
+  flex: 1;
+  border: none !important;
+  border-radius: 6px !important;
+  padding: 5px 14px !important;
+  font-size: 12px !important;
+  font-weight: 500;
+  color: var(--rpt-muted, #9aa6b6);
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+  letter-spacing: 0.01em;
+  text-align: center;
+}
+
+/*
+ * Divider between the two tabs. It sits in the track gap (5px: 2px, the 1px line, 2px), so it never
+ * overlaps the active card and shows whichever tab is active.
+ */
+.rpt-chip + .rpt-chip::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -3px;
+  width: 1px;
+  height: 16px;
+  margin-top: -8px;
+  background: var(--rpt-line, #2e3a4c);
+  pointer-events: none;
+}
+
+/* Active tab: slightly raised card look */
+.rpt-chip-active {
+  background: var(--rpt-panel) !important;
+  color: var(--rpt-gold) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.rpt-chip:hover:not(.rpt-chip-active) {
+  color: var(--rpt-text, #ece8e0);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rpt-star {
+  margin-left: 2px;
+  color: var(--rpt-gold, #c4a574);
+}
+
+/* ---- Content ---- */
+.rpt-content {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--rpt-line, #2e3a4c);
+  border-bottom: 1px solid var(--rpt-line, #2e3a4c);
+}
+
+/* Starting state: the session is not ready yet. Center the status and leave the
+   bottom-right clear so the assistant widget is not sitting on the message. */
+.rpt-starting {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px 28px 96px;
+  text-align: center;
+}
+
+.rpt-starting-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  color: var(--rpt-gold, #c4a574);
+  background: var(--rpt-ink, #1c2430);
+  border: 1px solid var(--rpt-line, #2e3a4c);
+  animation: rpt-starting-pulse 1.6s ease-in-out infinite;
+}
+
+.rpt-starting-title {
+  margin: 0;
+  color: var(--rpt-text, #ece8e0);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.rpt-starting-hint {
+  margin: 0;
+  max-width: 240px;
+  color: var(--rpt-muted, #9aa6b6);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@keyframes rpt-starting-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Signed out on the direct viewer: same layout as Starting, but nothing is loading. */
+.rpt-signin-mark {
+  animation: none;
+}
+
+.rpt-signin-button {
+  margin-top: 10px;
+  min-width: 96px;
+}
+
+/* Website pages (sign-up, Terms, profile) open in a new tab, styled like the buttons beside them. */
+.rpt-signin-link {
+  display: inline-block;
+  box-sizing: border-box;
+  text-align: center;
+  text-decoration: none;
+}
+
+/* Tenant choice for the viewer's own sign-in: a short column of full-width buttons. */
+.rpt-tenant-picker {
+  width: 100%;
+  max-width: 280px;
+  margin-top: 10px;
+}
+
+.rpt-tenant-picker ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.rpt-tenant-button {
+  width: 100%;
+  justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rpt-starting-mark {
+    animation: none;
+  }
+}
+
+/*
+ * ---- Saving a report item ----
+ * Items are written to the backend on Enter (create), save (update) and the bin (delete). While a
+ * write runs the content shows a slim progress bar (data-item-saving), and a create also puts a
+ * spinner in the "add item" row (see reporting/ui/reporting.css). Enter is blocked in code
+ * (useReportItemBusy) so the text cannot be submitted twice.
+ */
+.rpt-content[data-item-saving]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    transparent 0,
+    var(--rpt-muted, #9aa6b6) 50%,
+    transparent 100%
+  );
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: rpt-saving-bar 1.1s ease-in-out infinite;
+}
+
+@keyframes rpt-saving-bar {
+  0% {
+    background-position: -40% 0;
+  }
+  100% {
+    background-position: 140% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rpt-content[data-item-saving]::before {
+    animation: none;
+    background-size: 100% 100%;
+    opacity: 0.6;
+  }
+}
+
+/* Visible to assistive technology only. */
+.rpt-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* New captured data is not in the letter yet: a short hint just above Generate. */
+.rpt-stale-hint {
+  margin: 0;
+  padding: 7px 12px 0;
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--rpt-gold, #c4a574);
+}
+
+/*
+ * Auto-generate on the Report preview heading line, and the hand-edit
+ * warning's "Do not show this again". The box and its text always sit together: the viewer's global
+ * styles must not stretch the box or spread the two apart on a phone.
+ */
+.rpt-auto-generate,
+.rpt-dont-show {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: auto;
+  max-width: 100%;
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+.rpt-auto-generate input,
+.rpt-dont-show input {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+}
+.rpt-auto-generate span,
+.rpt-dont-show span {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.rpt-auto-generate {
+  flex: 0 0 auto;
+  margin-left: 10px;
+  white-space: nowrap;
+  color: var(--rpt-muted, inherit);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.rpt-dont-show {
+  margin-top: 10px;
+}
+
+/* Required fields still empty, in the Prelim and Sign dialogs. Each name jumps to its field. */
+.rpt-required-warning {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(176, 106, 32, 0.45);
+  background: rgba(176, 106, 32, 0.12);
+  font-size: 13px;
+  text-align: left;
+}
+.rpt-required-warning p {
+  margin: 0 0 4px;
+}
+.rpt-required-warning ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.rpt-field-jump {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.rpt-field-jump:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* ---- Footer ---- */
+/*
+ * One row, whatever the label of Generate says and however wide the panel is: a second row would
+ * take its height from the letter. So it never wraps; in a narrow panel the buttons get smaller
+ * first (see the container query below), and only then do they shrink and clip their text.
+ */
+.rpt-footer {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 12px 12px;
+  background: var(--rpt-header);
+  border-top: 1px solid var(--rpt-line);
+  container-type: inline-size;
+}
+
+/* A letter is being generated, saved or signed: dim the panel and say so. */
+.rpt-working {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(16, 22, 30, 0.55);
+  color: var(--rpt-text);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.rpt-working i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--rpt-gold);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: rpt-spin 0.8s linear infinite;
+}
+
+@keyframes rpt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rpt-working i {
+    animation: none;
+  }
+}
+
+/* Force every footer button to exactly the same height */
+.rpt-footer button {
+  height: 32px;
+  padding-top: 0;
+  padding-bottom: 0;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* last resort in a very narrow panel: shrink and clip the label rather than wrap */
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rpt-footer .rpt-outline-button {
+  padding-left: 9px;
+  padding-right: 9px;
+  font-size: 12px;
+}
+
+/*
+ * Generate / Update leads the row with its sparkle, as in the standalone report editor. It takes the free width
+ * (at least what "Generating…" needs), so nothing shifts while it works.
+ */
+.rpt-footer .rpt-generate {
+  flex: 1 1 9em;
+  gap: 6px;
+  max-width: 13em;
+}
+
+.rpt-footer .rpt-generate svg {
+  flex: none;
+}
+
+/* Generate's slot in the row; it also holds the tooltip, which the button would clip. */
+.rpt-footer .rpt-generate-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 9em;
+  min-width: 0;
+  max-width: 13em;
+}
+
+.rpt-footer .rpt-generate-wrap .rpt-generate {
+  flex: 1 1 auto;
+  max-width: none;
+  width: 100%;
+}
+
+/* Manual preview edits: a small warning mark on Generate, and a tooltip on hover and keyboard focus. */
+.rpt-footer .rpt-generate .rpt-generate-warn {
+  color: var(--rpt-gold, #c4a574);
+}
+
+/* On an emphasized (gold) button, inherit the dark ink text colour instead of drawing gold on gold. */
+.rpt-footer .rpt-generate[data-emphasis='true'] .rpt-generate-warn {
+  color: inherit;
+}
+
+.rpt-generate-tip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 15;
+  width: max-content;
+  max-width: min(240px, 80vw);
+  padding: 6px 9px;
+  border: 1px solid var(--rpt-line-strong);
+  border-radius: 6px;
+  background: var(--rpt-header);
+  color: var(--rpt-text);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.rpt-generate-wrap:hover .rpt-generate-tip,
+.rpt-generate-wrap:focus-within .rpt-generate-tip {
+  display: block;
+}
+
+/* Download: an icon button with a label for screen readers and a tooltip. */
+.rpt-footer .rpt-footer-icon {
+  flex: none;
+  width: 32px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--rpt-line-strong);
+  border-radius: 8px;
+  color: var(--rpt-muted);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.rpt-footer .rpt-footer-icon:hover:not(:disabled),
+.rpt-footer .rpt-footer-icon[aria-expanded='true'] {
+  border-color: var(--rpt-gold-dim);
+  color: var(--rpt-text);
+  background: color-mix(in srgb, var(--rpt-ink) 70%, white 6%);
+}
+
+/* Between the drafting actions and the issuing ones (Prelim, Sign). */
+.rpt-footer-gap {
+  flex: 1 1 0;
+  min-width: 4px;
+}
+
+/* Touch: 44px targets. */
+@media (pointer: coarse) {
+  .rpt-footer button {
+    height: 44px;
+  }
+
+  .rpt-footer .rpt-footer-icon {
+    width: 44px;
+  }
+
+  .rpt-export-menu button {
+    min-height: 44px;
+  }
+}
+
+/* Sign is the action the panel is about: it is the last to give way */
+.rpt-footer .rpt-sign {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+
+/* ---- Template picker, above both views ---- */
+.rpt-template {
+  flex-shrink: 0;
+  padding: 2px 12px 6px;
+}
+
+.rpt-template .rr-template-row {
+  padding: 0;
+  border-bottom: 0;
+}
+
+/*
+ * A narrow panel: smaller buttons, so that the whole row still fits. The widths are those the
+ * longest labels need (measured: "Generating…" and "Signed"): the normal size fits from a panel of
+ * 432px, this one from 390px, the next from 366px. (The container is the footer, less its padding.)
+ */
+@container (max-width: 408px) {
+  .rpt-footer .rpt-outline-button {
+    padding-left: 7px;
+    padding-right: 7px;
+    font-size: 11.5px;
+  }
+
+  .rpt-footer .rpt-sign {
+    padding-left: 10px;
+    padding-right: 10px;
+    font-size: 11.5px;
+  }
+}
+
+/* a phone-width panel: smaller still (a little before the 366px it needs, so no label is clipped by a pixel) */
+@container (max-width: 374px) {
+  .rpt-footer .rpt-outline-button {
+    padding-left: 5px;
+    padding-right: 5px;
+    font-size: 11px;
+  }
+
+  .rpt-footer .rpt-sign {
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 11px;
+    letter-spacing: 0.03em;
+  }
+}
+
+
+.rpt-export {
+  position: relative;
+}
+
+.rpt-export-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 100px;
+  background: var(--rpt-header);
+  border: 1px solid var(--rpt-line-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  z-index: 10;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.rpt-export-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--rpt-muted, #9aa6b6);
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.rpt-export-menu button svg {
+  flex: none;
+}
+
+.rpt-export-menu button:last-child {
+  border-bottom: none;
+}
+
+.rpt-export-menu button:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--rpt-text, #ece8e0);
+}
+
+/* ---- Assistant pointer (drawn over the viewer stage) ---- */
+.rpt-pointer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.rpt-pointer-line {
+  stroke: var(--rpt-gold, #c4a574);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.rpt-pointer-dot {
+  fill: var(--rpt-gold, #c4a574);
+}
+
+/*
+ * ---- Expanded ----
+ * Header, content and footer all span the full width of the column. The two report views are
+ * shown side by side: Report data on the left, the letter (Preview) on the right.
+ * Docked and rail keep the single-view layout with the Report data / Preview tabs.
+ */
+/* Column headings that stand in for the chips */
+.rpt-split-heads {
+  display: grid;
+  grid-template-columns: var(--rpt-split-left) 1fr;
+  padding: 4px 0 8px;
+}
+
+.rpt-split-head--preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rpt-split-head {
+  padding: 0 12px;
+  color: var(--rpt-muted, #9aa6b6);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/*
+ * Where the letter stands with the server (no Save button: it saves itself). Quiet while it saves or
+ * is saved; red, and a button, when a save failed.
+ */
+.rpt-save-status {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--rpt-muted);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+}
+
+.rpt-save-status[data-state='failed'] {
+  color: #f2a7a7;
+  border: 1px solid rgba(242, 120, 120, 0.55);
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.rpt-save-status[data-state='failed']:hover {
+  background: rgba(242, 120, 120, 0.12);
+}

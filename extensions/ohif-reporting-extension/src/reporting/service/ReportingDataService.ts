@@ -1,0 +1,2633 @@
+import { PubSubService } from '@ohif/core';
+import { ReportApiClient } from '../api/ReportApiClient';
+import { ReportApiError, toFailure } from '../api/ReportApiError';
+import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
+import type { EditorPort } from '../editor/EditorPort';
+import { isImageItem, itemKey, viewType } from '../itemGroups';
+import {
+  LetterAction,
+  LetterStatus,
+  ReportLockedError,
+  STATUS_AFTER,
+  hasLetterContent,
+  normaliseLetterStatus,
+  stripHiddenLetterNodes,
+  stripStatusLines,
+} from '../letter';
+import { readPriorReportText } from '../priorReport';
+import type { PriorFileLike } from '../priorReport';
+import { studyLineOf } from '../studyMetadata';
+import { buildExportHtml, downloadHtml, downloadPdf, embedImages, exportFileName, printHtml } from '../template/exportHtml';
+import { jumpToField, requiredFieldCheck, requiredFieldMessage } from '../template/omitEmptyOptional';
+import { reportClipboardHtml, reportPlainText, writeReportToClipboard } from '../copyReport';
+import { renderPdf } from '../template/exportPdf';
+import { findListedTemplate, pickInitialTemplate, savedTemplateMissingMessage } from '../template/templateOwner';
+import type { TemplateDefaultNotice, TemplateDefaults } from '../template/templateOwner';
+import { normaliseTemplates, withGenerativeContainers } from '../template/normaliseTemplates';
+import { readPath, readUserPath, resolvePlaceholders } from '../template/placeholders';
+import { syncTemplateFromDom } from '../template/syncFromDom';
+import { buildEditorHtml, renderKeyImages } from '../template/templateHtml';
+import type {
+  ApplyOutcome,
+  RenderFailure,
+  Report,
+  ReportItem,
+  ReportSession,
+  ReportTemplate,
+  StaleChange,
+  StaleReason,
+} from '../types';
+import { REPORTING_EVENTS } from './events';
+import { StaleTracker } from './StaleTracker';
+import { errorLabel } from '../../utils/errorLabel';
+import { MAX_IMAGE_BYTES, isAllowedImageType } from '../imageLimits';
+
+const RENDER_FAILURE_TITLE = 'Generate failed';
+const GENERATE_FAILURE_MESSAGE = 'Generate failed. Your report is still here, try again.';
+
+/** Long enough for the sanitizer sentence; short enough that a stack trace is not shown. */
+const DETAIL_MAX_LENGTH = 300;
+
+/**
+ * True when Generate should show the server's own sentence: a problem+json
+ * `PromptSanitizationFailed` title, or a 503 problem+json body, and only when
+ * that sentence is at most DETAIL_MAX_LENGTH characters.
+ */
+function hasServerProvidedDetail(error: ReportApiError): boolean {
+  const message = error.messages?.[0];
+  if (!message || message.length > DETAIL_MAX_LENGTH) {
+    return false;
+  }
+  if (message === 'Something went wrong. Your report is still here, try again.') {
+    return false;
+  }
+  if (error.status !== undefined && message === `The server answered ${error.status}.`) {
+    return false;
+  }
+  if (error.title === 'PromptSanitizationFailed') {
+    return true;
+  }
+  return error.status === 503 && error.problemJson === true;
+}
+
+const LETTER_FAILURE_TITLES: Record<LetterAction | 'autosave', string> = {
+  SaveDraft: 'The report could not be saved',
+  Prelim: 'The preliminary could not be issued',
+  Sign: 'The report could not be signed',
+  autosave: 'The report could not be saved',
+};
+
+/** How long the letter waits after the last change before it is saved on its own. */
+export const AUTOSAVE_DELAY_MS = 1500;
+
+/** A left letter that failed to save is retried on its own this many times, from this delay, doubling. */
+export const LEFT_RETRY_LIMIT = 4;
+export let LEFT_RETRY_BASE_MS = 2000;
+/** Tests only. */
+export function setLeftRetryBaseMs(ms: number): void {
+  LEFT_RETRY_BASE_MS = ms;
+}
+
+/** Where the letter stands with the server, as the panel shows it next to the actions. */
+export type AutosaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'failed';
+
+/** The letter as it was when a save was asked for: what gets sent, and for which session. */
+interface LetterCopy {
+  session: ReportSession;
+  reportId: string | null;
+  letterHtml: string;
+  templateId: string;
+  epoch: number;
+  revision: number;
+  /** A preliminary letter stays preliminary when it saves itself. */
+  preliminary: boolean;
+  /** The sign-in it was written under (see forgetKeptLetters): a copy from before a sign-out is never sent. */
+  account: number;
+}
+
+/**
+ * A left letter is not kept or tried again after these answers: they will not change by trying again
+ * (400 refused, 403 not allowed, 404 no such report, 409 signed, 413 too large).
+ */
+const FINAL_SAVE_STATUSES = new Set([400, 403, 404, 409, 413]);
+
+/** Prelim or Sign refused because required fields are empty. */
+export const REQUIRED_FIELDS_TITLE = 'Fill in the required fields';
+
+export type RequiredFieldAction = 'sign' | 'prelim';
+
+/** What omitEmptyOptional.js requiredFieldCheck returns. */
+export interface RequiredFieldCheck {
+  mode: 'block' | 'warn' | 'off';
+  missing: { label: string; field: Element }[];
+  blocked: boolean;
+}
+
+function isFinalSaveError(error: unknown): boolean {
+  return (error instanceof ReportApiError && error.status !== undefined && FINAL_SAVE_STATUSES.has(error.status)) || isReportGone(error);
+}
+
+/** How long the Assistant's delete waits for the radiologist's answer before the item is kept. */
+export const REMOVAL_QUESTION_TIMEOUT_MS = 120_000;
+const LEFT_NOT_SAVED_TITLE = 'Your last changes to the previous report were not saved';
+const CHANGED_ELSEWHERE_MESSAGE = 'That report was changed somewhere else after you left it, so the newer version was kept.';
+const SIGNED_OUT_MESSAGE = 'You signed out or switched accounts before they could be saved, so they were not kept.';
+const CHOOSE_FIRST: RenderFailure = {
+  title: 'Choose which version to keep first',
+  messages: ['This report was changed somewhere else. Keep yours or show the newer one, then try again.'],
+};
+const NEWER_SHOWN: RenderFailure = {
+  title: 'This report was changed somewhere else',
+  messages: ['The newer version is now shown. Check it, then try again.'],
+};
+
+/** What reading the server's letter of the open report found (see checkOpenLetter). */
+type OpenLetterCheck = 'same' | 'reloaded' | 'conflict' | 'stale';
+
+/** The server's letter replaced the one on screen (see checkOpenLetter): the panel says so. */
+export interface LetterReplaced {
+  /** It was signed somewhere else. */
+  signed: boolean;
+  /** Changes on screen that the server did not have were dropped (only when it was signed). */
+  lost: boolean;
+}
+
+/**
+ * A kept letter's report does not exist under the account it is sent with: 404, or the server's own
+ * "not found" (the API answers a report missing from the tenant with a 500 for now).
+ */
+function isReportGone(error: unknown): boolean {
+  if (!(error instanceof ReportApiError)) {
+    return false;
+  }
+  if (error.status === 404 || error.code === 'not_found' || error.code === 'report_not_found') {
+    return true;
+  }
+  return error.status !== undefined && error.status >= 500 && error.messages.some(message => /\bnot found\b/i.test(message));
+}
+
+/** Server times (`letterUpdatedAt`) in order. Unreadable times count as different, not older. */
+function isLaterServerTime(server: string | null | undefined, known: string | null | undefined): boolean {
+  if (!server) {
+    return false;
+  }
+  if (!known) {
+    return true;
+  }
+  const a = Date.parse(server);
+  const b = Date.parse(known);
+  if (Number.isNaN(a) || Number.isNaN(b)) {
+    return server !== known;
+  }
+  return a > b;
+}
+
+/** The open study as the placeholders see it. */
+export interface StudyMetadata {
+  studyInstanceUID: string;
+  /** A naturalised DICOM instance of the study (tag name -> value). */
+  instance: unknown;
+}
+
+export interface ReportingDataServiceDeps {
+  api: ReportApiClient;
+  /** Reads the study that is open in the viewer, for `{{D:...}}` placeholders. */
+  getStudyMetadata?: () => StudyMetadata | null | undefined;
+  /** The template uid the site asked this study to open in, if any (`template=<uid>`). */
+  getPreferredTemplateId?: () => string | null | undefined;
+  now?: () => Date;
+  /** Makes a `blob:` URL for fetched picture bytes. Replaced in tests. */
+  createObjectUrl?: (blob: Blob) => string;
+  revokeObjectUrl?: (url: string) => void;
+  /** Delay before a change to the letter is saved on its own. Default {@link AUTOSAVE_DELAY_MS}. */
+  autosaveDelayMs?: number;
+}
+
+export type InitState = 'idle' | 'loading' | 'ready' | 'error';
+
+export interface RenderFinished {
+  outcome: ApplyOutcome;
+  /** Ids of the report items the model says it used. */
+  citedItemIds: string[];
+  /** Findings that fit no AI field. */
+  unplacedFindings: ReportItem[];
+  /** False when there is no **Other** field to list them in. */
+  unplacedShown: boolean;
+}
+
+/** The letter as the panel needs to know it. */
+export interface LetterState {
+  /** The server's status. `Draft` until a letter has been saved. */
+  status: LetterStatus;
+  /** A letter has been saved on the server (in any status). */
+  saved: boolean;
+  /** UTC time of the last save. */
+  updatedAt: string | null;
+  /** There is a letter on screen: generated, restored or saved. */
+  hasLetter: boolean;
+  /** Signed: nothing can be changed any more. */
+  locked: boolean;
+  /** Hand edits since the letter was last generated or saved. */
+  edited: boolean;
+  /**
+   * The letter may hold hand-typed text that Generate could replace: edited since the last Generate
+   * (a save does not clear it), or a saved letter loaded from the server, whose edits cannot be told apart.
+   */
+  handEdited: boolean;
+  /**
+   * The user typed in the preview since the last Generate (or since the letter was opened). Generate
+   * carries a warning while it is true. A saved letter loaded back does not set it.
+   */
+  previewEdited: boolean;
+  /** The preview is read-only until the user presses Edit and confirms (always false once signed). */
+  previewLocked: boolean;
+  /** Prelim or Sign (or a save the user asked for) is running: the panel waits for it. */
+  saving: boolean;
+  /** The letter on screen has changes the server does not have yet. */
+  unsaved: boolean;
+  /** The letter saves itself: where that stands. `failed` stays until a save succeeds. */
+  autosave: AutosaveStatus;
+  /**
+   * Edits of a report that was left (another study or session opened) could not be saved yet. They
+   * are kept and retried; the panel says so until they are saved. Saves of the open letter do not
+   * clear this.
+   */
+  leftUnsaved: boolean;
+  /**
+   * The server has a newer letter of this report than the one on screen (saved somewhere else while
+   * the viewer was hidden), and the screen has changes of its own. Nothing is saved until the user
+   * keeps theirs (keepMyLetter) or takes the newer one (showNewerLetter).
+   */
+  newerElsewhere: boolean;
+}
+
+export interface LetterFailed {
+  action: LetterAction | 'autosave';
+  failure: RenderFailure;
+  /** About a report that was left, not the open letter: saves of the open letter do not clear it. */
+  left?: boolean;
+}
+
+const itemId = itemKey;
+
+/**
+ * Everything the Reporting panel knows about the report of the current session: its items, the
+ * templates, the working template, the letter and its status, the stale state, and the render.
+ *
+ * It is the object the rest of the extension talks to. It does not touch the DOM: the editor is
+ * attached through {@link EditorPort}.
+ * Requests that finish after the session or template changed are discarded.
+ */
+
+/**
+ * One section of the printable report, the same rule as the standalone report editor's letterCopyRoot: the
+ * section with that data-section-name, or null when it is not there or holds only its title.
+ */
+function sectionCopyRoot(body: HTMLElement, sectionName: string): HTMLElement | null {
+  const section = Array.from(body.querySelectorAll<HTMLElement>('section[data-section-name]')).find(
+    node => node.getAttribute('data-section-name') === sectionName
+  );
+  if (!section) {
+    return null;
+  }
+  const words = Array.from(section.childNodes)
+    .filter(node => !(node.nodeType === 1 && /^(H[1-6]|HEADER)$/i.test((node as Element).tagName)))
+    .map(node => node.textContent ?? '')
+    .join('')
+    .trim();
+  return words ? section : null;
+}
+export default class ReportingDataService extends PubSubService {
+  static EVENTS = REPORTING_EVENTS;
+
+  private readonly api: ReportApiClient;
+  private readonly getStudyMetadata?: () => StudyMetadata | null | undefined;
+  private readonly getPreferredTemplateId?: () => string | null | undefined;
+  private readonly now: () => Date;
+  private readonly createObjectUrl: (blob: Blob) => string;
+  private readonly revokeObjectUrl: (url: string) => void;
+
+  private session: ReportSession | null = null;
+  private reportId: string | null = null;
+  /** Bumped whenever the session changes; answers that belong to an older value are dropped. */
+  private epoch = 0;
+
+  private items: ReportItem[] = [];
+  private templates: ReportTemplate[] = [];
+  private selected: ReportTemplate | undefined;
+  /**
+   * Kept across sessions: a new session starts on the template the radiologist last used, but only when no
+   * default applies (a set default always wins for a new report).
+   */
+  private lastTemplateId: string | null = null;
+  /** GET /TemplateDefaults, the same server-side preference the standalone report editor reads. Null when unavailable. */
+  private templateDefaults: TemplateDefaults | null = null;
+  /** The one-time fallback notice on screen (acknowledged when shown), or null. */
+  private templateNotice: TemplateDefaultNotice | null = null;
+  /**
+   * The saved letter's template could not be found (404): the warning the panel shows, naming it. While it is
+   * set and no template is picked, the saved letter is shown read-only and nothing is generated or saved.
+   */
+  private templateWarning: { templateId: string; message: string } | null = null;
+  private readonly acknowledgedNotices = new Set<string>();
+  private userData: Record<string, unknown> = {};
+
+  private editor: EditorPort | null = null;
+  private readonly stale = new StaleTracker();
+  private lastStale = false;
+
+  private initState: InitState = 'idle';
+  private initFailure: RenderFailure | null = null;
+  private initPromise: Promise<void> | null = null;
+
+  private renderPromise: Promise<boolean> | null = null;
+  private renderAbort: AbortController | null = null;
+
+  private pending = { create: 0, write: 0 };
+  /** Item writes in flight, so Generate can wait for them. */
+  private inflightWrites = new Set<Promise<unknown>>();
+  /** Open add and edit rows: each saves what it holds when asked (see `flushPendingEdits`). */
+  private pendingEdits = new Set<() => Promise<boolean>>();
+  private cited = new Set<string>();
+  /** The Assistant's delete waiting on the radiologist: the item and how to answer. */
+  private removalQuestion: { item: ReportItem; answer: (confirmed: boolean) => void } | null = null;
+  /** Items added, changed or removed since the last render: id -> type. */
+  private dirty = new Map<string, string>();
+
+  // the letter
+  private letterStatus: LetterStatus | null = null;
+  private letterUpdatedAt: string | null = null;
+  /** A letter loaded from the server, waiting for the editor and the template it was written in. */
+  private restored: { html: string; templateId: string | null } | null = null;
+  private edited = false;
+  private handEdited = false;
+  private previewEdited = false;
+  /** Edit was pressed and confirmed: the preview takes typing until Generate or another report. */
+  private previewUnlocked = true;
+  private saving = false;
+  private lastLetterKey = '';
+  /**
+   * Saves run one after the other, in the order they were asked for. Each one reads the letter when
+   * it starts, so a save asked for while another is running sends the newer letter, never the old one.
+   */
+  private saveChain: Promise<unknown> = Promise.resolve();
+  /** A draft save that is queued and has not started yet: a second request joins it. */
+  private queuedDraft: Promise<boolean> | null = null;
+  private readonly autosaveDelayMs: number;
+  private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped on every change to the letter, so a save knows whether it caught the latest one. */
+  private letterRevision = 0;
+  private savedRevision = 0;
+  private autosaveStatus: AutosaveStatus = 'idle';
+  /** Letters of reports that were left and could not be saved yet, by report id: retried until saved. */
+  private leftCopies = new Map<string, LetterCopy>();
+  private leftRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private leftRetryCount = 0;
+  /**
+   * By report id: every save of that report still queued or running (see setSession). A left letter
+   * is sent after them, so an older letter of the same report never lands last. Reports do not wait
+   * for each other.
+   */
+  private leftChains = new Map<string, Promise<unknown>>();
+  /**
+   * By report id: the server's `letterUpdatedAt` of the last letter this tab saved or loaded. A kept
+   * letter is not sent, or opened, over a letter the server saved later (the standalone report editor).
+   */
+  private knownLetterTimes = new Map<string, string | null>();
+  /** Kept letters whose first save failed: before each retry the server's letter is checked first. */
+  private failedOnce = new WeakSet<LetterCopy>();
+  /** Bumped on sign-out and tenant change: kept letters from before are dropped, never sent. */
+  private accountEpoch = 0;
+  /** The sign-in the open letter's changes were made under. */
+  private sessionAccount = 0;
+  /** Reads the tenant picked in this tab (see watchAccount). */
+  private accountKeyOf: (() => string | null) | null = null;
+  private lastAccountKey: string | null = null;
+  /** The letter just loaded is a left letter that the server does not have yet: save it once shown. */
+  private adoptLeftLetter: LetterCopy | null = null;
+  /** The newest left letter queued for each report: an older one still queued is not sent. */
+  private latestLeft = new Map<string, LetterCopy>();
+  /**
+   * The viewer was hidden (the tab, or a hosting page hiding it with CSS while the standalone report editor is
+   * open). The letter on screen was read from the server before that and may be older than the
+   * server's now: before the next save of the open letter, or when the viewer is shown or used
+   * again, the server's letter is read first (see checkOpenLetter).
+   */
+  private letterCheckNeeded = false;
+  /** The read started by refreshIfChangedElsewhere, so several triggers share one. */
+  private letterCheckRun: Promise<void> | null = null;
+  /**
+   * refreshIfChangedElsewhere already found the server's letter unchanged since the viewer was hidden.
+   * Further focus or clicks do not read it again; the next save still does, once (a focus event can
+   * come while the app still hides the viewer, before the standalone report editor saved).
+   */
+  private refreshedSinceHidden = false;
+  /** See LetterState.newerElsewhere: the server's time of that newer letter. */
+  private newerElsewhere: { serverTime: string | null } | null = null;
+  /** The queued draft save reads the server's letter first (queued after the viewer was hidden). */
+  private queuedDraftChecks = false;
+
+  /** Pictures of stored images, by item id. A failed fetch is not kept, so it can be tried again. */
+  private imageUrls = new Map<string, Promise<string | null>>();
+
+  constructor(deps: ReportingDataServiceDeps) {
+    super(ReportingDataService.EVENTS);
+    this.api = deps.api;
+    this.getStudyMetadata = deps.getStudyMetadata;
+    this.getPreferredTemplateId = deps.getPreferredTemplateId;
+    this.now = deps.now ?? (() => new Date());
+    this.createObjectUrl = deps.createObjectUrl ?? (blob => URL.createObjectURL(blob));
+    this.revokeObjectUrl = deps.revokeObjectUrl ?? (url => URL.revokeObjectURL(url));
+    this.autosaveDelayMs = deps.autosaveDelayMs ?? AUTOSAVE_DELAY_MS;
+  }
+
+  // ---- session ----------------------------------------------------------------------------
+
+  getSession(): ReportSession | null {
+    return this.session;
+  }
+
+  getReportId(): string | null {
+    return this.reportId;
+  }
+
+  /**
+   * Points the service at a session (or at none). Everything that belonged to the previous session
+   * is dropped, and any request still running for it is cancelled and its answer ignored.
+   */
+  setSession(session: ReportSession | null): void {
+    const sameSession =
+      this.session?.sessionId === session?.sessionId &&
+      (this.session?.reportId ?? null) === (session?.reportId ?? null);
+    if (sameSession) {
+      return;
+    }
+
+    // Edits not saved yet belong to the session being left: send them before it is let go, but only
+    // after every save of that report already queued or running, so an older letter can never land
+    // last and overwrite them.
+    const leaving = this.hasUnsavedLetter() ? this.copyLetter() : null;
+    if (leaving && (this.newerElsewhere || this.letterCheckNeeded)) {
+      // The server may have a newer letter of that report (saved while the viewer was hidden): read
+      // it first, as before a retry, so these edits are not sent over it.
+      this.failedOnce.add(leaving);
+    }
+    const previousSaves = this.saveChain;
+    const leftReportId = this.reportId;
+    this.cancelAutosave();
+    this.letterCheckNeeded = false; // the next report is read from the server when it opens
+    this.letterCheckRun = null;
+    this.refreshedSinceHidden = false;
+    this.newerElsewhere = null;
+
+    // A delete question belongs to the report it was asked on.
+    this.removalQuestion?.answer(false);
+    this.epoch += 1;
+    this.renderAbort?.abort();
+    this.renderAbort = null;
+    this.renderPromise = null;
+    this.saveChain = Promise.resolve();
+    this.queuedDraft = null;
+    this.queuedDraftChecks = false;
+    this.adoptLeftLetter = null;
+    this.saving = false;
+    this.letterRevision = 0;
+    this.savedRevision = 0;
+    this.autosaveStatus = 'idle';
+    this.editor?.setLoading(false);
+
+    this.session = session ? { ...session } : null;
+    this.reportId = session?.reportId ?? null;
+    this.items = [];
+    this.templates = [];
+    this.selected = undefined;
+    this.templateWarning = null;
+    this.userData = {};
+    this.cited = new Set();
+    this.dirty = new Map();
+    this.letterStatus = null;
+    this.letterUpdatedAt = null;
+    this.restored = null;
+    this.edited = false;
+    this.handEdited = false;
+    this.previewEdited = false;
+    this.previewUnlocked = true;
+    this.releaseImages();
+    this.initPromise = null;
+    this.initFailure = null;
+    this.setInitState('idle');
+    this.stale.reset();
+    this.emitStale('reset');
+    this.pending = { create: 0, write: 0 };
+    this.broadcast(ReportingDataService.EVENTS.BUSY_CHANGED, this.getBusy());
+    this.editor?.setLocked(false);
+    // A new report opens read-only: the empty editor cannot be typed in before its template loads.
+    this.editor?.setReadOnly?.(true);
+    this.editor?.setHtml('');
+    this.emitLetter();
+
+    this.sessionAccount = this.accountEpoch;
+    this.broadcast(ReportingDataService.EVENTS.SESSION_CHANGED, { session: this.session });
+
+    if (leftReportId) {
+      // Opening that report again waits for these (and only these) before it reads the letter.
+      this.chainLeft(leftReportId, previousSaves);
+    }
+    if (leaving) {
+      void this.queueLeftLetter(leaving);
+    }
+  }
+
+  // ---- loading ----------------------------------------------------------------------------
+
+  getInitState(): InitState {
+    return this.initState;
+  }
+
+  getInitFailure(): RenderFailure | null {
+    return this.initFailure;
+  }
+
+  /**
+   * Loads the report, the templates and the user's placeholder data, then selects a template and
+   * shows it. A letter saved earlier is shown in the template it was written in. Safe to call
+   * repeatedly: one load runs at a time, and a failed load can be retried.
+   */
+  initialize(): Promise<void> {
+    if (!this.session) {
+      return Promise.resolve();
+    }
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+    const epoch = this.epoch;
+    const session = this.session;
+    this.initFailure = null;
+    this.setInitState('loading');
+
+    const load = async () => {
+      try {
+        const [report, templates, userData, defaults] = await Promise.all([
+          this.loadReport(session),
+          this.api.listTemplates(),
+          // Placeholders are a nicety: a failure here must not stop the editor from opening.
+          this.api.getUserData().catch(() => ({} as Record<string, unknown>)),
+          // So are the defaults: without them (an older API) the picker opens as before.
+          this.loadTemplateDefaults(),
+        ]);
+        if (epoch !== this.epoch) {
+          return;
+        }
+
+        this.items = report.items;
+        this.stale.reset();
+        this.dirty = new Map();
+        this.userData = userData;
+        this.templates = normaliseTemplates(templates);
+        // Pickers list published (ACTIVE) templates only. A letter written in a draft or a retired template
+        // reopens in that template, fetched by its exact id, and is never moved to another one on its own.
+        // A network or server error fails the load (initFailure, and the panel's retry); a 404 opens the
+        // report with a warning and no template picked.
+        const savedTemplateId = report.templateId;
+        let missingTemplateId: string | null = null;
+        if (savedTemplateId && !findListedTemplate(this.templates, savedTemplateId)) {
+          const fetched = await this.api.getTemplate(savedTemplateId);
+          if (epoch !== this.epoch) {
+            return;
+          }
+          if (fetched) {
+            this.templates = normaliseTemplates([...this.templates, fetched]);
+          } else {
+            missingTemplateId = savedTemplateId;
+          }
+        }
+        this.templateWarning = missingTemplateId
+          ? { templateId: missingTemplateId, message: savedTemplateMissingMessage(missingTemplateId) }
+          : null;
+        this.takeLetterFrom(report);
+        const adopted = this.adoptLeftLetter;
+        this.adoptLeftLetter = null;
+        if (adopted && adopted.reportId === this.reportId) {
+          // The open letter carries these edits now: they save as the open letter, not as a left one.
+          this.forgetLeft(adopted.reportId as string, adopted);
+          this.latestLeft.delete(adopted.reportId as string);
+          this.letterRevision += 1; // unsaved until the server has it
+        }
+        this.emitStale('loaded');
+        this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+
+        this.setTemplateDefaults(defaults);
+
+        // The template the saved letter was written in comes first, so it is never shown in another one.
+        // Then the one the site asked for (`template=<uid>`), the user's own default, the organization
+        // default (each only while published), then, only when no default applies, the last used and the
+        // flagged one, then the first.
+        // The saved template could not be found: no template is picked for this letter until the user picks one.
+        const initial = missingTemplateId
+          ? undefined
+          : pickInitialTemplate(this.templates, {
+              savedTemplateId: report.templateId,
+              preferredTemplateId: this.getPreferredTemplateId?.(),
+              defaults: this.templateDefaults,
+              lastTemplateId: this.lastTemplateId,
+            });
+
+        // The saved letter's template can be listed under another form of its id ("{userId}/{uid}" saved, a bare
+        // personal uid listed): it is the same template, so the saved letter is shown in it, not an empty one
+        // (which the next automatic save would have written over the saved letter).
+        if (initial && this.restored?.templateId && initial === findListedTemplate(this.templates, this.restored.templateId)) {
+          this.restored = { ...this.restored, templateId: initial.templateId };
+        }
+
+        this.setInitState('ready');
+        if (initial) {
+          this.selectTemplate(initial.templateId, { quiet: true });
+        } else if (missingTemplateId) {
+          this.showTemplate();
+          this.syncEditorLock();
+        }
+        this.emitLetter();
+      } catch (error) {
+        if (epoch !== this.epoch) {
+          return;
+        }
+        this.initFailure = toFailure(error, 'The report could not be loaded');
+        this.initPromise = null;
+        this.setInitState('error');
+      }
+    };
+
+    this.initPromise = load();
+    return this.initPromise;
+  }
+
+  /** Tries a failed load again. */
+  retryInitialize(): Promise<void> {
+    if (this.initState === 'error') {
+      this.initPromise = null;
+    }
+    return this.initialize();
+  }
+
+  private async loadReport(session: ReportSession): Promise<Report> {
+    if (this.reportId) {
+      // Coming back to a report whose last edits are still waiting to be saved: send them first, so
+      // what loads is the newest letter.
+      // Only this report's saves are waited for, not those of other reports that were left.
+      const reportId = this.reportId;
+      this.checkAccount();
+      const pending = this.leftChains.get(reportId);
+      if (pending) {
+        await pending;
+      }
+      if (this.leftCopies.has(reportId)) {
+        await this.retryLeftLetter(reportId);
+      }
+      const report = await this.api.getReport(session.sessionId, reportId);
+      const unsaved = this.leftCopies.get(reportId);
+      if (unsaved) {
+        if (normaliseLetterStatus(report.letterStatus) === 'Signed' || this.changedElsewhere(reportId, report)) {
+          // Signed, or saved later somewhere else (the standalone report editor): the server's letter wins.
+          const signed = normaliseLetterStatus(report.letterStatus) === 'Signed';
+          this.dropLeftLetter(
+            unsaved,
+            signed ? 'It has been signed.' : 'It was changed somewhere else after you left it, so the newer version is shown.',
+            'Your last changes to this report were not applied'
+          );
+          return report;
+        }
+        // Still not on the server: open the letter as it was left, and let it save itself from here.
+        this.adoptLeftLetter = unsaved;
+        return { ...report, letterHtml: unsaved.letterHtml, templateId: unsaved.templateId };
+      }
+      return report;
+    }
+    const created = await this.api.createReport(session.sessionId);
+    this.reportId = created.reportID ?? null;
+    return created;
+  }
+
+  private async ensureReportId(): Promise<string> {
+    if (!this.session) {
+      throw new Error('There is no reporting session.');
+    }
+    if (!this.reportId) {
+      const created = await this.api.createReport(this.session.sessionId);
+      if (!created.reportID) {
+        throw new Error('The server did not create a report.');
+      }
+      this.reportId = created.reportID;
+    }
+    return this.reportId;
+  }
+
+  private setInitState(state: InitState): void {
+    this.initState = state;
+    this.broadcast(ReportingDataService.EVENTS.INIT_STATE_CHANGED, {
+      state,
+      failure: this.initFailure,
+    });
+  }
+
+  // ---- templates --------------------------------------------------------------------------
+
+  getTemplates(): ReportTemplate[] {
+    return this.templates;
+  }
+
+  getSelectedTemplate(): ReportTemplate | undefined {
+    return this.selected;
+  }
+
+  // ---- template defaults ------------------------------------------------------------------------
+
+  /** The defaults for new reports, or null when the API has none. Picking a template never changes them. */
+  getTemplateDefaults(): TemplateDefaults | null {
+    return this.templateDefaults;
+  }
+
+  /** The one-time fallback notice to show, or null. */
+  getTemplateNotice(): TemplateDefaultNotice | null {
+    return this.templateNotice;
+  }
+
+  /** The warning for a saved letter whose template could not be found, or null. */
+  getTemplateWarning(): { templateId: string; message: string } | null {
+    return this.templateWarning;
+  }
+
+  dismissTemplateNotice(): void {
+    if (!this.templateNotice) return;
+    this.templateNotice = null;
+    this.broadcast(ReportingDataService.EVENTS.TEMPLATE_DEFAULTS_CHANGED, { defaults: this.templateDefaults });
+  }
+
+  private async loadTemplateDefaults(): Promise<TemplateDefaults | null> {
+    try {
+      return typeof this.api.getTemplateDefaults === 'function' ? (await this.api.getTemplateDefaults()) ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private setTemplateDefaults(defaults: TemplateDefaults | null): void {
+    this.templateDefaults = defaults ?? null;
+    const notice = defaults?.notice;
+    if (notice?.key && notice.message && !this.acknowledgedNotices.has(notice.key)) {
+      // Shown once: acknowledged as soon as it is on screen; it stays until dismissed.
+      this.acknowledgedNotices.add(notice.key);
+      this.templateNotice = notice;
+      void Promise.resolve(this.api.acknowledgeTemplateNotice?.(notice.key)).catch(() => undefined);
+    }
+    this.broadcast(ReportingDataService.EVENTS.TEMPLATE_DEFAULTS_CHANGED, { defaults: this.templateDefaults });
+  }
+
+  /**
+   * Switches the template. What was typed into the current one is kept (it stays in that template's
+   * working copy) and the editor is rebuilt for the new one. A signed report keeps its template.
+   */
+  selectTemplate(templateId: string, options: { quiet?: boolean } = {}): boolean {
+    if (this.isLocked() && !options.quiet) {
+      return false;
+    }
+    const next = this.templates.find(template => template.templateId === templateId);
+    if (!next) {
+      return false;
+    }
+    this.syncFromEditor();
+
+    if (this.templateWarning && !this.selected) {
+      // The saved letter's template could not be found and the user picked this one: the letter on screen
+      // stays and is saved with this template from now on.
+      if (this.restored) {
+        this.restored = { ...this.restored, templateId: next.templateId };
+      }
+      this.templateWarning = null;
+    }
+    const previous = this.selected;
+    this.selected = next;
+    this.lastTemplateId = next.templateId;
+    this.showTemplate();
+    this.syncEditorLock();
+    this.broadcast(ReportingDataService.EVENTS.TEMPLATE_CHANGED, { selectedTemplate: next });
+
+    // A different template shows a skeleton that holds no captured data yet.
+    if (previous && previous.templateId !== next.templateId && !options.quiet) {
+      this.stale.invalidateRendered();
+      this.edited = false;
+      this.handEdited = false;
+      this.previewEdited = false;
+      this.emitStale('template');
+      this.emitLetter();
+    }
+    return true;
+  }
+
+  onTemplateChange(callback: (template: ReportTemplate | undefined) => void): () => void {
+    return this.subscribe(ReportingDataService.EVENTS.TEMPLATE_CHANGED, (payload: any) =>
+      callback(payload?.selectedTemplate)
+    ).unsubscribe;
+  }
+
+  /**
+   * Shows the selected template in the editor: the letter saved with it when there is one waiting,
+   * else a fresh document built from the template.
+   */
+  private showTemplate(): void {
+    if (this.editor && !this.selected && this.templateWarning && this.restored) {
+      // No template picked (the saved one could not be found): show the saved letter as it is, read-only.
+      this.editor.setHtml(this.restored.html, { resetHistory: true });
+      return;
+    }
+    if (!this.editor || !this.selected) {
+      return;
+    }
+
+    const restored = this.restored;
+    if (restored && (!restored.templateId || restored.templateId === this.selected.templateId)) {
+      this.restored = null;
+      this.editor.setHtml(restored.html, { resetHistory: true });
+      this.syncFromEditor();
+      if (this.hasUnsavedLetter()) {
+        this.scheduleAutosave(); // a left letter that was opened again before it could be saved
+      }
+      // A saved letter is a rendered report: it is current until captured data changes.
+      this.stale.markRendered(this.stale.beginRender());
+      this.syncEditorLock();
+      this.emitStale('loaded');
+      this.emitLetter();
+      return;
+    }
+
+    const study = this.getStudyMetadata?.();
+    const html = resolvePlaceholders(
+      buildEditorHtml(this.selected),
+      {
+        getDicomValue: path => (study ? readPath(study.instance, path) : undefined),
+        getUserValue: path => readUserPath(this.userData, path),
+        now: this.now,
+      }
+    );
+    this.editor.setHtml(html, { resetHistory: true });
+    this.syncEditorLock();
+    this.editor.setKeyImages(renderKeyImages(this.items));
+  }
+
+  /** Copies what is in the editor back into the working template. */
+  syncFromEditor(): void {
+    if (this.editor && this.selected) {
+      syncTemplateFromDom(this.selected, this.editor.getRoot());
+    }
+  }
+
+  // ---- editor -----------------------------------------------------------------------------
+
+  /** Attaches the editor (or detaches it with `null`). A newly attached editor is filled at once. */
+  attachEditor(editor: EditorPort | null): void {
+    // The editor is going away (the panel unmounts): what it shows and the server lacks is saved now,
+    // while it can still be read.
+    const leaving = this.editor && this.editor !== editor && this.hasUnsavedLetter() ? this.copyLetter() : null;
+    if (leaving) {
+      this.cancelAutosave();
+      void this.saveLetter('SaveDraft', { automatic: true, copy: leaving });
+    }
+    this.editor?.setImageResolver(null);
+    this.editor = editor;
+    if (editor) {
+      editor.setImageResolver((storedSrc, id) => this.resolveStoredImage(storedSrc, id));
+      this.showTemplate();
+      this.syncEditorLock();
+    }
+  }
+
+  hasEditor(): boolean {
+    return this.editor !== null;
+  }
+
+  /** A template is selected and the editor holds its document: Generate can run. */
+  isReady(): boolean {
+    return (
+      this.initState === 'ready' && !!this.selected && !!this.editor && this.editor.hasContent()
+    );
+  }
+
+  /**
+   * The live editor's HTML as it is, including hidden template guides. This is
+   * only a window into the on-screen letter (tests restore a draft through
+   * setRawContent). Print, PDF, and save strip the guides themselves; Generate
+   * reads the working template, not this string. Empty before the editor is ready.
+   */
+  getRawContent(): string {
+    return this.editor?.getHtml() ?? '';
+  }
+
+  /** Puts saved HTML into the editor. */
+  setRawContent(html: string): void {
+    if (!this.editor || typeof html !== 'string') {
+      return;
+    }
+    this.editor.setHtml(html, { resetHistory: true });
+    this.syncFromEditor();
+  }
+
+  focusSection(sectionName: string): boolean {
+    return this.editor?.focusSection(sectionName) ?? false;
+  }
+
+  clearSectionFocus(): void {
+    this.editor?.clearSectionFocus();
+  }
+
+  getSectionRect(sectionName: string) {
+    return this.editor?.getSectionRect(sectionName) ?? null;
+  }
+
+  private syncEditorLock(): void {
+    // Without a template (the saved one could not be found) an edit could not be saved: read-only until one is picked.
+    this.editor?.setLocked(this.isLocked() || (!this.selected && !!this.templateWarning));
+    this.editor?.setReadOnly?.(!this.previewUnlocked);
+  }
+
+  /** The preview takes typing (always, unless the report is signed). */
+  isPreviewUnlocked(): boolean {
+    return this.previewUnlocked && !this.isLocked();
+  }
+
+  /** Kept for compatibility: the preview is already editable unless signed. */
+  unlockPreview(): void {
+    if (this.isLocked() || this.previewUnlocked) {
+      return;
+    }
+    this.previewUnlocked = true;
+    this.syncEditorLock();
+    this.emitLetter();
+  }
+
+  /** Kept for compatibility: locking the preview is no longer part of the normal flow. */
+  lockPreview(): void {
+    if (!this.previewUnlocked) {
+      return;
+    }
+    this.previewUnlocked = true;
+    this.syncEditorLock();
+    this.emitLetter();
+  }
+
+  // ---- the letter -------------------------------------------------------------------------
+
+  /** The line that identifies the open study (patient, id, date), or an empty string. */
+  getStudyLine(): string {
+    return studyLineOf(this.getStudyMetadata?.()?.instance);
+  }
+
+  /** Signed: nothing can be changed any more. */
+  isLocked(): boolean {
+    return this.letterStatus === 'Signed';
+  }
+
+  getLetterState(): LetterState {
+    return {
+      status: this.letterStatus ?? 'Draft',
+      saved: this.letterStatus !== null,
+      updatedAt: this.letterUpdatedAt,
+      hasLetter: this.stale.hasRendered(),
+      locked: this.isLocked(),
+      edited: this.edited,
+      handEdited: this.handEdited,
+      previewEdited: this.previewEdited && !this.isLocked(),
+      previewLocked: !this.isLocked() && !this.previewUnlocked,
+      saving: this.saving,
+      unsaved: this.hasUnsavedLetter(),
+      autosave: this.autosaveStatus,
+      leftUnsaved: this.leftCopies.size > 0,
+      newerElsewhere: this.newerElsewhere !== null,
+    };
+  }
+
+  /**
+   * The user changed the letter by hand (typing, picking, formatting, undo). The letter saves itself
+   * a moment after the last change: there is no Save button to press.
+   */
+  noteEdited(): void {
+    if (this.isLocked()) {
+      return;
+    }
+    this.edited = true;
+    this.handEdited = true;
+    this.previewEdited = true;
+    this.scheduleAutosave();
+  }
+
+  /**
+   * Saves the letter now, as a draft (the panel's Try again after a failed save). Any automatic save
+   * still waiting is folded into this one. A failure is reported with LETTER_FAILED.
+   */
+  saveDraft(): Promise<boolean> {
+    this.cancelAutosave();
+    return this.saveLetter('SaveDraft');
+  }
+
+  /**
+   * Try again, after a save that failed: saves the open letter now, and the letters of reports that
+   * were left and are still unsaved. Reported like any automatic save (the notice and the header).
+   */
+  retrySave(): Promise<boolean> {
+    this.cancelAutosave();
+    this.leftRetryCount = 0; // asked for: the automatic retries start over if this fails too
+    const left = this.leftCopies.size > 0 ? this.retryLeftLetters() : Promise.resolve(true);
+    const open = this.hasUnsavedLetter() || this.autosaveStatus === 'failed'
+      ? this.saveLetter('SaveDraft', { automatic: true })
+      : Promise.resolve(true);
+    return Promise.all([left, open]).then(([a, b]) => a && b);
+  }
+
+  /** Letters of reports that were left still have changes the server does not have (they are retried). */
+  hasUnsavedLeftLetters(): boolean {
+    return this.leftCopies.size > 0;
+  }
+
+  /** The letter on screen has changes the server does not have yet (waiting, saving, or failed). */
+  hasUnsavedLetter(): boolean {
+    return !this.isLocked() && this.letterRevision !== this.savedRevision;
+  }
+
+  /**
+   * Saves a change that is still waiting for its delay right away, e.g. when the page is hidden or
+   * closed. Resolves true when nothing is left unsaved.
+   */
+  flushAutosave(): Promise<boolean> {
+    if (!this.hasUnsavedLetter()) {
+      return Promise.resolve(true);
+    }
+    this.cancelAutosave();
+    return this.saveLetter('SaveDraft', { automatic: true });
+  }
+
+  /** A change to the letter: mark it unsaved and save it after the delay (a newer change restarts it). */
+  private scheduleAutosave(): void {
+    if (this.isLocked() || !this.session) {
+      return;
+    }
+    this.letterRevision += 1;
+    this.sessionAccount = this.accountEpoch; // a change made now is made under the current sign-in
+    if (this.newerElsewhere) {
+      // Not saved over the newer letter on the server until the user picks (see newerElsewhere).
+      this.emitLetter();
+      return;
+    }
+    if (this.autosaveTimer !== null) {
+      clearTimeout(this.autosaveTimer);
+    }
+    if (this.autosaveStatus !== 'failed') {
+      this.autosaveStatus = 'pending';
+    }
+    this.autosaveTimer = setTimeout(() => {
+      this.autosaveTimer = null;
+      void this.saveLetter('SaveDraft', { automatic: true });
+    }, this.autosaveDelayMs);
+    this.emitLetter();
+  }
+
+  private cancelAutosave(): void {
+    if (this.autosaveTimer !== null) {
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = null;
+    }
+  }
+
+  /** The letter as it is on screen now, ready to send. Null without a session, an editor or a template. */
+  private copyLetter(): LetterCopy | null {
+    const session = this.session;
+    const editor = this.editor;
+    const template = this.selected;
+    if (!session || !editor || !template) {
+      return null;
+    }
+    this.syncFromEditor();
+    return {
+      session,
+      reportId: this.reportId,
+      // The server adds its own status line on every save: do not send the previous one back.
+      letterHtml: stripStatusLines(stripHiddenLetterNodes(editor.getHtml())),
+      templateId: template.templateId,
+      epoch: this.epoch,
+      revision: this.letterRevision,
+      preliminary: this.letterStatus === 'Preliminary',
+      account: this.sessionAccount,
+    };
+  }
+
+  /** Every save of this report still queued or running, as one promise that never rejects. */
+  private leftChainOf(reportId: string): Promise<unknown> {
+    return this.leftChains.get(reportId) ?? Promise.resolve();
+  }
+
+  /** Adds a save of this report to its chain. Other reports' chains are not touched. */
+  private chainLeft(reportId: string, step: Promise<unknown>): void {
+    const tail: Promise<unknown> = Promise.allSettled([this.leftChainOf(reportId), step]);
+    this.leftChains.set(reportId, tail);
+    void tail.then(() => {
+      if (this.leftChains.get(reportId) === tail) {
+        this.leftChains.delete(reportId);
+      }
+    });
+  }
+
+  /**
+   * Saves the edits of a report that was just left, after every save of that report already queued
+   * or running. The panel already shows the next report, so nothing here touches its state.
+   */
+  private queueLeftLetter(copy: LetterCopy): Promise<boolean> {
+    if (!copy.reportId || !hasLetterContent(copy.letterHtml) || copy.account !== this.accountEpoch) {
+      return Promise.resolve(true);
+    }
+    const reportId = copy.reportId;
+    this.latestLeft.set(reportId, copy);
+    const run = this.leftChainOf(reportId).then(() => this.saveLeftLetter(copy));
+    this.chainLeft(reportId, run);
+    return run;
+  }
+
+  /** The server's letter of this report was saved after the last one this tab saved or loaded. */
+  private changedElsewhere(reportId: string, report: Report): boolean {
+    return isLaterServerTime(report.letterUpdatedAt ?? null, this.knownLetterTimes.get(reportId) ?? null);
+  }
+
+  /** A kept letter that will not be sent: forgotten, and the panel says why. */
+  private dropLeftLetter(copy: LetterCopy, message: string, title = LEFT_NOT_SAVED_TITLE): void {
+    this.forgetLeft(copy.reportId as string, copy);
+    this.failLetter('autosave', { title, messages: [message] }, { left: true });
+  }
+
+  /** This copy is no longer the one to send: a newer letter of its report was queued, or the user signed out. */
+  private isSuperseded(copy: LetterCopy): boolean {
+    return copy.account !== this.accountEpoch || this.latestLeft.get(copy.reportId as string) !== copy;
+  }
+
+  /**
+   * One attempt to save a left letter. A failure keeps the copy, says so in the panel until it is
+   * saved (saves of the open letter do not clear it), and retries it on its own a few times. Before a
+   * retry, the server's letter is read: if it was signed, or saved later somewhere else (the standalone
+   * report editor), the kept copy is dropped rather than sent over it.
+   */
+  private async saveLeftLetter(copy: LetterCopy): Promise<boolean> {
+    const reportId = copy.reportId as string;
+    this.checkAccount();
+    if (this.isSuperseded(copy)) {
+      return true; // a newer letter of this report was queued after this one: it is the one to send
+    }
+    try {
+      if (this.failedOnce.has(copy)) {
+        const server = await this.api.getReport(copy.session.sessionId, reportId);
+        if (this.isSuperseded(copy)) {
+          return true;
+        }
+        if (normaliseLetterStatus(server.letterStatus) === 'Signed') {
+          this.dropLeftLetter(copy, 'That report has been signed.');
+          return false;
+        }
+        if (this.changedElsewhere(reportId, server)) {
+          this.dropLeftLetter(copy, CHANGED_ELSEWHERE_MESSAGE);
+          return false;
+        }
+      }
+      const saved = await this.api.saveLetter(copy.session.sessionId, reportId, copy.preliminary ? 'Prelim' : 'SaveDraft', {
+        letterHtml: copy.letterHtml,
+        templateId: copy.templateId,
+      });
+      if (copy.account === this.accountEpoch) {
+        this.knownLetterTimes.set(reportId, saved?.letterUpdatedAt ?? null);
+      }
+      this.forgetLeft(reportId, copy);
+      return true;
+    } catch (error) {
+      if (copy.account !== this.accountEpoch) {
+        // Signed out while it ran: not kept or retried, and the panel says so.
+        this.failLetter('autosave', { title: LEFT_NOT_SAVED_TITLE, messages: [SIGNED_OUT_MESSAGE] }, { left: true });
+        return false;
+      }
+      if (this.isSuperseded(copy)) {
+        return true; // superseded while it ran
+      }
+      if (isFinalSaveError(error)) {
+        // Signed meanwhile, too large, refused, not allowed or gone: trying again would not change it.
+        this.dropLeftLetter(copy, this.leftFailureMessage(error));
+        return false;
+      }
+      this.failedOnce.add(copy);
+      this.leftCopies.set(reportId, copy);
+      this.emitLetter();
+      this.scheduleLeftRetry();
+      return false;
+    }
+  }
+
+  private leftFailureMessage(error: unknown): string {
+    if (error instanceof ReportApiError && error.isConflict) {
+      return 'That report has been signed.';
+    }
+    return this.toLetterFailure(error, 'autosave').messages[0] ?? 'The server refused it.';
+  }
+
+  private keepLeftLetter(copy: LetterCopy): void {
+    const reportId = copy.reportId;
+    if (!reportId || !hasLetterContent(copy.letterHtml)) {
+      return;
+    }
+    if (copy.account !== this.accountEpoch) {
+      // Not kept after a sign-out (it would stay in memory, or be sent, under the next sign-in): say so.
+      this.failLetter('autosave', { title: LEFT_NOT_SAVED_TITLE, messages: [SIGNED_OUT_MESSAGE] }, { left: true });
+      return;
+    }
+    const newer = this.latestLeft.get(reportId);
+    if (newer && newer !== copy) {
+      return;
+    }
+    this.failedOnce.add(copy);
+    this.latestLeft.set(reportId, copy);
+    this.leftCopies.set(reportId, copy);
+    this.emitLetter();
+    this.scheduleLeftRetry();
+  }
+
+  private forgetLeft(reportId: string, copy: LetterCopy): void {
+    if (this.latestLeft.get(reportId) === copy) {
+      this.latestLeft.delete(reportId);
+    }
+    this.leftCopies.delete(reportId);
+    if (this.leftCopies.size === 0) {
+      this.leftRetryCount = 0;
+      if (this.leftRetryTimer !== null) {
+        clearTimeout(this.leftRetryTimer);
+        this.leftRetryTimer = null;
+      }
+    }
+    this.emitLetter();
+  }
+
+  /** Retries every left letter still unsaved. Resolves true when none is left. */
+  retryLeftLetters(): Promise<boolean> {
+    this.checkAccount();
+    if (this.leftRetryTimer !== null) {
+      clearTimeout(this.leftRetryTimer);
+      this.leftRetryTimer = null;
+    }
+    const copies = [...this.leftCopies.values()];
+    copies.forEach(copy => void this.queueLeftLetter(copy));
+    return Promise.all([...this.leftChains.values()]).then(() => this.leftCopies.size === 0);
+  }
+
+  /** Retries the kept letter of one report, after that report's other saves only. */
+  private retryLeftLetter(reportId: string): Promise<unknown> {
+    const copy = this.leftCopies.get(reportId);
+    if (copy) {
+      void this.queueLeftLetter(copy);
+    }
+    return this.leftChainOf(reportId);
+  }
+
+  /**
+   * Sign-out or a change of tenant: letters of left reports that were kept to be saved later are
+   * dropped from memory, never sent under the next sign-in, and their retries stop. Saves still
+   * running finish, but a failure is not kept. The open letter is not touched.
+   */
+  forgetKeptLetters(): void {
+    const dropped = this.leftCopies.size > 0;
+    this.accountEpoch += 1;
+    this.lastAccountKey = this.readAccountKey();
+    this.leftCopies.clear();
+    this.latestLeft.clear();
+    // leftChains stay: a save still running must still finish before that report is opened again.
+    // The open letter is not touched, so its known time stays: its later saves (and a failed save
+    // when it is left) still compare with the letter it was opened with, not with nothing.
+    const openTime = this.reportId ? this.knownLetterTimes.get(this.reportId) : undefined;
+    this.knownLetterTimes.clear();
+    if (this.reportId && openTime !== undefined) {
+      this.knownLetterTimes.set(this.reportId, openTime);
+    }
+    if (dropped) {
+      this.failLetter('autosave', { title: LEFT_NOT_SAVED_TITLE, messages: [SIGNED_OUT_MESSAGE] }, { left: true });
+    }
+    this.adoptLeftLetter = null;
+    this.leftRetryCount = 0;
+    if (this.leftRetryTimer !== null) {
+      clearTimeout(this.leftRetryTimer);
+      this.leftRetryTimer = null;
+    }
+    this.emitLetter();
+  }
+
+  /**
+   * Tells the service how to read the tenant picked in this tab (null to stop). If it changes, kept
+   * letters are forgotten before anything is sent.
+   */
+  watchAccount(keyOf: (() => string | null) | null): void {
+    this.accountKeyOf = keyOf;
+    this.lastAccountKey = this.readAccountKey();
+  }
+
+  private readAccountKey(): string | null {
+    try {
+      return this.accountKeyOf?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The tenant changed since kept letters were taken: forget them (see forgetKeptLetters). */
+  private checkAccount(): void {
+    if (!this.accountKeyOf) {
+      return;
+    }
+    const key = this.readAccountKey();
+    if (key !== this.lastAccountKey) {
+      const hadTenant = this.lastAccountKey !== null;
+      this.lastAccountKey = key;
+      if (hadTenant) {
+        this.forgetKeptLetters();
+      }
+    }
+  }
+
+  /** A failed left letter is tried again after 2, 4, 8 and 16 s, then waits for Try again, the page being hidden, or that report being opened again. */
+  private scheduleLeftRetry(): void {
+    if (this.leftRetryTimer !== null || this.leftRetryCount >= LEFT_RETRY_LIMIT) {
+      return;
+    }
+    const delay = LEFT_RETRY_BASE_MS * 2 ** this.leftRetryCount;
+    this.leftRetryCount += 1;
+    this.leftRetryTimer = setTimeout(() => {
+      this.leftRetryTimer = null;
+      void this.retryLeftLetters();
+    }, delay);
+  }
+
+  // ---- coming back to the viewer -----------------------------------------------------------
+
+  /**
+   * The viewer was hidden: the tab, the page, or a hosting page hiding it with CSS while another page
+   * (the standalone report editor) is open. Call after flushAutosave, so that save is not taken for the check.
+   */
+  noteViewerHidden(): void {
+    if (this.session) {
+      this.letterCheckNeeded = true;
+      this.refreshedSinceHidden = false;
+    }
+  }
+
+  /**
+   * The viewer is shown or used again after it was hidden: reads the server's letter now, after any
+   * save still queued, so a newer letter (the standalone report editor) is on screen before the user types.
+   * Nothing to do when the viewer was not hidden. A failed read is left for the next save to retry.
+   */
+  refreshIfChangedElsewhere(): Promise<void> {
+    if (!this.letterCheckNeeded || this.refreshedSinceHidden || this.newerElsewhere || !this.session) {
+      return Promise.resolve();
+    }
+    if (this.letterCheckRun) {
+      return this.letterCheckRun;
+    }
+    const epoch = this.epoch;
+    const run: Promise<void> = this.saveChain.then(async () => {
+      if (epoch === this.epoch && this.letterCheckNeeded && !this.newerElsewhere) {
+        try {
+          await this.checkOpenLetter({ keepArmed: true });
+        } catch {
+          // Still needed: the next save of the open letter reads it again before it sends anything.
+        }
+      }
+    });
+    this.letterCheckRun = run;
+    this.saveChain = run.catch(() => undefined);
+    void run.finally(() => {
+      if (this.letterCheckRun === run) {
+        this.letterCheckRun = null;
+      }
+    });
+    return run;
+  }
+
+  /**
+   * Reads the server's letter of the open report and compares its time (`letterUpdatedAt`, the
+   * server's clock only) with the one this tab last saved or loaded (knownLetterTimes, the same check
+   * kept letters use):
+   * - not newer: nothing to do (`same`);
+   * - newer (or signed) and nothing on screen is unsaved: the server's letter is shown (`reloaded`);
+   * - newer and the screen has unsaved changes: nothing is saved, and the panel asks (`conflict`).
+   * Signed always reloads: the server refuses changes to it anyway. Throws when it cannot be read.
+   * Runs inside the save chain (or before any save of the open letter), never alongside a save.
+   */
+  private async checkOpenLetter(options: { keepArmed?: boolean } = {}): Promise<OpenLetterCheck> {
+    const session = this.session;
+    const reportId = this.reportId;
+    const epoch = this.epoch;
+    if (!session || !reportId) {
+      // No report on the server yet: nothing there to overwrite.
+      this.letterCheckNeeded = false;
+      return 'same';
+    }
+    const report = await this.api.getReport(session.sessionId, reportId);
+    if (epoch !== this.epoch) {
+      return 'stale';
+    }
+    const signed = normaliseLetterStatus(report.letterStatus) === 'Signed';
+    if (!signed && !this.changedElsewhere(reportId, report)) {
+      if (options.keepArmed) {
+        this.refreshedSinceHidden = true; // the next save still reads it once
+      } else {
+        this.letterCheckNeeded = false;
+      }
+      return 'same';
+    }
+    const unsaved = this.hasUnsavedLetter();
+    if (!unsaved || signed) {
+      this.letterCheckNeeded = false;
+      this.showServerLetter(report);
+      this.broadcast(ReportingDataService.EVENTS.LETTER_REPLACED, { signed, lost: unsaved } as LetterReplaced);
+      return 'reloaded';
+    }
+    this.cancelAutosave();
+    this.letterCheckNeeded = false;
+    this.newerElsewhere = { serverTime: typeof report.letterUpdatedAt === 'string' ? report.letterUpdatedAt : null };
+    if (this.autosaveStatus !== 'failed') {
+      this.autosaveStatus = 'idle';
+    }
+    this.emitLetter();
+    return 'conflict';
+  }
+
+  /** Puts the server's letter on screen in place of the one shown: nothing on screen stays unsaved. */
+  private showServerLetter(report: Report): void {
+    this.cancelAutosave();
+    this.takeLetterFrom(report);
+    this.savedRevision = this.letterRevision;
+    if (this.autosaveStatus !== 'saving') {
+      this.autosaveStatus = 'idle';
+    }
+    const templateId = this.restored?.templateId ?? null;
+    if (this.restored && templateId && templateId !== this.selected?.templateId && this.templates.some(t => t.templateId === templateId)) {
+      this.selectTemplate(templateId, { quiet: true });
+    } else if (this.restored) {
+      this.restored = { ...this.restored, templateId: this.selected?.templateId ?? templateId };
+      this.showTemplate();
+    }
+    this.syncEditorLock();
+    this.emitLetter();
+  }
+
+  /**
+   * The user keeps the letter on screen over the newer one on the server (see newerElsewhere): it is
+   * saved now, replacing it.
+   */
+  keepMyLetter(): Promise<boolean> {
+    const newer = this.newerElsewhere;
+    if (!newer) {
+      return Promise.resolve(true);
+    }
+    this.newerElsewhere = null;
+    this.letterCheckNeeded = false;
+    if (this.reportId) {
+      this.knownLetterTimes.set(this.reportId, newer.serverTime);
+    }
+    this.cancelAutosave();
+    this.emitLetter();
+    return this.saveLetter('SaveDraft', { automatic: true });
+  }
+
+  /**
+   * The user takes the newer letter on the server (see newerElsewhere): it is read again and shown,
+   * and the changes on screen are dropped. Resolves false when it could not be read (still asking).
+   */
+  async showNewerLetter(): Promise<boolean> {
+    const session = this.session;
+    const reportId = this.reportId;
+    const epoch = this.epoch;
+    if (!this.newerElsewhere || !session || !reportId) {
+      return true;
+    }
+    try {
+      const report = await this.api.getReport(session.sessionId, reportId);
+      if (epoch !== this.epoch || !this.newerElsewhere) {
+        return false;
+      }
+      this.newerElsewhere = null;
+      this.showServerLetter(report);
+      return true;
+    } catch (error) {
+      if (epoch === this.epoch) {
+        this.failLetter('autosave', this.toLetterFailure(error, 'autosave'));
+      }
+      return false;
+    }
+  }
+
+  /**
+   * The required fields still empty on the letter, for Prelim or Sign: REQUIRED_FIELD_POLICY in
+   * omitEmptyOptional.js (shared with the standalone report editor) decides per action. Sign blocks, Prelim warns.
+   */
+  getRequiredFieldCheck(action: RequiredFieldAction): RequiredFieldCheck {
+    return requiredFieldCheck(this.editor?.getRoot() ?? null, action) as RequiredFieldCheck;
+  }
+
+  /** Scrolls the letter to a field and puts the cursor in it. */
+  jumpToField(field: Element): boolean {
+    return jumpToField(field);
+  }
+
+  /** True (and the panel says why) when the policy blocks `action` because required fields are empty. */
+  private refusedForRequiredFields(action: RequiredFieldAction): boolean {
+    const check = this.getRequiredFieldCheck(action);
+    if (!check.blocked) {
+      return false;
+    }
+    this.failLetter(action === 'sign' ? 'Sign' : 'Prelim', {
+      title: REQUIRED_FIELDS_TITLE,
+      messages: [requiredFieldMessage(check, action), ...check.missing.map(entry => entry.label)],
+    });
+    return true;
+  }
+
+  /** Marks the letter preliminary. The server writes the status line. */
+  issuePrelim(): Promise<boolean> {
+    if (this.refusedForRequiredFields('prelim')) {
+      return Promise.resolve(false);
+    }
+    this.cancelAutosave(); // this save carries the letter
+    return this.saveLetter('Prelim');
+  }
+
+  /**
+   * Signs the letter. Only a letter that is current can be signed: generated, and no captured data
+   * newer than it. Once signed, the server refuses every change to the report.
+   */
+  sign(): Promise<boolean> {
+    if (!this.stale.hasRendered() || this.isReportStale()) {
+      this.failLetter('Sign', {
+        title: 'Update the report before signing',
+        messages: ['Captured data is newer than the report. Update the report, then sign, so the signature covers what is on screen.'],
+      });
+      return Promise.resolve(false);
+    }
+    if (this.refusedForRequiredFields('sign')) {
+      return Promise.resolve(false);
+    }
+    this.cancelAutosave(); // this save carries the letter
+    return this.saveLetter('Sign');
+  }
+
+  /**
+   * Queues a save. Saves run one at a time, in order, and each reads the letter when it starts: a save
+   * asked for while another runs is never answered with the older one. Draft saves that are still
+   * waiting to start are one save (they would send the same letter).
+   */
+  private saveLetter(
+    action: LetterAction,
+    options: { automatic?: boolean; copy?: LetterCopy | null } = {}
+  ): Promise<boolean> {
+    const coalesce = action === 'SaveDraft' && !options.copy;
+    // Asked for after the viewer was hidden: read the server's letter before saving over it. Fixed
+    // when asked, so the save that ran when the viewer was hidden is not mistaken for the check.
+    const check = this.letterCheckNeeded;
+    if (coalesce && this.queuedDraft && (!check || this.queuedDraftChecks)) {
+      return this.queuedDraft;
+    }
+    const epoch = this.epoch;
+    let run!: Promise<boolean>;
+    run = this.saveChain.then(async () => {
+      if (this.queuedDraft === run) {
+        this.queuedDraft = null; // started: a later request queues a new save, which sees a newer letter
+        this.queuedDraftChecks = false;
+      }
+      if (epoch !== this.epoch) {
+        // The session changed before this save started. A save that carries its own copy of the
+        // letter (the panel closed first) still belongs to the report it was copied from.
+        const copy = options.copy;
+        if (copy?.reportId && copy.epoch === epoch) {
+          if (!this.latestLeft.has(copy.reportId)) {
+            this.latestLeft.set(copy.reportId, copy);
+          }
+          return this.saveLeftLetter(copy);
+        }
+        return false;
+      }
+      const label = options.automatic ? 'autosave' : action;
+      if (this.newerElsewhere) {
+        if (!options.automatic) {
+          this.failLetter(label, CHOOSE_FIRST);
+        }
+        return false;
+      }
+      if (check && this.letterCheckNeeded) {
+        let found: OpenLetterCheck;
+        try {
+          found = await this.checkOpenLetter();
+        } catch (error) {
+          if (epoch !== this.epoch) {
+            return false;
+          }
+          // Could not read the server's letter: not saved blind. Try again (or the next change) reads it again.
+          if (action === 'SaveDraft') {
+            this.autosaveStatus = 'failed';
+          }
+          this.failLetter(label, this.toLetterFailure(error, label));
+          this.emitLetter();
+          return false;
+        }
+        if (found === 'stale') {
+          return false;
+        }
+        if (found === 'reloaded') {
+          // The newer letter is on screen now and nothing here is unsaved. Prelim or Sign was asked
+          // for a letter the user has not seen: not done.
+          if (!options.automatic) {
+            this.failLetter(label, NEWER_SHOWN);
+          }
+          return action === 'SaveDraft' && !!options.automatic;
+        }
+        if (found === 'conflict') {
+          if (!options.automatic) {
+            this.failLetter(label, CHOOSE_FIRST);
+          }
+          return false;
+        }
+      }
+      return this.runSave(action, options);
+    });
+    if (coalesce) {
+      this.queuedDraft = run;
+      this.queuedDraftChecks = check;
+    }
+    this.saveChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async runSave(requested: LetterAction, options: { automatic?: boolean; copy?: LetterCopy | null }): Promise<boolean> {
+    const label = options.automatic ? 'autosave' : requested;
+    const copy = options.copy ?? this.copyLetter();
+    if (!copy) {
+      return false;
+    }
+    // Saving on its own never lowers the status: a preliminary letter is saved as preliminary.
+    const action: LetterAction = requested === 'SaveDraft' && copy.preliminary ? 'Prelim' : requested;
+    if (this.isLocked()) {
+      if (!options.automatic) {
+        this.failLetter(label, { title: 'This report is signed', messages: [new ReportLockedError().message] });
+      }
+      return false;
+    }
+    const { session, letterHtml } = copy;
+    if (!hasLetterContent(letterHtml)) {
+      if (!options.automatic) {
+        this.failLetter(label, { title: LETTER_FAILURE_TITLES[action], messages: ['There is nothing on the report to save yet.'] });
+      } else if (this.savedRevision < copy.revision) {
+        // Nothing to keep yet (an empty letter): not a failure, and nothing left waiting.
+        this.savedRevision = copy.revision;
+        this.autosaveStatus = this.autosaveStatus === 'failed' ? 'failed' : 'idle';
+        this.emitLetter();
+      }
+      return false;
+    }
+
+    const epoch = this.epoch;
+    // Prelim and Sign hold the panel while they run. A draft save runs in the background: typing,
+    // Generate and the other actions go on.
+    const background = requested === 'SaveDraft';
+    if (background) {
+      this.autosaveStatus = 'saving';
+    } else {
+      this.saving = true;
+    }
+    this.emitLetter();
+    try {
+      const reportId = copy.reportId ?? (await this.ensureReportId());
+      const report = await this.api.saveLetter(session.sessionId, reportId, action, {
+        letterHtml,
+        templateId: copy.templateId,
+      });
+      if (copy.account === this.accountEpoch) {
+        // This tab's own save: a kept letter of this report is not mistaken for one written elsewhere.
+        this.knownLetterTimes.set(reportId, report?.letterUpdatedAt ?? null);
+      }
+      if (epoch !== this.epoch) {
+        return false;
+      }
+
+      this.letterStatus = normaliseLetterStatus(report.letterStatus) ?? STATUS_AFTER[action];
+      this.letterUpdatedAt = report.letterUpdatedAt ?? null;
+      this.savedRevision = Math.max(this.savedRevision, copy.revision);
+      if (!this.hasUnsavedLetter()) {
+        this.edited = false;
+      }
+      this.autosaveStatus = this.autosaveTimer !== null ? 'pending' : 'saved';
+      if (!background && typeof report.letterHtml === 'string' && report.letterHtml.trim() !== '') {
+        // What the server stored: sanitised, with the status line it wrote.
+        this.editor?.setHtml(report.letterHtml, { resetHistory: true });
+        this.syncFromEditor();
+      }
+      this.syncEditorLock();
+      return true;
+    } catch (error) {
+      if (epoch !== this.epoch) {
+        // The session changed while this draft save ran. Unless a newer letter of that report was
+        // queued when it was left, these edits are now a left letter: kept, shown, and retried.
+        if (background) {
+          const newer = copy.reportId ? this.latestLeft.get(copy.reportId) : undefined;
+          if (!isFinalSaveError(error)) {
+            this.keepLeftLetter(copy);
+          } else if (copy.reportId && (!newer || newer === copy) && copy.account === this.accountEpoch) {
+            // Will not change by trying again: not kept, and the panel says why.
+            this.failLetter(
+              'autosave',
+              { title: LEFT_NOT_SAVED_TITLE, messages: [this.leftFailureMessage(error)] },
+              { left: true }
+            );
+          }
+        }
+        return false;
+      }
+      if (error instanceof ReportApiError && error.isConflict) {
+        // The server says the report is signed: take its word for it.
+        this.letterStatus = 'Signed';
+        this.syncEditorLock();
+        void this.refreshLetter();
+      }
+      if (background) {
+        // Stays on screen until a save succeeds: the next change, or Try again, saves again.
+        this.autosaveStatus = 'failed';
+      }
+      this.failLetter(label, this.toLetterFailure(error, label));
+      return false;
+    } finally {
+      if (epoch === this.epoch) {
+        if (!background) {
+          this.saving = false;
+        } else if (this.autosaveStatus === 'saving') {
+          this.autosaveStatus = 'idle';
+        }
+        this.emitLetter();
+      }
+    }
+  }
+
+  /** Reads the letter back from the server and shows it (after the server said the report is signed). */
+  private async refreshLetter(): Promise<void> {
+    const session = this.session;
+    const epoch = this.epoch;
+    if (!session || !this.reportId) {
+      return;
+    }
+    try {
+      const report = await this.api.getReport(session.sessionId, this.reportId);
+      if (epoch !== this.epoch) {
+        return;
+      }
+      // The server already said (409) that the report is signed: reading it back may add to what is
+      // known, but never lowers the lock.
+      this.takeLetterFrom(report, { keepLock: true });
+      if (this.restored && this.editor) {
+        this.restored = { ...this.restored, templateId: this.selected?.templateId ?? this.restored.templateId };
+        this.showTemplate();
+      }
+      this.emitLetter();
+    } catch {
+      // The lock is already in place; the letter stays as it is on screen.
+    }
+  }
+
+  /** Takes the letter fields of a report as the server's state, and keeps the saved text for the editor. */
+  private takeLetterFrom(report: Report, options: { keepLock?: boolean } = {}): void {
+    const status = normaliseLetterStatus(report.letterStatus);
+    this.letterStatus = options.keepLock && this.letterStatus === 'Signed' ? 'Signed' : status;
+    this.letterUpdatedAt = typeof report.letterUpdatedAt === 'string' ? report.letterUpdatedAt : null;
+    if (this.reportId) {
+      this.knownLetterTimes.set(this.reportId, this.letterUpdatedAt);
+    }
+    const html = typeof report.letterHtml === 'string' ? report.letterHtml : '';
+    this.restored = html.trim() !== '' ? { html, templateId: report.templateId ?? null } : null;
+    this.edited = false;
+    this.handEdited = this.restored !== null;
+    this.previewEdited = false;
+  }
+
+  private toLetterFailure(error: unknown, action: LetterAction | 'autosave'): RenderFailure {
+    const failure = toFailure(error, LETTER_FAILURE_TITLES[action]);
+    if (error instanceof ReportApiError) {
+      if (error.isRequiredFieldsEmpty) {
+        // The server's own check: nothing changed, the report is not signed.
+        return {
+          title: REQUIRED_FIELDS_TITLE,
+          messages: [`${action === 'Sign' ? 'Not signed' : 'Not issued'}: these required fields are empty.`, ...(error.missingFields ?? [])],
+        };
+      }
+      if (error.isConflict) {
+        return { title: 'This report is signed', messages: failure.messages };
+      }
+      if (error.status === 413) {
+        return {
+          title: 'The report is too large to save',
+          messages: [...failure.messages, 'Take out or shrink the images placed on the report, then save again.'],
+        };
+      }
+    }
+    return failure;
+  }
+
+  private toRenderFailure(error: unknown): RenderFailure {
+    const failure = toFailure(error, RENDER_FAILURE_TITLE);
+    if (error instanceof ReportApiError && error.isConflict) {
+      return { title: 'This report is signed', messages: failure.messages };
+    }
+    // Keep auth / not-found / connection copy; replace cryptic 5xx and unknown errors with a plain retry hint.
+    if (error instanceof ReportApiError) {
+      if (error.status === 401 || error.status === 403 || error.status === 404) {
+        return failure;
+      }
+      if (error.title === 'Connection problem') {
+        return failure;
+      }
+      // Show a server-provided problem+json detail (e.g. PromptSanitizationFailed 503)
+      // instead of swallowing it into the generic generate message.
+      if (hasServerProvidedDetail(error)) {
+        return { title: RENDER_FAILURE_TITLE, messages: failure.messages };
+      }
+    }
+    return { title: RENDER_FAILURE_TITLE, messages: [GENERATE_FAILURE_MESSAGE] };
+  }
+
+  private failLetter(action: LetterAction | 'autosave', failure: RenderFailure, extra: { left?: boolean } = {}): void {
+    this.broadcast(ReportingDataService.EVENTS.LETTER_FAILED, { action, failure, ...extra } as LetterFailed);
+  }
+
+  private emitLetter(): void {
+    const state = this.getLetterState();
+    const key = JSON.stringify(state);
+    if (key === this.lastLetterKey) {
+      return;
+    }
+    this.lastLetterKey = key;
+    this.broadcast(ReportingDataService.EVENTS.LETTER_CHANGED, state);
+  }
+
+  private assertEditable(): void {
+    if (this.isLocked()) {
+      throw new ReportLockedError();
+    }
+  }
+
+  /** A write the server refused because the report is signed: the lock is real, show it. */
+  private noteConflict(error: unknown): void {
+    if (error instanceof ReportApiError && error.isConflict) {
+      this.letterStatus = 'Signed';
+      this.syncEditorLock();
+      this.emitLetter();
+      void this.refreshLetter();
+    }
+  }
+
+  // ---- items ------------------------------------------------------------------------------
+
+  getItems(): ReportItem[] {
+    return [...this.items];
+  }
+
+  /**
+   * Asks the radiologist whether the Assistant may delete `item`. The Report data view shows the
+   * question (the same dialog as its own delete buttons); nothing is deleted here. Resolves true
+   * only for Delete. Keep, a newer question, another session, the item going away, the report being
+   * signed (here or elsewhere), or no answer within `timeoutMs` resolves false.
+   */
+  askToRemove(item: ReportItem, timeoutMs = REMOVAL_QUESTION_TIMEOUT_MS): Promise<boolean> {
+    this.removalQuestion?.answer(false);
+    return new Promise<boolean>(resolve => {
+      const question = {
+        item,
+        answer: (confirmed: boolean) => {
+          if (this.removalQuestion !== question) {
+            return;
+          }
+          clearTimeout(timer);
+          this.removalQuestion = null;
+          this.broadcast(ReportingDataService.EVENTS.REMOVAL_QUESTION_CHANGED, { item: null });
+          resolve(confirmed);
+        },
+      };
+      const timer = setTimeout(() => question.answer(false), timeoutMs);
+      this.removalQuestion = question;
+      this.broadcast(ReportingDataService.EVENTS.REMOVAL_QUESTION_CHANGED, { item });
+    });
+  }
+
+  private dropStaleRemovalQuestion(): void {
+    const question = this.removalQuestion;
+    if (question && (this.isLocked() || !this.items.some(item => itemKey(item) === itemKey(question.item)))) {
+      question.answer(false);
+    }
+  }
+
+  /** The item the Assistant asked to delete, while the radiologist has not answered. */
+  getRemovalQuestion(): ReportItem | null {
+    return this.removalQuestion?.item ?? null;
+  }
+
+  /** The radiologist's answer to `askToRemove`: true for Delete, false for Keep. */
+  answerRemoval(confirmed: boolean): void {
+    this.removalQuestion?.answer(confirmed);
+  }
+
+  /** Items that count as captured data: everything except images. */
+  getDataItems(): ReportItem[] {
+    return this.items.filter(item => !isImageItem(item));
+  }
+
+  getKeyImages(): ReportItem[] {
+    return this.items.filter(isImageItem);
+  }
+
+  getBusy(): { creating: boolean; writing: boolean } {
+    return { creating: this.pending.create > 0, writing: this.pending.create + this.pending.write > 0 };
+  }
+
+  getCitedItemIds(): string[] {
+    return [...this.cited];
+  }
+
+  /** Ids of the items added, changed or removed since the last Generate. */
+  getDirtyItemIds(): string[] {
+    return [...this.dirty.keys()];
+  }
+
+  /** The types of those items, including the ones that were removed. */
+  getDirtyTypes(): string[] {
+    return [...new Set(this.dirty.values())];
+  }
+
+  /**
+   * The frame every write of an item shares: refused on a signed report, needs a session, counts as
+   * busy (`kind`) while it runs, and a refusal because the report is signed elsewhere locks this panel.
+   * `run` is also given the epoch: an answer that arrives after the session changed must not touch the
+   * new one.
+   */
+  private writeItem<T>(
+    kind: 'create' | 'write',
+    run: (session: ReportSession, reportId: string, epoch: number) => Promise<T>
+  ): Promise<T> {
+    const write = this.runWrite(kind, run);
+    this.inflightWrites.add(write);
+    write.then(
+      () => this.inflightWrites.delete(write),
+      () => this.inflightWrites.delete(write)
+    );
+    return write;
+  }
+
+  private async runWrite<T>(
+    kind: 'create' | 'write',
+    run: (session: ReportSession, reportId: string, epoch: number) => Promise<T>
+  ): Promise<T> {
+    this.assertEditable();
+    const session = this.requireSession();
+    const epoch = this.epoch;
+    this.track(kind, 1);
+    try {
+      return await run(session, await this.ensureReportId(), epoch);
+    } catch (error) {
+      this.noteConflict(error);
+      throw error;
+    } finally {
+      this.track(kind, -1);
+    }
+  }
+
+  /**
+   * An open add or edit row in Report data registers how to save what it holds. Generate calls every
+   * one of them first (`flushPendingEdits`), so text typed and not yet saved is on the server before
+   * the report is rendered. Returns the unregister function.
+   */
+  registerPendingEdit(flush: () => Promise<boolean>): () => void {
+    this.pendingEdits.add(flush);
+    return () => {
+      this.pendingEdits.delete(flush);
+    };
+  }
+
+  /**
+   * Saves what the open add and edit rows hold, then waits for every item write still in flight.
+   * Resolves `false` when one of those saves failed (the row shows why): the report must not be
+   * rendered as if that item were there.
+   */
+  async flushPendingEdits(): Promise<boolean> {
+    const saved = await Promise.all([...this.pendingEdits].map(flush => flush().catch(() => false)));
+    while (this.inflightWrites.size > 0) {
+      await Promise.allSettled([...this.inflightWrites]);
+    }
+    return saved.every(Boolean);
+  }
+
+  createItem(
+    input: { itemType: string; itemText: string; organ?: string; imageId?: string },
+    options: { fromAssistant?: boolean; preview?: Blob } = {}
+  ): Promise<ReportItem> {
+    return this.writeItem('create', async (session, reportId, epoch) => {
+      const item = await this.api.createItem(session.sessionId, reportId, input);
+      if (epoch !== this.epoch) {
+        return item;
+      }
+      // An image we have the bytes of is shown from them, everywhere (letter, key images, Report
+      // data), before anything asks for it: fetching the copy the moment it is saved can miss and
+      // leave a broken image.
+      const id = itemId(item);
+      if (options.preview && isStoredImageSrc(String(item.itemText ?? '').trim()) && !this.imageUrls.has(id)) {
+        this.imageUrls.set(id, Promise.resolve(this.createObjectUrl(options.preview)));
+      }
+      this.upsertItem(item);
+      this.markDirty(item);
+      this.afterItemWrite(item);
+      if (options.fromAssistant) {
+        this.broadcast(ReportingDataService.EVENTS.NEW_ITEM_FROM_ASSISTANT, { item });
+      }
+      return item;
+    });
+  }
+
+  updateItem(
+    itemID: string,
+    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string }
+  ): Promise<ReportItem> {
+    const existing = this.items.find(item => itemId(item) === String(itemID));
+    return this.writeItem('write', async (session, reportId, epoch) => {
+      const body: Record<string, unknown> = { ...(existing ?? {}), ...changes, itemID };
+      if (changes.organ !== undefined) {
+        body.Organ = changes.organ;
+      }
+      const item = await this.api.updateItem(session.sessionId, reportId, body as any);
+      if (epoch !== this.epoch) {
+        return item;
+      }
+      this.upsertItem(item);
+      this.markDirty(item);
+      this.afterItemWrite(item, { alwaysData: true });
+      return item;
+    });
+  }
+
+  deleteItem(itemID: string): Promise<void> {
+    const existing = this.items.find(item => itemId(item) === String(itemID));
+    return this.writeItem('write', async (session, reportId, epoch) => {
+      await this.api.deleteItem(session.sessionId, reportId, String(itemID));
+      if (epoch !== this.epoch) {
+        return;
+      }
+      this.items = this.items.filter(item => itemId(item) !== String(itemID));
+      this.cited.delete(String(itemID));
+      if (existing) {
+        this.markDirty(existing);
+      }
+      this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+      if (existing && isImageItem(existing)) {
+        this.editor?.removeImage(String(itemID));
+        this.releaseImage(String(itemID));
+        if (this.stale.hasRendered() || this.letterStatus !== null) {
+          this.scheduleAutosave(); // the picture may have been on the letter: keep the server's copy in step
+        }
+        this.refreshKeyImages();
+      } else if (existing) {
+        this.stale.markDataChanged();
+        this.emitStale('data');
+      }
+    });
+  }
+
+  /**
+   * Reads a prior report (a PDF or a text file) and stores its text as an item the draft reads.
+   * Throws a `PriorReportError` with a message safe to show when the file cannot be read.
+   */
+  async addPriorReport(file: PriorFileLike): Promise<{ item: ReportItem; truncated: boolean }> {
+    this.assertEditable();
+    const { text, truncated } = await readPriorReportText(file, pdf => this.api.extractText(pdf as unknown as Blob));
+    const item = await this.createItem({ itemType: 'PriorReport', itemText: text });
+    return { item, truncated };
+  }
+
+  /** Reloads the items from the server (after the recorder wrote some). */
+  async reloadItems(): Promise<void> {
+    const session = this.requireSession();
+    const epoch = this.epoch;
+    const reportId = await this.ensureReportId();
+    const report = await this.api.getReport(session.sessionId, reportId);
+    if (epoch !== this.epoch) {
+      return;
+    }
+    const keyOf = (item: ReportItem) => `${item.itemType}:${item.itemText}`;
+    const before = new Map(this.items.map(item => [itemId(item), item]));
+    const after = new Map(report.items.map(item => [itemId(item), item]));
+    let changed = false;
+    for (const [id, item] of after) {
+      const old = before.get(id);
+      if (!old || keyOf(old) !== keyOf(item)) {
+        this.markDirty(item);
+        changed = changed || !isImageItem(item);
+      }
+    }
+    for (const [id, item] of before) {
+      if (!after.has(id)) {
+        this.markDirty(item);
+        changed = changed || !isImageItem(item);
+      }
+    }
+    this.items = report.items;
+    this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+    this.refreshKeyImages();
+    if (changed) {
+      this.stale.markDataChanged();
+      this.emitStale('data');
+    }
+  }
+
+  private upsertItem(item: ReportItem): void {
+    const index = this.items.findIndex(existing => itemId(existing) === itemId(item));
+    if (index >= 0) {
+      this.items = [...this.items.slice(0, index), { ...this.items[index], ...item }, ...this.items.slice(index + 1)];
+    } else {
+      this.items = [...this.items, item];
+    }
+  }
+
+  private markDirty(item: ReportItem): void {
+    // An older Instruction / ContentInstruction item marks the Report instructions group.
+    this.dirty.set(itemId(item), viewType(item.itemType));
+  }
+
+  private afterItemWrite(item: ReportItem, options: { alwaysData?: boolean } = {}): void {
+    this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+    if (isImageItem(item) && !options.alwaysData) {
+      this.refreshKeyImages();
+      return;
+    }
+    this.stale.markDataChanged();
+    this.emitStale('data');
+  }
+
+  private refreshKeyImages(): void {
+    this.editor?.setKeyImages(renderKeyImages(this.items));
+    this.broadcast(ReportingDataService.EVENTS.KEY_IMAGES_CHANGED, { images: this.getKeyImages() });
+  }
+
+  private track(kind: 'create' | 'write', delta: number): void {
+    this.pending[kind] += delta;
+    this.broadcast(ReportingDataService.EVENTS.BUSY_CHANGED, this.getBusy());
+  }
+
+  private requireSession(): ReportSession {
+    if (!this.session) {
+      throw new Error('There is no reporting session.');
+    }
+    return this.session;
+  }
+
+  // ---- images -----------------------------------------------------------------------------
+
+  /**
+   * A URL the browser can show for an image item: the item's own data or web address, or a `blob:` URL
+   * of the stored picture (fetched with the token). `null` when there is no picture.
+   */
+  getImageUrl(item: ReportItem): Promise<string | null> {
+    const text = typeof item.itemText === 'string' ? item.itemText.trim() : '';
+    if (/^data:image\//i.test(text) || /^https?:\/\//i.test(text)) {
+      return Promise.resolve(text);
+    }
+    if (isStoredImageSrc(text)) {
+      return this.storedPicture(itemId(item));
+    }
+    return Promise.resolve(null);
+  }
+
+  /** What the editor asks for each stored image it finds in the document. */
+  private resolveStoredImage(storedSrc: string, id: string | null): Promise<string | null> {
+    const wanted = id ?? itemIdOfStoredSrc(storedSrc);
+    return wanted ? this.storedPicture(wanted) : Promise.resolve(null);
+  }
+
+  private storedPicture(id: string): Promise<string | null> {
+    const cached = this.imageUrls.get(id);
+    if (cached) {
+      return cached;
+    }
+    const session = this.session;
+    if (!session) {
+      return Promise.resolve(null);
+    }
+    const epoch = this.epoch;
+    const load = (async () => {
+      const reportId = await this.ensureReportId();
+      const blob = await this.api.fetchImage(session.sessionId, reportId, id);
+      return this.createObjectUrl(blob);
+    })()
+      .then(url => {
+        if (epoch !== this.epoch) {
+          this.revokeObjectUrl(url);
+          return null;
+        }
+        return url;
+      })
+      .catch(() => null)
+      .then(url => {
+        if (url === null && this.imageUrls.get(id) === load) {
+          this.imageUrls.delete(id); // not kept: the next request tries again
+        }
+        return url;
+      });
+    this.imageUrls.set(id, load);
+    return load;
+  }
+
+  private releaseImage(id: string): void {
+    const kept = this.imageUrls.get(id);
+    this.imageUrls.delete(id);
+    void kept?.then(url => url && this.revokeObjectUrl(url));
+  }
+
+  private releaseImages(): void {
+    const kept = [...this.imageUrls.values()];
+    this.imageUrls = new Map();
+    kept.forEach(pending => void pending.then(url => url && this.revokeObjectUrl(url)));
+  }
+
+  /**
+   * Places an image item on the letter: inside `target` when it is a field or section, else at the
+   * cursor or the end. Resolves false when there is nothing to place (no such image, no picture, the
+   * report is signed, or no editor).
+   */
+  async insertImageIntoLetter(id: string, target?: EventTarget | null): Promise<boolean> {
+    if (this.isLocked() || !this.editor) {
+      return false;
+    }
+    const item = this.items.find(candidate => itemId(candidate) === String(id) && isImageItem(candidate));
+    if (!item) {
+      return false;
+    }
+    const displaySrc = await this.getImageUrl(item);
+    if (!displaySrc || !this.editor || this.isLocked()) {
+      return false;
+    }
+    const placed = this.editor.insertImage(
+      { itemId: itemId(item), storedSrc: String(item.itemText).trim(), displaySrc },
+      target
+    );
+    if (placed) {
+      this.scheduleAutosave();
+    }
+    return placed;
+  }
+
+  /**
+   * Uploads an image file (or a pasted image) the same way Report data does, then places it
+   * on the letter at `target` (the drop placeholder, caret, or field).
+   */
+  async addImageFromFile(file: File | Blob, target?: EventTarget | null): Promise<boolean> {
+    if (this.isLocked() || !this.editor || (this.editor.isEditable && !this.editor.isEditable())) {
+      return false;
+    }
+    const type = 'type' in file ? String(file.type || '') : '';
+    if (!isAllowedImageType(type)) {
+      return false;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      return false;
+    }
+    const dataUrl = await blobToDataUrl(file);
+    const item = await this.createItem({ itemType: 'Image', itemText: dataUrl }, { preview: file });
+    return this.insertImageIntoLetter(itemId(item), target);
+  }
+
+  /**
+   * True when switching templates would clear a generated, loaded, or edited report
+   * and the user must confirm first.
+   */
+  shouldWarnBeforeTemplateSwitch(): boolean {
+    if (this.isLocked()) {
+      return false;
+    }
+    if (this.stale.hasRendered() || this.handEdited || this.previewEdited || this.restored) {
+      return true;
+    }
+    const root = this.editor?.getRoot?.();
+    if (!root) {
+      return false;
+    }
+    // Pictures in the editor's own Key images block come back from Report data in any template.
+    if (Array.from(root.querySelectorAll('img')).some(image => !image.closest('[data-key-images]'))) {
+      return true;
+    }
+    return Array.from(root.querySelectorAll('[data-generative]')).some(node => (node.textContent || '').trim().length > 0);
+  }
+
+  // ---- stale state ------------------------------------------------------------------------
+
+  isReportStale(): boolean {
+    return this.stale.isStale(this.getDataItems().length);
+  }
+
+  hasRendered(): boolean {
+    return this.stale.hasRendered();
+  }
+
+  onStaleChange(callback: (change: StaleChange) => void): () => void {
+    return this.subscribe(ReportingDataService.EVENTS.REPORT_STALE_CHANGED, (payload: any) =>
+      callback(payload as StaleChange)
+    ).unsubscribe;
+  }
+
+  private emitStale(reason: StaleReason): void {
+    const isStale = this.isReportStale();
+    if (isStale === this.lastStale) {
+      return;
+    }
+    this.lastStale = isStale;
+    this.broadcast(ReportingDataService.EVENTS.REPORT_STALE_CHANGED, { isStale, reason });
+  }
+
+  // ---- generate ---------------------------------------------------------------------------
+
+  /**
+   * Generate / Update report. Sends the whole working template to the server, writes the suggestions
+   * into the editor, marks the report as rendered and saves the result as a draft.
+   *
+   * Resolves `true` when suggestions were applied. Resolves `false` when nothing could be done (no
+   * template or editor, or the report is signed), when it failed (a `RENDER_FAILED` event carries the
+   * reason) or when the session or template changed meanwhile (the answer is dropped). One render
+   * runs at a time.
+   */
+  updateReport(): Promise<boolean> {
+    if (this.renderPromise) {
+      return this.renderPromise;
+    }
+    const run = this.render().finally(() => {
+      if (this.renderPromise === run) {
+        this.renderPromise = null;
+      }
+    });
+    this.renderPromise = run;
+    return run;
+  }
+
+  private async render(): Promise<boolean> {
+    const template = this.selected;
+    const session = this.session;
+    const editor = this.editor;
+    if (!template || !session || !editor || this.isLocked()) {
+      return false;
+    }
+
+    const epoch = this.epoch;
+    const templateId = template.templateId;
+    const superseded = () => epoch !== this.epoch || this.selected?.templateId !== templateId;
+    const abort = new AbortController();
+    this.renderAbort = abort;
+
+    editor.setLoading(true);
+    this.broadcast(ReportingDataService.EVENTS.RENDER_STARTED, {});
+
+    try {
+      const reportId = await this.ensureReportId();
+      if (superseded()) {
+        return this.discardRender(editor);
+      }
+
+      this.syncFromEditor();
+      const revision = this.stale.beginRender();
+      const results = await this.api.render(session.sessionId, reportId, withGenerativeContainers(template), abort.signal);
+
+      if (superseded() || this.editor !== editor) {
+        return this.discardRender(editor);
+      }
+
+      editor.setLoading(false);
+      const outcome = editor.applyResults(results);
+
+      const itemsById = new Map(this.items.map(item => [itemId(item), item]));
+      const unplacedFindings = outcome.unplacedItemIds
+        .map(id => itemsById.get(String(id)))
+        .filter((item): item is ReportItem => !!item && item.itemType === 'Finding');
+      const unplacedShown = editor.showUnplacedFindings(unplacedFindings);
+      // Key images are on every generated letter, also one opened from before the images block
+      // existed, and they are in the draft saved below, so exports have them.
+      editor.setKeyImages(renderKeyImages(this.items));
+
+      // Every item the model says it used, including Impression and Recommendation citations.
+      // This is the "used in the last report update" mark on the Report data list, not the
+      // orphan filter: applyResults decides what is unplaced (Findings-field citations only).
+      this.cited = new Set(results.filter(result => result.xpath).flatMap(result => result.itemIds ?? []).map(String));
+      this.dirty = new Map();
+      this.edited = false;
+      this.handEdited = false;
+      // A new letter: manual edits are cleared; the preview stays editable (no Edit step).
+      this.previewEdited = false;
+      this.previewUnlocked = true;
+      this.syncEditorLock();
+      // A new letter: it is saved right below, not after the delay.
+      this.cancelAutosave();
+      this.letterRevision += 1;
+      this.sessionAccount = this.accountEpoch;
+      this.syncFromEditor();
+      this.stale.markRendered(revision);
+      this.emitStale('rendered');
+      this.emitLetter();
+
+      this.broadcast(ReportingDataService.EVENTS.CITED_ITEMS_CHANGED, { itemIds: this.getCitedItemIds() });
+      const finished: RenderFinished = {
+        outcome,
+        citedItemIds: this.getCitedItemIds(),
+        unplacedFindings,
+        unplacedShown,
+      };
+      this.broadcast(ReportingDataService.EVENTS.RENDER_FINISHED, finished);
+
+      // The generated letter is kept on the server as a draft, so a reload, or the standalone report editor,
+      // opens it. A save still running for the letter before Generate does not stand in for this one.
+      await this.saveLetter('SaveDraft', { automatic: true });
+      // Report instructions stay saved and apply on every Generate:
+      // nothing is deleted here.
+      if (!superseded()) {
+        this.broadcast(ReportingDataService.EVENTS.REPORT_GENERATED, {});
+      }
+      return true;
+    } catch (error) {
+      if (superseded()) {
+        return this.discardRender(editor);
+      }
+      editor.setLoading(false);
+      // Signed in another tab or client: lock this pane too, as a refused save or item write does.
+      this.noteConflict(error);
+      this.broadcast(ReportingDataService.EVENTS.RENDER_FAILED, this.toRenderFailure(error));
+      return false;
+    } finally {
+      if (this.renderAbort === abort) {
+        this.renderAbort = null;
+      }
+    }
+  }
+
+  /**
+   * Changes whenever captured data changes (not images). Compared at the
+   * start and end of an Assistant turn to tell whether the turn changed Report data.
+   */
+  getDataRevision(): number {
+    return this.stale.revision();
+  }
+
+  /** True while a Generate runs. */
+  isGenerating(): boolean {
+    return this.renderPromise !== null;
+  }
+
+  /** The letter was typed in by hand since the last Generate (or a saved letter was opened). */
+  isHandEdited(): boolean {
+    return this.handEdited;
+  }
+
+  /** Asks the Reporting column to show the hand-edit warning before a regenerate. */
+  requestGenerateConfirm(): void {
+    this.broadcast(ReportingDataService.EVENTS.GENERATE_CONFIRM_REQUESTED, {});
+  }
+
+  /**
+   * Asks the Reporting column to open its Sign confirmation (the Assistant's signReport).
+   * Only opens the popup: the report is signed when the radiologist presses Sign in it.
+   */
+  requestSignConfirm(): void {
+    this.broadcast(ReportingDataService.EVENTS.SIGN_CONFIRM_REQUESTED, {});
+  }
+
+  /**
+   * The askReportExpert answer: the letter on screen is saved first, then the
+   * server's report expert reads it. A read, so it also works on a signed report.
+   */
+  async askReportExpert(question: string): Promise<string> {
+    const session = this.requireSession();
+    await this.flushAutosave();
+    const reportId = await this.ensureReportId();
+    return this.api.askReportExpert(session.sessionId, reportId, question);
+  }
+
+  private discardRender(editor: EditorPort): false {
+    editor.setLoading(false);
+    this.broadcast(ReportingDataService.EVENTS.RENDER_DISCARDED, {});
+    return false;
+  }
+
+  // ---- export -----------------------------------------------------------------------------
+
+  /** The report as a standalone document: controls as text, pictures inside the file. */
+  private async buildPrintableHtml(): Promise<string | null> {
+    if (!this.editor || !this.editor.hasContent()) {
+      return null;
+    }
+    const document = buildExportHtml(this.editor.getHtml());
+    return embedImages(document, (storedSrc, id) => this.fetchPictureBytes(storedSrc, id));
+  }
+
+  private async fetchPictureBytes(storedSrc: string, id: string | null): Promise<Blob | null> {
+    const wanted = id ?? itemIdOfStoredSrc(storedSrc);
+    const session = this.session;
+    if (!wanted || !session) {
+      return null;
+    }
+    const reportId = await this.ensureReportId();
+    return this.api.fetchImage(session.sessionId, reportId, wanted);
+  }
+
+  /**
+   * Saves the report as HTML. `false` means there is nothing to export; `'not-saved'` means the
+   * user dismissed the phone Save button, so nothing was written and this is not a success.
+   */
+  async exportHtml(): Promise<boolean | 'not-saved'> {
+    const html = await this.buildPrintableHtml();
+    if (html === null) {
+      return false;
+    }
+    const outcome = await downloadHtml(html);
+    return outcome === 'shared' || outcome === 'downloaded' ? true : 'not-saved';
+  }
+
+  /**
+   * Saves the report as a PDF (A4, selectable text). `false` means there is nothing to export;
+   * `'not-saved'` means the user dismissed the phone Save button.
+   */
+  async exportPdf(): Promise<boolean | 'not-saved'> {
+    const html = await this.buildPrintableHtml();
+    if (html === null) {
+      return false;
+    }
+    const outcome = await downloadPdf(await renderPdf(html));
+    return outcome === 'shared' || outcome === 'downloaded' ? true : 'not-saved';
+  }
+
+  /** Opens the browser's print dialog for the report. Returns false when there is nothing to print yet. */
+  async printReport(): Promise<boolean> {
+    const html = await this.buildPrintableHtml();
+    if (html === null) {
+      return false;
+    }
+    // In an iOS Home Screen app print() does nothing, so the report is shared as this PDF instead.
+    await printHtml(html, document, { pdfFileName: exportFileName(new Date(), 'pdf') });
+    return true;
+  }
+
+  /**
+   * Copy (the same copy as the standalone report editor): the printable report, or one of its sections
+   * (by its data-section-name), as rich text and plain text on the clipboard. Pictures are left
+   * out. `false` means there is nothing to copy: no report yet, no such section, or a section with
+   * only its title. A clipboard that cannot be written rejects. Download and Print are not changed.
+   */
+  async copyReport(sectionName: string | null = null): Promise<'rich' | 'text' | false> {
+    if (!this.editor || !this.editor.hasContent()) {
+      return false;
+    }
+    const body = new DOMParser().parseFromString(buildExportHtml(this.editor.getHtml()), 'text/html').body;
+    const root = sectionName === null ? body : sectionCopyRoot(body, sectionName);
+    if (!root) {
+      return false;
+    }
+    const text = reportPlainText(root);
+    if (!text) {
+      return false;
+    }
+    return writeReportToClipboard({ text, html: reportClipboardHtml(root) });
+  }
+
+  // ---- recorder ---------------------------------------------------------------------------
+
+  async startRecording(): Promise<void> {
+    const session = this.requireSession();
+    const reportId = await this.ensureReportId();
+    await this.api.startRecording(session.sessionId, reportId);
+  }
+
+  /** Stops the recorder and loads the items it wrote. */
+  async stopRecording(): Promise<void> {
+    const session = this.requireSession();
+    const reportId = await this.ensureReportId();
+    try {
+      await this.api.stopRecording(session.sessionId, reportId);
+    } catch (error) {
+      // The recorder writes items, so the server refuses it once the report is signed.
+      this.noteConflict(error);
+      throw error;
+    }
+    await this.reloadItems();
+  }
+
+  // ---- internals --------------------------------------------------------------------------
+
+  private broadcast(event: string, payload: unknown): void {
+    // Every change of items or lock is broadcast: an open delete question whose item is gone, or
+    // whose report is now signed (here or elsewhere), is answered Keep, so nothing is deleted.
+    this.dropStaleRemovalQuestion();
+    try {
+      this._broadcastEvent(event, payload);
+    } catch (error) {
+      // A failing subscriber must not break the service or the other subscribers' state.
+      console.error(`[Reporting] A listener of ${event} failed:`, errorLabel(error));
+    }
+  }
+}

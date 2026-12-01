@@ -1,0 +1,46 @@
+.rcb-audio-upload-input {
+  display: none;
+}
+
+.rcb-audio-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: background-color 0.3s ease;
+  gap: 5px;
+  height: 32px;
+  padding: 0 8px;
+  margin-right: 0;
+  color: var(--rpt-ink, #1c2430);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  background-color: var(--rpt-gold);
+}
+
+.rcb-audio-upload-btn:hover:not(:disabled) {
+  background-color: var(--rpt-bubble);
+  color: var(--rpt-text, #f4efe6);
+}
+
+.rcb-audio-upload-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.rcb-audio-upload-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.rcb-audio-upload-label {
+  display: inline-block;
+}

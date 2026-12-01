@@ -1,0 +1,411 @@
+/*
+ * Assistant theme for the viewer: the floating head (#floating-assistant) and the chat panel
+ * (.assistant-chatbot). It matches the Assistant in the standalone report editor
+ * (.assistant, .head, .bubble, .tray, .log, .composer, .iconbtn, .btn.gold).
+ *
+ * Scoped: every selector starts at one of the two widget roots, and the --rpt-* tokens are
+ * shadowed on those roots only (the same pattern as ReportingColumn.css's .rpt-column), so
+ * OHIF and the rest of the viewer are untouched. !important is used only where the chat
+ * components set colours inline from settings.general.
+ */
+#floating-assistant,
+.assistant-chatbot {
+  --rpt-ink: #1c2430;
+  --rpt-canvas: #10161e;
+  --rpt-panel: #1c2430;
+  --rpt-line: rgba(236, 232, 224, 0.18);
+  --rpt-line-soft: rgba(236, 232, 224, 0.1);
+  --rpt-text: #f4efe6;
+  --rpt-muted: #9aa3b0;
+  --rpt-dim: #6e7886;
+  --rpt-gold: #c4a574;
+  --rpt-gold-dim: #8c7350;
+  --rpt-me: #243140;
+  /* Bot bubbles: the standalone report editor's .log .ai, not the old purple. */
+  --rpt-bubble: #10161e;
+  font-family: Roboto, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+/* ---------- Floating head (the standalone report editor .head / .bubble) ---------- */
+
+#floating-assistant .rpt-head {
+  position: relative;
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--rpt-gold);
+  box-shadow: none;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+}
+
+#floating-assistant .rpt-head .assistant-toggle-icon {
+  display: block;
+}
+
+#floating-assistant .rpt-head .hartren-mark-frame {
+  stroke: var(--rpt-ink);
+}
+
+#floating-assistant .rpt-head .hartren-mark-bar {
+  fill: var(--rpt-gold);
+}
+
+/* Keyboard: the head is a <button> that opens the Assistant chat. */
+#floating-assistant .rpt-head:focus {
+  outline: none;
+}
+
+#floating-assistant .rpt-head:focus-visible {
+  outline: 2px solid var(--rpt-gold);
+  outline-offset: 3px;
+}
+
+#floating-assistant .htrn-pill-label {
+  display: inline-block;
+  overflow: hidden;
+  max-width: 200px;
+  white-space: nowrap;
+  transition: max-width .22s ease, opacity .22s ease, margin .22s ease;
+}
+#floating-assistant .htrn-mic-cluster.collapsed .htrn-pill-label,
+#floating-assistant .htrn-mic-cluster.collapsed .htrn-mic-meter {
+  max-width: 0;
+  opacity: 0;
+  margin: 0;
+  pointer-events: none;
+}
+#floating-assistant .htrn-mic-cluster.collapsed .htrn-mic-pill,
+#floating-assistant .htrn-mic-cluster.collapsed .htrn-speaker-pill {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+}
+#floating-assistant .htrn-chips-toggle {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--rpt-gold);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+#floating-assistant .htrn-chips-toggle:hover { background: rgba(196,165,116,.12); }
+
+/* Mic and speaker pills share the speaker size (32px, 16px icon). */
+#floating-assistant .htrn-mic-pill {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  position: relative;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+#floating-assistant .htrn-mic-pill svg { width: 16px; height: 16px; flex: 0 0 16px; }
+#floating-assistant .htrn-mic-pill.off {
+  border-color: #7A8490;
+  color: #9AA3B0;
+}
+#floating-assistant .htrn-mic-pill.listening,
+#floating-assistant .htrn-mic-pill.speaking {
+  background: var(--rpt-gold);
+  border-color: var(--rpt-gold);
+  color: var(--rpt-ink);
+}
+#floating-assistant .htrn-mic-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+  margin-left: 2px;
+  flex: 0 0 auto;
+}
+#floating-assistant .htrn-mic-meter span {
+  display: block;
+  width: 2.5px;
+  border-radius: 1px;
+  background: currentColor;
+  min-height: 3px;
+  transition: height 80ms linear;
+}
+#floating-assistant .htrn-mic-pill.paused {
+  background: transparent;
+  color: #C9B289;
+  border: 1.5px dashed #8C7350;
+}
+#floating-assistant .htrn-mic-pill.error {
+  background: rgba(196, 92, 74, 0.12);
+  border-color: #C45C4A;
+  color: #C45C4A;
+}
+#floating-assistant .htrn-mic-pill:focus { outline: none; }
+#floating-assistant .htrn-mic-pill:focus-visible {
+  outline: 2px solid var(--rpt-gold);
+  outline-offset: 3px;
+}
+
+#floating-assistant .htrn-speaker-pill {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1.5px solid #5C6570;
+  background: transparent;
+  color: #9AA3B0;
+  cursor: pointer;
+  font-family: inherit;
+}
+#floating-assistant .htrn-speaker-pill svg { width: 16px; height: 16px; flex: 0 0 16px; }
+#floating-assistant .htrn-speaker-pill.on {
+  border-color: var(--rpt-gold);
+  color: var(--rpt-gold);
+}
+#floating-assistant .htrn-speaker-pill:focus { outline: none; }
+#floating-assistant .htrn-speaker-pill:focus-visible {
+  outline: 2px solid var(--rpt-gold);
+  outline-offset: 3px;
+}
+/* Collapsed and listening: compact bars beside the mic icon on the 40px button. */
+#floating-assistant .htrn-mic-cluster.collapsed .htrn-mic-meter.compact {
+  max-width: none;
+  opacity: 1;
+  margin: 0 0 0 2px;
+  height: 12px;
+  gap: 1.5px;
+}
+#floating-assistant .htrn-mic-cluster.collapsed .htrn-mic-meter.compact span {
+  width: 2px;
+  min-height: 2px;
+}
+#floating-assistant .htrn-speaker-pill:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@keyframes hartren-assistant-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(196, 165, 116, 0.55); }
+  100% { box-shadow: 0 0 0 12px rgba(196, 165, 116, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #floating-assistant .htrn-mic-meter span {
+    transition: none;
+  }
+  #floating-assistant .htrn-pill-label {
+    transition: none;
+  }
+}
+
+#floating-assistant .assistant-overlay-tooltip {
+  background: #fff;
+  color: var(--rpt-ink);
+  border: 1px solid var(--rpt-gold);
+  border-radius: 14px 14px 4px 14px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+/* ---------- Chat panel (the standalone report editor .tray / .log / .composer) ---------- */
+
+.assistant-chatbot .rcb-chat-bot,
+.assistant-chatbot .rcb-chat-window {
+  background: var(--rpt-panel);
+  color: var(--rpt-text);
+  font-family: inherit;
+}
+
+.assistant-chatbot .rcb-chat-header-section {
+  background: var(--rpt-panel);
+  border-bottom: 1px solid var(--rpt-line-soft);
+}
+
+.assistant-chatbot .rcb-chat-header-container {
+  padding: 10px 12px;
+}
+
+.assistant-chatbot .rcb-chat-header {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--rpt-text);
+}
+
+/* The standalone report editor has no avatars: no robot in the header or next to messages. */
+.assistant-chatbot .rcb-bot-avatar,
+.assistant-chatbot .rcb-message-bot-avatar,
+.assistant-chatbot .rcb-message-user-avatar {
+  display: none;
+}
+
+.assistant-chatbot .rcb-chat-body-container {
+  background: var(--rpt-panel);
+  padding: 10px 0 12px;
+}
+
+.assistant-chatbot .rcb-bot-message,
+.assistant-chatbot .rcb-bot-message-offset {
+  margin-left: 12px;
+}
+
+.assistant-chatbot .rcb-user-message,
+.assistant-chatbot .rcb-user-message-offset {
+  margin-right: 12px;
+}
+
+.assistant-chatbot .rcb-bot-message,
+.assistant-chatbot .rcb-user-message {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 85% !important;
+}
+
+.assistant-chatbot .rcb-bot-message {
+  background-color: var(--rpt-canvas) !important;
+  color: var(--rpt-text) !important;
+}
+
+.assistant-chatbot .rcb-user-message,
+.assistant-chatbot .rcb-user-message-entry {
+  background-color: var(--rpt-me) !important;
+  color: var(--rpt-text) !important;
+}
+
+.assistant-chatbot .rcb-dot {
+  background-color: var(--rpt-gold);
+}
+
+/* Composer */
+.assistant-chatbot .rcb-chat-input {
+  background: var(--rpt-panel);
+  border-top: 1px solid var(--rpt-line-soft);
+  padding: 10px;
+}
+
+.assistant-chatbot .rcb-chat-input-actions,
+.assistant-chatbot .rcb-chat-input-trailing {
+  gap: 6px;
+}
+
+/* Upload audio and Send: a row under the full-width text box. */
+.assistant-chatbot .rcb-chat-input-actions {
+  margin-top: 6px;
+}
+
+/* Two 20px lines to start (7px padding + 1px border, top and bottom), up to six, then scrolls. */
+.assistant-chatbot .rcb-chat-input-textarea {
+  height: 56px;
+  min-height: 56px;
+  max-height: 136px;
+  line-height: 20px;
+  padding: 7px 10px;
+  background-color: var(--rpt-canvas);
+  color: var(--rpt-text);
+  border: 1px solid var(--rpt-line);
+  border-radius: 8px;
+  font-size: 13px;
+  box-shadow: none !important;
+}
+
+.assistant-chatbot .rcb-chat-input-textarea:focus {
+  border-color: var(--rpt-gold);
+}
+
+.assistant-chatbot .rcb-chat-input-textarea::placeholder {
+  color: var(--rpt-dim);
+}
+
+/* A long message scrolls inside the box; show the scrollbar so that is visible. */
+.assistant-chatbot .rcb-chat-input-textarea {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rpt-gold) transparent;
+}
+
+.assistant-chatbot .rcb-chat-input-textarea::-webkit-scrollbar {
+  width: 8px;
+}
+
+.assistant-chatbot .rcb-chat-input-textarea::-webkit-scrollbar-thumb,
+.assistant-chatbot .rcb-chat-input-textarea::-webkit-scrollbar-thumb:hover {
+  background-color: var(--rpt-gold);
+  border-radius: 999px;
+}
+
+/* Upload audio: the standalone report editor's .iconbtn.upload-audio. Width follows the visible
+   "Upload audio" label; a fixed width let the label spill over the text box. */
+.assistant-chatbot .rcb-audio-upload-btn {
+  width: auto;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--rpt-line);
+  box-shadow: none;
+}
+
+/* Send: the standalone report editor's gold button */
+.assistant-chatbot .rcb-send-button {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background-color: var(--rpt-gold) !important;
+  color: var(--rpt-ink);
+}
+
+.assistant-chatbot .rcb-send-button .rcb-send-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.assistant-chatbot .rcb-send-button:hover {
+  filter: brightness(1.06);
+}
+
+/* Session row: the standalone report editor .tray select and .btn */
+.assistant-chatbot .rcb-session-select {
+  background-color: var(--rpt-canvas);
+  border: 1px solid var(--rpt-line);
+  border-radius: 8px;
+}
+
+.assistant-chatbot .rcb-session-new-btn {
+  border-radius: 8px;
+}
+
+.assistant-chatbot .rcb-session-select-label {
+  color: var(--rpt-dim);
+}

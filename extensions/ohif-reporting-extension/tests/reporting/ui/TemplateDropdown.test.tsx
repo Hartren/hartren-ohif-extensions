@@ -1,0 +1,224 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import type ReportingDataService from '../../../src/reporting/service/ReportingDataService';
+import {
+  filterTemplatesByOwner,
+  personalCopyUids,
+  templateOptionLabel,
+  templateOwnerNote,
+  templateUid,
+} from '../../../src/reporting/template/templateOwner';
+import type { ReportTemplate } from '../../../src/reporting/types';
+import TemplateDropdown from '../../../src/reporting/ui/TemplateDropdown';
+
+const tpl = (templateId: string, name: string, owner?: string): ReportTemplate => ({
+  templateId,
+  name,
+  sections: [],
+  ...(owner ? { owner } : {}),
+});
+
+const ORG = tpl('org-1', 'CT Chest', 'tenant');
+const COPY = tpl('user-oid/org-1', 'CT Chest', 'user');
+const ORG2 = tpl('org-2', 'MR Brain', 'tenant');
+const MINE = tpl('mine', 'Mine');
+
+function fakeService(templates: ReportTemplate[], selectedId?: string, defaults: any = undefined, notice: any = null) {
+  let selected = templates.find(t => t.templateId === selectedId) ?? null;
+  let shownNotice = notice;
+  const service = {
+    getTemplateDefaults: () => defaults ?? null,
+    getTemplateNotice: () => shownNotice,
+    dismissTemplateNotice: jest.fn(() => {
+      shownNotice = null;
+    }),
+    getTemplates: () => templates,
+    getSelectedTemplate: () => selected,
+    selectTemplate: jest.fn((id: string) => {
+      selected = templates.find(t => t.templateId === id) ?? null;
+      return true;
+    }),
+    shouldWarnBeforeTemplateSwitch: jest.fn(() => false),
+    getLetterState: () => ({ locked: false }),
+    subscribe: () => ({ unsubscribe: () => undefined }),
+  };
+  return service as unknown as ReportingDataService & Record<string, jest.Mock>;
+}
+
+afterEach(cleanup);
+
+describe('templateOwner helpers', () => {
+  it('matches a personal copy to its org template by uid', () => {
+    expect(templateUid('user-oid/org-1')).toBe('org-1');
+    expect([...personalCopyUids([ORG, COPY, ORG2, MINE])]).toEqual(['org-1']);
+  });
+
+  it('labels org templates with a star and marks copies', () => {
+    const copies = personalCopyUids([ORG, COPY, ORG2, MINE]);
+    expect([ORG, COPY, ORG2, MINE].map(t => templateOptionLabel(t, copies))).toEqual([
+      '★ CT Chest (org version)',
+      'CT Chest (your copy)',
+      '★ MR Brain',
+      'Mine',
+    ]);
+  });
+
+  it('filters by owner; a missing owner is personal', () => {
+    const all = [ORG, COPY, ORG2, MINE];
+    expect(filterTemplatesByOwner(all, 'tenant')).toEqual([ORG, ORG2]);
+    expect(filterTemplatesByOwner(all, 'user')).toEqual([COPY, MINE]);
+    expect(filterTemplatesByOwner(all, 'all')).toEqual(all);
+  });
+
+  it('has no note for an org template with no copy; copies still say which is which', () => {
+    const copies = personalCopyUids([ORG, COPY, ORG2, MINE]);
+    expect(templateOwnerNote(ORG2, copies)).toBeNull();
+    expect(templateOwnerNote(ORG, copies)).toMatch(/\(your copy\)/);
+    expect(templateOwnerNote(COPY, copies)).toMatch(/\(org version\)/);
+    expect(templateOwnerNote(MINE, copies)).toBeNull();
+  });
+});
+
+describe('TemplateDropdown', () => {
+  it('shows a visible Template: label next to the picker', () => {
+    render(<TemplateDropdown service={fakeService([MINE], 'mine')} />);
+    const label = screen.getByText('Template:');
+    expect(label.tagName).toBe('LABEL');
+    expect(label.className).toBe('rr-template-label');
+    expect(label.className).not.toMatch(/sr-only/);
+    expect(screen.getByLabelText('Template:')).toBe(screen.getByRole('combobox'));
+  });
+
+  it('shows no owner filter when there are no org templates', () => {
+    render(<TemplateDropdown service={fakeService([MINE], 'mine')} />);
+    expect(screen.queryByLabelText('Show templates')).toBeNull();
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['Mine']);
+  });
+
+  it('stars org templates, filters by owner and keeps the selection visible', () => {
+    const service = fakeService([ORG, COPY, ORG2, MINE], 'mine');
+    render(<TemplateDropdown service={service} />);
+    const picker = screen.getByLabelText('Template:');
+    const options = () => Array.from((picker as HTMLSelectElement).options).map(o => o.textContent);
+    expect(options()).toEqual(['★ CT Chest (org version)', 'CT Chest (your copy)', '★ MR Brain', 'Mine']);
+
+    fireEvent.change(screen.getByLabelText('Show templates'), { target: { value: 'tenant' } });
+    expect(options()).toEqual(['Mine', '★ CT Chest (org version)', '★ MR Brain']);
+
+    fireEvent.change(picker, { target: { value: 'org-2' } });
+    expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
+  });
+
+  it('shows no organization-template notice for a selected org template', () => {
+    const { container } = render(<TemplateDropdown service={fakeService([ORG2, MINE], 'org-2')} />);
+    expect(container.textContent).not.toMatch(/Organization template/);
+    expect(container.textContent).not.toMatch(/Editing a section/);
+    expect(container.querySelector('.rr-template-note')).toBeNull();
+  });
+});
+
+describe('TemplateDropdown template defaults', () => {
+  const orgDefault = { templateId: 'org-2', owner: 'tenant', name: 'MR Brain', available: true };
+  const options = () => Array.from((screen.getByLabelText('Template:') as HTMLSelectElement).options).map(o => o.textContent);
+
+  const myDefault = { templateId: 'mine', owner: 'user', name: 'Mine', available: true };
+  const noDefaultLine = (container: HTMLElement) => {
+    expect(screen.queryByTestId('template-default-actions')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Set as my default' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use organization default' })).toBeNull();
+    expect(container.textContent).not.toMatch(/Set as my default|Use organization default/);
+  };
+
+  it('shows no Set as my default line with no defaults, an org default, or a default of my own', () => {
+    for (const defaults of [undefined, { organizationDefault: orgDefault, userDefault: null }, { organizationDefault: orgDefault, userDefault: myDefault }]) {
+      const { container, unmount } = render(<TemplateDropdown service={fakeService([ORG2, MINE], 'mine', defaults)} />);
+      noDefaultLine(container);
+      unmount();
+    }
+  });
+
+  it('marks the inherited org default', () => {
+    render(<TemplateDropdown service={fakeService([ORG2, MINE], 'mine', { organizationDefault: orgDefault, userDefault: null })} />);
+    expect(options()).toEqual(['★ MR Brain · Default', 'Mine']);
+  });
+
+  it('marks the user default, not the org one', () => {
+    render(<TemplateDropdown service={fakeService([ORG2, MINE], 'mine', { organizationDefault: orgDefault, userDefault: myDefault })} />);
+    expect(options()).toEqual(['★ MR Brain', 'Mine · Default']);
+  });
+
+  it('picking a template changes this report only, never a default', () => {
+    const service = fakeService([ORG2, MINE], 'mine', { organizationDefault: orgDefault, userDefault: null });
+    render(<TemplateDropdown service={service} />);
+    fireEvent.change(screen.getByLabelText('Template:'), { target: { value: 'org-2' } });
+    expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
+  });
+
+  it('shows the one-time notice with Dismiss', () => {
+    const message = 'The template you set as your default, "Mine", is no longer available, so new reports will use the organization default, "MR Brain".';
+    const service = fakeService([ORG2], 'org-2', { organizationDefault: orgDefault, userDefault: null }, { key: 'k', message });
+    render(<TemplateDropdown service={service} />);
+    expect(screen.getByTestId('template-default-notice').textContent).toContain(message);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(service.dismissTemplateNotice).toHaveBeenCalled();
+  });
+
+  it('keeps the Template: label, with no organization-template notice and no default line under it', () => {
+    const { container } = render(
+      <TemplateDropdown service={fakeService([ORG2, MINE], 'org-2', { organizationDefault: orgDefault, userDefault: null })} />
+    );
+    expect(screen.getByText('Template:').tagName).toBe('LABEL');
+    expect(container.textContent).not.toMatch(/Organization template\. Editing a section will create your personal copy/);
+    noDefaultLine(container);
+  });
+});
+
+describe('a saved letter whose template could not be found', () => {
+  it('shows the warning naming it and a "Select a template" placeholder until one is picked', () => {
+    const service = fakeService([ORG, MINE]) as any;
+    let warning: any = { templateId: 'user-oid/gone', message: 'The template this report was written in (“gone”) could not be found.' };
+    service.getTemplateWarning = () => warning;
+    service.selectTemplate = jest.fn(() => {
+      warning = null;
+      return true;
+    });
+    const { rerender } = render(<TemplateDropdown service={service} />);
+    expect(screen.getByTestId('template-missing-notice').textContent).toMatch(/“gone”.*could not be found/);
+    const select = screen.getByLabelText('Template:') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(screen.getByRole('option', { name: 'Select a template' })).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'mine' } });
+    expect(service.selectTemplate).toHaveBeenCalledWith('mine');
+    rerender(<TemplateDropdown service={service} />);
+    expect(screen.queryByTestId('template-missing-notice')).toBeNull();
+  });
+});
+
+describe('TemplateDropdown warns before a switch that would clear the report', () => {
+  it('switches immediately when the report is empty', () => {
+    const service = fakeService([ORG2, MINE], 'mine');
+    render(<TemplateDropdown service={service} />);
+    fireEvent.change(screen.getByLabelText('Template:'), { target: { value: 'org-2' } });
+    expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Keep my report cancels; Switch and clear applies the new template', () => {
+    const service = fakeService([ORG2, MINE], 'mine');
+    (service.shouldWarnBeforeTemplateSwitch as jest.Mock).mockReturnValue(true);
+    render(<TemplateDropdown service={service} />);
+    fireEvent.change(screen.getByLabelText('Template:'), { target: { value: 'org-2' } });
+    expect(service.selectTemplate).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Switch template?' });
+    expect(dialog.textContent).toMatch(/report will be cleared/);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my report' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(service.selectTemplate).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('Template:') as HTMLSelectElement).value).toBe('mine');
+
+    fireEvent.change(screen.getByLabelText('Template:'), { target: { value: 'org-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch and clear' }));
+    expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

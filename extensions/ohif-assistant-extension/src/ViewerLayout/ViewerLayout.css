@@ -1,0 +1,158 @@
+/*
+ * Stage = the area inside the viewport panel: [viewport grid][Reporting column] + the floating widget.
+ * Widths of the Reporting column itself live with the column (structured report extension).
+ */
+.rpt-stage {
+  position: relative;
+  min-width: 0;
+  /* Lets the Reporting column size itself against the stage (see ReportingColumn.css), not the window. */
+  /* Note: a size container also gets layout containment, so the stage is a stacking context and the
+     containing block of position:fixed descendants (the floating widget is absolute, so unaffected). */
+  container: rpt-stage / inline-size;
+}
+
+.rpt-grid {
+  min-width: 0;
+}
+
+/* Expanded: the study shrinks to a live hold on the left edge. */
+.rpt-stage[data-rpt-mode='expanded'] .rpt-grid {
+  flex: 0 0 168px;
+  border-right: 1px solid var(--rpt-line, #2e3a4c);
+}
+
+.rpt-hold {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.rpt-hold:focus-visible {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: -2px;
+}
+
+.rpt-hold-label {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  color: var(--rpt-gold, #c4a574);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/*
+ * The floating widget sits in the bottom-right corner of the stage. In docked and expanded mode the
+ * Reporting column is the right-most child of the stage, so the corner is on the report. In rail
+ * mode the corner is on the image, clear of the 48px rail.
+ */
+.rpt-stage #floating-assistant {
+  /* The safe-area insets are 0 except under viewport-fit=cover on a phone (home indicator, notch). */
+  right: calc(20px + env(safe-area-inset-right, 0px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  top: auto;
+  left: auto;
+}
+
+.rpt-stage[data-rpt-mode='rail'] #floating-assistant {
+  right: calc(72px + env(safe-area-inset-right, 0px));
+}
+
+/*
+ * Docked and expanded: the widget floats over the report, above the footer so it never covers
+ * Export or Sign (the footer is about 110px tall).
+ */
+.rpt-stage[data-rpt-mode='docked'] #floating-assistant,
+.rpt-stage[data-rpt-mode='expanded'] #floating-assistant {
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  right: calc(28px + env(safe-area-inset-right, 0px));
+}
+
+/* ---- Layout height and app-like page ---- */
+/*
+ * The header is 52px, plus the status bar's safe-area inset under viewport-fit=cover (the Hartren viewer pads the
+ * header by it; it is 0 off phones). dvh follows the phone browser bars; 100vh is the fallback.
+ */
+.rpt-layout {
+  height: calc(100vh - 52px - env(safe-area-inset-top, 0px));
+  height: calc(100dvh - 52px - env(safe-area-inset-top, 0px));
+}
+
+html.rpt-app,
+html.rpt-app body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  height: 100%;
+}
+
+/*
+ * Phones (`html.rpt-compact`, set by the Assistant mode from its one phone breakpoint): the side
+ * panels float over the viewer instead of taking width from it, so the image never resizes when a panel opens or closes. Closed, only
+ * the 33px strip with the open button shows; the viewer keeps that much room beside it, so the
+ * strip never covers the image or its corner text.
+ */
+html.rpt-compact .rpt-layout [data-panel-id='viewerLayoutResizableLeftPanel'],
+html.rpt-compact .rpt-layout [data-panel-id='viewerLayoutResizableRightPanel'] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  /* 33px of strip; the Hartren viewer pads the panel by the notch's inset in landscape, so that is added. */
+  width: calc(33px + env(safe-area-inset-left, 0px));
+  min-width: 0 !important;
+  max-width: none !important;
+  background: var(--background);
+}
+
+html.rpt-compact .rpt-layout [data-panel-id='viewerLayoutResizableLeftPanel'] {
+  left: 0;
+}
+
+html.rpt-compact .rpt-layout [data-panel-id='viewerLayoutResizableRightPanel'] {
+  right: 0;
+  width: calc(33px + env(safe-area-inset-right, 0px));
+}
+
+html.rpt-compact .rpt-layout[data-left-open] [data-panel-id='viewerLayoutResizableViewportGridPanel'] {
+  margin-left: calc(33px + env(safe-area-inset-left, 0px));
+}
+
+html.rpt-compact .rpt-layout[data-right-open] [data-panel-id='viewerLayoutResizableViewportGridPanel'] {
+  margin-right: calc(33px + env(safe-area-inset-right, 0px));
+}
+
+html.rpt-compact .rpt-layout[data-left-open='true'] [data-panel-id='viewerLayoutResizableLeftPanel'],
+html.rpt-compact .rpt-layout[data-right-open='true'] [data-panel-id='viewerLayoutResizableRightPanel'] {
+  width: min(calc(340px + env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)), 88vw);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.5);
+}
+
+/* The resize handles take width and cannot be dragged with a panel floating. */
+html.rpt-compact .rpt-layout [data-resize-handle] {
+  display: none;
+}
+
+/*
+ * Reporting covers the viewer on phones, so the study keeps its size behind it: the grid always
+ * leaves the rail's 48px, and the rail floats in that room instead of taking it from the grid.
+ */
+html.rpt-compact .rpt-stage[data-rpt-mode] .rpt-grid {
+  flex: 1 1 auto;
+  margin-right: calc(48px + env(safe-area-inset-right, 0px));
+  border-right: 0;
+}
+
+/* The rail stays clear of a notch on the right and of the home indicator. */
+html.rpt-compact .rpt-stage .rpt-column[data-mode='rail'] {
+  position: absolute;
+  top: 0;
+  right: env(safe-area-inset-right, 0px);
+  bottom: env(safe-area-inset-bottom, 0px);
+  width: 48px;
+  height: auto;
+}
