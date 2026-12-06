@@ -280,15 +280,42 @@ function linkLabel(link: EvidenceLink): string {
   return [core || 'Measurement', snap.location].filter(Boolean).join(' · ');
 }
 
+function measurementChanged(link: EvidenceLink, items: ReportItem[]): boolean {
+  if (link.measurementChanged) {
+    return true;
+  }
+  const row = items.find(each => each.itemID === link.measurementItemId && each.itemType === 'Measurement');
+  if (!row) {
+    return false;
+  }
+  const now = parseMeasurement(String(row.itemText ?? ''));
+  const snap = link.snapshot ?? {};
+  return [snap.value, snap.unit].join(' ').trim() !== [now.value, now.unit].join(' ').trim();
+}
+
+function linkNotes(link: EvidenceLink, items: ReportItem[]): string {
+  return [
+    link.edited ? 'edited' : null,
+    measurementChanged(link, items) ? 'measurement changed' : null,
+    link.measurementRemoved ? 'measurement removed' : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /**
  * The measurements a finding is linked to, as chips: a linked one shows its measurement in the viewer, a suggested one can
- * be accepted or rejected, and an unlinked finding can be linked by hand. Nothing here changes the letter text.
+ * be accepted or rejected, and a finding can always be linked to another measurement by hand (including one that was
+ * rejected earlier: the server turns that tombstone back into a link). A decision sends only `{ linkId, state }`.
+ * Nothing here changes the letter text.
  */
 export function FindingLinks({ item, locked, service, onError }: ViewProps & { item: ReportItem }) {
   const [busy, setBusy] = useState(false);
+  const allItems = service.getItems();
   const links = (Array.isArray(item.links) ? item.links : []).filter(link => link && link.state !== 'rejected');
-  const taken = new Set((Array.isArray(item.links) ? item.links : []).map(link => link?.measurementItemId));
-  const measurements = service.getItems().filter(each => each.itemType === 'Measurement' && !taken.has(each.itemID));
+  // Rejected tombstones stay on the finding so they are not auto-suggested again, but they do not block a hand pick.
+  const taken = new Set(links.map(link => link?.measurementItemId));
+  const measurements = allItems.filter(each => each.itemType === 'Measurement' && !taken.has(each.itemID));
 
   const change = (changes: EvidenceLinkChange[]) => {
     setBusy(true);
@@ -305,27 +332,32 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
   };
   const disabled = locked || busy;
 
+  const picker =
+    measurements.length === 0 ? null : (
+      <select
+        className="rr-link-pick"
+        aria-label="Link a measurement"
+        disabled={disabled}
+        value=""
+        onChange={event => event.target.value && change([{ measurementItemId: event.target.value }])}
+      >
+        <option value="">Link…</option>
+        {measurements.map(each => (
+          <option key={each.itemID} value={each.itemID}>
+            {describeMeasurement(parseMeasurement(String(each.itemText ?? '')))}
+          </option>
+        ))}
+      </select>
+    );
+
   if (links.length === 0) {
-    if (measurements.length === 0) {
+    if (!picker) {
       return null;
     }
     return (
       <span className="rr-links" data-testid="finding-links">
         <span className="rr-tag rr-link rr-link--none">Unlinked</span>
-        <select
-          className="rr-link-pick"
-          aria-label="Link a measurement"
-          disabled={disabled}
-          value=""
-          onChange={event => event.target.value && change([{ measurementItemId: event.target.value }])}
-        >
-          <option value="">Link…</option>
-          {measurements.map(each => (
-            <option key={each.itemID} value={each.itemID}>
-              {describeMeasurement(parseMeasurement(String(each.itemText ?? '')))}
-            </option>
-          ))}
-        </select>
+        {picker}
       </span>
     );
   }
@@ -334,7 +366,7 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
     <span className="rr-links" data-testid="finding-links">
       {links.map(link => {
         const label = linkLabel(link);
-        const notes = [link.edited ? 'edited' : null, link.measurementRemoved ? 'measurement removed' : null].filter(Boolean).join(', ');
+        const notes = linkNotes(link, allItems);
         if (link.state === 'suggested') {
           return (
             <span key={link.linkId} className="rr-tag rr-link rr-link--suggested">
@@ -370,6 +402,7 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
           </span>
         );
       })}
+      {picker}
     </span>
   );
 }

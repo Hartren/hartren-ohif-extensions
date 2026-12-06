@@ -26,6 +26,7 @@ export interface EvidenceLink {
   snapshot?: { label?: string | null; value?: string | null; unit?: string | null; location?: string | null } | null;
   edited?: boolean;
   measurementRemoved?: boolean;
+  measurementChanged?: boolean;
   decidedBy?: string;
 }
 

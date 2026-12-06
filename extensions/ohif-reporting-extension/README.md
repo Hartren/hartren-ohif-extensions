@@ -82,6 +82,10 @@ Reporting reads these `window.config` keys. Every one is optional; the [reposito
 | `ohifBaseUrl` | Advanced: a different address for the report API only | `hartrenApiUrl` |
 | `hartrenAuthHostOrigins` | Advanced: only when another page frames the viewer, the origins that may post `hartren:viewer-hidden`, `hartren:viewer-shown` and `hartren:viewer-account-changed` | `[]` |
 
+## Release notes
+
+**Measurement sync is on by default.** `reporting.measurementSync` is now on unless you set it to `false`. To opt out, set `reporting: { measurementSync: false }` in the viewer config (see the [repository README](../../README.md#release-notes)).
+
 ## How the report works
 
 The report code is in `src/reporting/` and has three layers.

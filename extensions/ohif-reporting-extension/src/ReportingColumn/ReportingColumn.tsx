@@ -75,10 +75,6 @@ export function DownloadMenu({ onPick }: { onPick: (kind: DownloadKind) => void 
 
 const STATUS_LABEL = { draft: 'Draft', preliminary: 'Preliminary', signed: 'Signed' } as const;
 
-/**
- * The required fields still empty, in the Prelim and Sign dialogs. Each name closes the dialog
- * and puts the cursor in that field. Same words as the standalone report editor.
- */
 /** Sign never turns a suggested finding link into a link: say so when some are still open. */
 export function SuggestedLinksNotice({ count }: { count: number }) {
   if (!count) {
@@ -92,6 +88,10 @@ export function SuggestedLinksNotice({ count }: { count: number }) {
   );
 }
 
+/**
+ * The required fields still empty, in the Prelim and Sign dialogs. Each name closes the dialog
+ * and puts the cursor in that field. Same words as the standalone report editor.
+ */
 export function RequiredFieldsNotice({
   check,
   action,

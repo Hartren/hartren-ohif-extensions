@@ -214,6 +214,16 @@ Connecting a viewer that already has its own sign-in, so users don't sign in to 
 
 The viewer sends the study's identifiers and the report content to the API, which is how the Assistant and Reporting work. See [patient-and-study-information.md](patient-and-study-information.md) for what is shown and sent.
 
+## Release notes
+
+**Measurement sync is on by default.** `reporting.measurementSync` is now on unless you set it to `false`. A deployment that omitted the key will start syncing tracked viewer measurements into Report data. To keep the previous off-by-default behaviour, set:
+
+```js
+reporting: {
+  measurementSync: false,
+}
+```
+
 ## Tests
 
 From the viewer root, with the viewer's jest:

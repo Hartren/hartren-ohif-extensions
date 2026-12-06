@@ -476,6 +476,7 @@ export default class ReportingDataService extends PubSubService {
     const previousSaves = this.saveChain;
     const leftReportId = this.reportId;
     this.cancelAutosave();
+    this.cancelLinkRefresh();
     this.letterCheckNeeded = false; // the next report is read from the server when it opens
     this.letterCheckRun = null;
     this.refreshedSinceHidden = false;
@@ -2082,7 +2083,12 @@ export default class ReportingDataService extends PubSubService {
     });
   }
 
-  /** Accepts or rejects a suggested link, removes a link, or links a measurement by hand. */
+  /**
+   * Accepts or rejects a suggested link, removes a link, or links a measurement by hand.
+   * A decision sends only `{ linkId, state }`. A remove sends only `{ linkId, remove: true }`.
+   * A manual pick sends only `{ measurementItemId }`. Never send a stored link back (both ids);
+   * the server ignores that as an echo.
+   */
   changeFindingLinks(itemID: string, links: EvidenceLinkChange[]): Promise<ReportItem> {
     return this.updateItem(itemID, { links });
   }
@@ -2093,13 +2099,18 @@ export default class ReportingDataService extends PubSubService {
    * A measurement write can add a suggestion to a finding, and a delete marks links removed: the server does it,
    * so read the items back once the writes settle.
    */
+  private cancelLinkRefresh(): void {
+    if (this.linkRefresh) {
+      clearTimeout(this.linkRefresh);
+      this.linkRefresh = null;
+    }
+  }
+
   private refreshLinksAfter(item: ReportItem | undefined): void {
     if (!item || item.itemType !== 'Measurement' || !this.items.some(each => each.itemType === 'Finding')) {
       return;
     }
-    if (this.linkRefresh) {
-      clearTimeout(this.linkRefresh);
-    }
+    this.cancelLinkRefresh();
     this.linkRefresh = setTimeout(() => {
       this.linkRefresh = null;
       this.reloadItems().catch(() => undefined);
@@ -2107,6 +2118,11 @@ export default class ReportingDataService extends PubSubService {
   }
 
   static LINK_REFRESH_MS = 1500;
+
+  /** Drops a pending link refresh. Call when the service is torn down. */
+  destroy(): void {
+    this.cancelLinkRefresh();
+  }
 
   private measurementNavigator: ((sourceUid: string) => boolean) | null = null;
 
