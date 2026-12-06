@@ -78,7 +78,7 @@ Reporting reads these `window.config` keys. Every one is optional; the [reposito
 | --- | --- | --- |
 | `hartren` | `{ apiUrl, clientId, authorizeUrl }` for **Sign in with Hartren** | `apiUrl` `'https://api.hartren.com/api'`, `clientId` `'hartren-ohif'` |
 | `hartrenApiUrl` | API for reports, sessions and chat | `hartren.apiUrl`, then `'https://api.hartren.com/api'` |
-| `reporting.measurementSync` | `true` keeps Report data's measurements in step with the viewer's tracked measurements | `false` |
+| `reporting.measurementSync` | Keeps Report data's measurements in step with the viewer's tracked measurements, so findings can link to them; `false` turns it off | `true` |
 | `ohifBaseUrl` | Advanced: a different address for the report API only | `hartrenApiUrl` |
 | `hartrenAuthHostOrigins` | Advanced: only when another page frames the viewer, the origins that may post `hartren:viewer-hidden`, `hartren:viewer-shown` and `hartren:viewer-account-changed` | `[]` |
 
@@ -115,6 +115,8 @@ Things to know when changing it:
 - **Drafted text is sanitised** before it enters the document (no scripts, handlers, forms, ids or classes). The editor lives in the viewer's own page, not in an iframe.
 - **Findings that fit no AI field** are listed under the template's **Other** field (and in a notice when the template has none), so they do not silently drop out of the report.
 - **Undo and redo** use the editor's own history, because the browser's cannot follow changes the app makes.
+- **Findings link to measurements.** With the measurement sync on, the server links a finding to the synced measurement it names (a set label) and suggests one whose size matches; each finding in Report data shows its links as chips. A linked chip shows the measurement in the viewer, a suggestion can be accepted or rejected, and an unlinked finding can be linked by hand. Measurements of a prior study are never linked. Sign does not accept suggestions; the Sign dialog says how many are still open. The image identity (study, series and instance UIDs, frame, points) is stored hidden in the measurement row and never shown or sent to the model.
+- **A field remembers its sources.** Generate writes the ids of the items a field was written from into `data-source-items` on that field. It is editor-only: HTML, PDF, print and copy strip it, and deleting an item takes its id out at once.
 
 ### Assistant commands
 

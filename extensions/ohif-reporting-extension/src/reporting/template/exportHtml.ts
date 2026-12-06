@@ -27,6 +27,8 @@ const EDITOR_ONLY_ATTRIBUTES = [
   'data-rr-unplaced',
   'data-report-item',
   'data-image-src',
+  // The report items a field was written from: editor only, never in an export.
+  'data-source-items',
   'spellcheck',
 ];
 

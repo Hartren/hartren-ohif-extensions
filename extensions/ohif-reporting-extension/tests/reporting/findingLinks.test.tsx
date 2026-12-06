@@ -1,0 +1,132 @@
+/**
+ * Finding ↔ measurement links in the viewer: where a field's sources are recorded and stripped,
+ * what an item write sends, the finding chips and the Sign note. Synthetic data, fictional ids.
+ */
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { applyResults, removeSourceItem } from '../../src/reporting/template/applyResults';
+import { buildExportHtml } from '../../src/reporting/template/exportHtml';
+import { reportClipboardHtml } from '../../src/reporting/copyReport';
+import { FindingLinks } from '../../src/reporting/ui/ReportDataView';
+import { SuggestedLinksNotice } from '../../src/ReportingColumn/ReportingColumn';
+import ReportingDataService from '../../src/reporting/service/ReportingDataService';
+import type { ReportItem } from '../../src/reporting/types';
+
+const field = () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<section><div id="f" data-field-type="GENERATIVE" data-content-type="FINDING"><div data-generative></div></div></section>';
+  return root;
+};
+
+describe('data-source-items', () => {
+  it('is written with the field, replaced on the next write, dropped for a deleted item and never exported', () => {
+    const root = field();
+    applyResults(root, [{ xpath: '//*[@id="f"]', value: 'Nodule 8 mm.', itemIds: ['F1', 'F2', 'F1', 'bad id!'], contentType: null }]);
+    const target = root.querySelector('#f')!;
+    expect(target.getAttribute('data-source-items')).toBe('F1 F2');
+
+    applyResults(root, [{ xpath: '//*[@id="f"]', value: 'Nodule 8 mm.', itemIds: null, contentType: null }]);
+    expect(target.getAttribute('data-source-items')).toBe('F1 F2'); // no word on sources: kept
+
+    removeSourceItem(root, 'F1');
+    expect(target.getAttribute('data-source-items')).toBe('F2');
+
+    expect(buildExportHtml(root.innerHTML)).not.toContain('data-source-items');
+    expect(reportClipboardHtml(root)).not.toContain('data-source-items');
+
+    removeSourceItem(root, 'F2');
+    expect(target.hasAttribute('data-source-items')).toBe(false);
+  });
+});
+
+describe('item writes', () => {
+  const finding: ReportItem = {
+    itemID: 'F1',
+    itemType: 'Finding',
+    itemText: 'Nodule 8.2 mm.',
+    links: [{ linkId: 'L1', measurementItemId: 'M1', state: 'suggested', snapshot: { label: 'Length', value: '8.2', unit: 'mm' } }],
+  };
+
+  async function service() {
+    const api: any = {
+      getReport: jest.fn(async () => ({ reportID: 'r1', items: [{ ...finding }, { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"8.2","unit":"mm","sourceUid":"m-1"}' }] })),
+      listTemplates: jest.fn(async () => []),
+      getUserData: jest.fn(async () => ({})),
+      updateItem: jest.fn(async (_s: string, _r: string, item: any) => ({ ...finding, ...item })),
+      deleteItem: jest.fn(async () => undefined),
+    };
+    const reporting = new ReportingDataService({ api });
+    reporting.setSession({ sessionId: 's1', reportId: 'r1' });
+    await reporting.initialize();
+    return { reporting, api };
+  }
+
+  it('never sends the stored links back, sends link changes, and counts open suggestions', async () => {
+    const { reporting, api } = await service();
+    expect(reporting.getSuggestedLinkCount()).toBe(1);
+
+    await reporting.updateItem('F1', { itemText: 'Nodule 9 mm.' });
+    expect(api.updateItem.mock.calls[0][2]).not.toHaveProperty('links');
+
+    await reporting.changeFindingLinks('F1', [{ linkId: 'L1', state: 'linked' }]);
+    expect(api.updateItem.mock.calls[1][2].links).toEqual([{ linkId: 'L1', state: 'linked' }]);
+  });
+
+  it('jumps to a linked measurement through the viewer, by its viewer id', async () => {
+    const { reporting } = await service();
+    expect(reporting.jumpToMeasurement('M1')).toBe(false); // no viewer yet
+    const navigate = jest.fn(() => true);
+    reporting.setMeasurementNavigator(navigate);
+    expect(reporting.jumpToMeasurement('M1')).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('m-1');
+  });
+});
+
+describe('finding chips', () => {
+  const props = (item: ReportItem, items: ReportItem[] = []) => {
+    const service: any = {
+      getItems: () => [item, ...items],
+      changeFindingLinks: jest.fn(async () => item),
+      jumpToMeasurement: jest.fn(() => true),
+    };
+    return { item, service, locked: false, onError: jest.fn(), requestRemove: jest.fn() };
+  };
+
+  it('offers Accept and Reject for a suggestion, and shows edited and removed links', async () => {
+    const p = props({
+      itemID: 'F1',
+      itemType: 'Finding',
+      itemText: 'x',
+      links: [
+        { linkId: 'L1', measurementItemId: 'M1', state: 'suggested', snapshot: { label: 'RUL nodule', value: '8.2', unit: 'mm', location: 'series 3, image 142' } },
+        { linkId: 'L2', measurementItemId: 'M2', state: 'linked', edited: true, measurementRemoved: true, snapshot: { label: 'Length', value: '30', unit: 'mm' } },
+        { linkId: 'L3', measurementItemId: 'M3', state: 'rejected' },
+      ],
+    });
+    render(<FindingLinks {...(p as any)} />);
+
+    expect(screen.getByText(/Suggested: RUL nodule 8.2 mm · series 3, image 142/)).toBeTruthy();
+    expect(screen.getByText('(edited, measurement removed)')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('Accept link to RUL nodule 8.2 mm · series 3, image 142'));
+    });
+    expect(p.service.changeFindingLinks).toHaveBeenCalledWith('F1', [{ linkId: 'L1', state: 'linked' }]);
+    expect(screen.queryByText(/M3/)).toBeNull();
+  });
+
+  it('lets an unlinked finding be linked by hand, and Sign says suggestions stay suggestions', async () => {
+    const p = props({ itemID: 'F1', itemType: 'Finding', itemText: 'x' }, [
+      { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"8.2","unit":"mm","location":"series 3, image 142"}' },
+    ]);
+    render(<FindingLinks {...(p as any)} />);
+    expect(screen.getByText('Unlinked')).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Link a measurement'), { target: { value: 'M1' } });
+    });
+    expect(p.service.changeFindingLinks).toHaveBeenCalledWith('F1', [{ measurementItemId: 'M1' }]);
+
+    const { container } = render(<SuggestedLinksNotice count={2} />);
+    expect(container.textContent).toContain('2 suggested measurement links are not confirmed');
+    expect(render(<SuggestedLinksNotice count={0} />).container.textContent).toBe('');
+  });
+});

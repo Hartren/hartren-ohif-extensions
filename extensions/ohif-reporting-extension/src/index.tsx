@@ -92,7 +92,7 @@ export default {
     unbindReporting?.();
     unbindReporting = ohifAssistantService ? bindReporting(servicesManager) : null;
 
-    // Tracked viewer measurements → Report data Measurements, behind `reporting.measurementSync`.
+    // Tracked viewer measurements → Report data Measurements, on unless `reporting.measurementSync` is `false`.
     stopMeasurementSync?.();
     stopMeasurementSync = startMeasurementSync(servicesManager);
 

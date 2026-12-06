@@ -79,6 +79,19 @@ const STATUS_LABEL = { draft: 'Draft', preliminary: 'Preliminary', signed: 'Sign
  * The required fields still empty, in the Prelim and Sign dialogs. Each name closes the dialog
  * and puts the cursor in that field. Same words as the standalone report editor.
  */
+/** Sign never turns a suggested finding link into a link: say so when some are still open. */
+export function SuggestedLinksNotice({ count }: { count: number }) {
+  if (!count) {
+    return null;
+  }
+  return (
+    <p className="rr-sign-links-note" role="note">
+      {count === 1 ? '1 suggested measurement link is' : `${count} suggested measurement links are`} not confirmed. Signing keeps
+      {count === 1 ? ' it' : ' them'} as suggestions; only confirmed links go with the signed report.
+    </p>
+  );
+}
+
 export function RequiredFieldsNotice({
   check,
   action,
@@ -872,6 +885,7 @@ export default function ReportingColumn({ servicesManager }) {
                 <>
                   <p>This stores the report as signed, with your name and the time from the server, and locks further edits.</p>
                   <p>It is not a cryptographic signature, and it cannot be undone.</p>
+                  <SuggestedLinksNotice count={reportingDataService.getSuggestedLinkCount?.() ?? 0} />
                   <RequiredFieldsNotice check={required} action="sign" onJump={jumpToRequiredField} />
                 </>
               }

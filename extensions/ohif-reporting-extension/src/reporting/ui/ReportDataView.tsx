@@ -25,7 +25,7 @@ import { PRIOR_ACCEPT, priorReportLabel } from '../priorReport';
 import { REPORTING_EVENTS } from '../service/events';
 import { organForFinding } from '../template/findingOrgan';
 import type ReportingDataService from '../service/ReportingDataService';
-import type { ReportItem } from '../types';
+import type { EvidenceLink, EvidenceLinkChange, ReportItem } from '../types';
 import ConfirmDialog from './ConfirmDialog';
 import { REPORT_ITEM_DRAG_TYPE } from './RichEditor';
 import { SHOW_JUMP_BAR } from './features';
@@ -271,6 +271,109 @@ function DeleteImagePreview({ service, item, position }: { service: ReportingDat
   );
 }
 
+// ---- finding links -------------------------------------------------------------------
+
+function linkLabel(link: EvidenceLink): string {
+  const snap = link.snapshot ?? {};
+  const amount = [snap.value, snap.unit].filter(part => part && String(part).trim() !== '').join(' ');
+  const core = [snap.label, amount].filter(part => part && String(part).trim() !== '').join(' ');
+  return [core || 'Measurement', snap.location].filter(Boolean).join(' · ');
+}
+
+/**
+ * The measurements a finding is linked to, as chips: a linked one shows its measurement in the viewer, a suggested one can
+ * be accepted or rejected, and an unlinked finding can be linked by hand. Nothing here changes the letter text.
+ */
+export function FindingLinks({ item, locked, service, onError }: ViewProps & { item: ReportItem }) {
+  const [busy, setBusy] = useState(false);
+  const links = (Array.isArray(item.links) ? item.links : []).filter(link => link && link.state !== 'rejected');
+  const taken = new Set((Array.isArray(item.links) ? item.links : []).map(link => link?.measurementItemId));
+  const measurements = service.getItems().filter(each => each.itemType === 'Measurement' && !taken.has(each.itemID));
+
+  const change = (changes: EvidenceLinkChange[]) => {
+    setBusy(true);
+    service.changeFindingLinks(item.itemID, changes).then(
+      () => {
+        onError(null);
+        setBusy(false);
+      },
+      error => {
+        onError(message(error, 'Failed to update the link.'));
+        setBusy(false);
+      }
+    );
+  };
+  const disabled = locked || busy;
+
+  if (links.length === 0) {
+    if (measurements.length === 0) {
+      return null;
+    }
+    return (
+      <span className="rr-links" data-testid="finding-links">
+        <span className="rr-tag rr-link rr-link--none">Unlinked</span>
+        <select
+          className="rr-link-pick"
+          aria-label="Link a measurement"
+          disabled={disabled}
+          value=""
+          onChange={event => event.target.value && change([{ measurementItemId: event.target.value }])}
+        >
+          <option value="">Link…</option>
+          {measurements.map(each => (
+            <option key={each.itemID} value={each.itemID}>
+              {describeMeasurement(parseMeasurement(String(each.itemText ?? '')))}
+            </option>
+          ))}
+        </select>
+      </span>
+    );
+  }
+
+  return (
+    <span className="rr-links" data-testid="finding-links">
+      {links.map(link => {
+        const label = linkLabel(link);
+        const notes = [link.edited ? 'edited' : null, link.measurementRemoved ? 'measurement removed' : null].filter(Boolean).join(', ');
+        if (link.state === 'suggested') {
+          return (
+            <span key={link.linkId} className="rr-tag rr-link rr-link--suggested">
+              Suggested: {label}
+              <button type="button" className="rpt-icon-button" aria-label={`Accept link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, state: 'linked' }])}>
+                ✓
+              </button>
+              <button type="button" className="rpt-icon-button" aria-label={`Reject link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, state: 'rejected' }])}>
+                ✕
+              </button>
+            </span>
+          );
+        }
+        return (
+          <span key={link.linkId} className={['rr-tag', 'rr-link', 'rr-link--linked', notes ? 'rr-link--stale' : ''].filter(Boolean).join(' ')}>
+            <button
+              type="button"
+              className="rr-link-jump"
+              title="Show in the viewer"
+              disabled={link.measurementRemoved || !link.measurementItemId}
+              onClick={() => {
+                if (!service.jumpToMeasurement(String(link.measurementItemId))) {
+                  onError('That measurement is not on screen.');
+                }
+              }}
+            >
+              🔗 {label}
+            </button>
+            {notes ? <span className="rr-link-note">({notes})</span> : null}
+            <button type="button" className="rpt-icon-button" aria-label={`Remove link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, remove: true }])}>
+              ✕
+            </button>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 // ---- letter items ---------------------------------------------------------------------------
 
 interface ItemRowProps extends ViewProps {
@@ -374,6 +477,7 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
           <div className="rr-item-main">
             {item.itemType === 'Finding' && item.organ ? <span className="rr-tag">{item.organ}</span> : null}
             <ExpandableText text={item.itemText} />
+            {item.itemType === 'Finding' ? <FindingLinks item={item} locked={locked} service={service} onError={onError} requestRemove={requestRemove} /> : null}
             {cited && <span className="rpt-sr-only">Used in the last report update</span>}
             {dirty && <span className="rpt-sr-only">Changed since the last report update</span>}
           </div>

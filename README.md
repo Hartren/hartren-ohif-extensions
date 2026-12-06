@@ -185,7 +185,7 @@ The Assistant and Reporting then show **Sign in with Hartren**. It opens a Hartr
 | `hartren.clientId` | Which Hartren sign-in client the viewer is. | Optional | `'hartren-ohif'` | `'hartren-ohif'` |
 | `hartren.authorizeUrl` | Address of the Hartren sign-in page. | Optional | `'https://www.hartren.com/oauth/authorize'` | `'https://www.hartren.com/oauth/authorize'` |
 | `hartrenApiUrl` | API the Assistant and Reporting send sessions, chat and reports to. Leave it out to use `hartren.apiUrl`. | Optional | `hartren.apiUrl`, then `'https://api.hartren.com/api'` | `'https://api.hartren.com/api'` |
-| `reporting.measurementSync` | `true` keeps Report data's measurements in step with the viewer's tracked measurements (added, changed and deleted). | Optional | `false` | `true` |
+| `reporting.measurementSync` | Keeps Report data's measurements in step with the viewer's tracked measurements (added, changed and deleted), so findings can link to the measurements and images they describe. `false` turns it off. | Optional | `true` | `false` |
 | `accessToken` | **Coming soon with paid plans.** For a viewer with its own sign-in that passes each user's short-lived Hartren token itself, as a value or a function. Leave it out: **Sign in with Hartren** fills it in while you use the viewer. Setting it turns the sign-in button off. | Optional (leave unset) | Not set: Sign in with Hartren sets it after you sign in | `() => myBackend.getHartrenUserToken()` (coming soon) |
 
 Advanced. Most viewers never set these:

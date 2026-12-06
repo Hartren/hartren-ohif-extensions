@@ -52,6 +52,8 @@ export interface EditorPort {
   moveImage?(itemId: string, target?: EventTarget | null): boolean;
   /** Takes every placement of an image off the letter (its item was deleted). */
   removeImage(itemId: string): void;
+  /** Drops a deleted item from every field's `data-source-items`. */
+  removeSourceItem?(itemId: string): void;
 
   focusSection(sectionName: string): boolean;
   clearSectionFocus(): void;

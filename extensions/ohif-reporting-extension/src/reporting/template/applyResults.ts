@@ -192,6 +192,37 @@ function isFindingsFieldResult(root: HTMLElement, result: GenerateReportResult):
   return /finding/i.test(node.getAttribute('data-content-type') || '');
 }
 
+export const SOURCE_ITEMS_ATTRIBUTE = 'data-source-items';
+const SOURCE_ITEM_ID = /^[\w-]{1,64}$/;
+
+/**
+ * Records which report items a written field came from, replacing what an earlier write recorded. Ids that do not
+ * look like item ids are dropped. Editor only: exports and copies strip it, and the server keeps only existing ids.
+ */
+function setSourceItems(target: Element, itemIds: unknown): void {
+  if (!Array.isArray(itemIds)) {
+    return; // the API said nothing about sources: keep what the field had
+  }
+  const ids = [...new Set(itemIds.map(id => String(id ?? '').trim()).filter(id => SOURCE_ITEM_ID.test(id)))];
+  if (ids.length === 0) {
+    target.removeAttribute(SOURCE_ITEMS_ATTRIBUTE);
+  } else {
+    target.setAttribute(SOURCE_ITEMS_ATTRIBUTE, ids.join(' '));
+  }
+}
+
+/** Takes a deleted item's id out of every field's sources, at once. */
+export function removeSourceItem(root: ParentNode, itemId: string): void {
+  root.querySelectorAll(`[${SOURCE_ITEMS_ATTRIBUTE}]`).forEach(element => {
+    const ids = (element.getAttribute(SOURCE_ITEMS_ATTRIBUTE) ?? '').split(/\s+/).filter(id => id && id !== itemId);
+    if (ids.length === 0) {
+      element.removeAttribute(SOURCE_ITEMS_ATTRIBUTE);
+    } else {
+      element.setAttribute(SOURCE_ITEMS_ATTRIBUTE, ids.join(' '));
+    }
+  });
+}
+
 /**
  * Writes the suggestions into the editor.
  *
@@ -236,6 +267,7 @@ export function applyResults(root: HTMLElement, results: GenerateReportResult[])
     }
     if (writeValue(target, result.value)) {
       target.classList.add(APPLIED_CLASS);
+      setSourceItems(target, result.itemIds);
       outcome.applied += 1;
     }
   }

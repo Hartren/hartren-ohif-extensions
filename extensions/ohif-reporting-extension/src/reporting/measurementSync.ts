@@ -57,9 +57,10 @@ export { UNKNOWN_STUDY_UID, isKnownStudy } from './knownStudy';
  *   DICOM UID and is not written into user-visible text.
  */
 
-/** `reporting.measurementSync` in the viewer config (`window.config`): on in test, off in prod. */
+/** `reporting.measurementSync` in the viewer config (`window.config`): on unless set to `false`. */
 export function isMeasurementSyncEnabled(config: any = (globalThis as any).window?.config): boolean {
-  return config?.reporting?.measurementSync === true;
+  // On unless a deployment turns it off (finding links need synced measurements).
+  return config?.reporting?.measurementSync !== false;
 }
 
 export const MEASUREMENT_SYNC_DEBOUNCE_MS = 100;
@@ -124,6 +125,27 @@ const str = (value: unknown): string | undefined => {
  * DICOM fields are read: modality, series description (capped), body part, laterality, series and
  * instance numbers. No names, ids, dates or UIDs go into readable text.
  */
+const COORDINATE_POINTS_MAX = 8;
+
+function frameOf(measurement: any): number | null {
+  const n = Number(measurement?.frameNumber ?? measurement?.metadata?.frameNumber);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** Up to eight patient-space points, rounded to 0.01 mm; `null` when the tool has none. */
+function coordinatesOf(measurement: any): number[][] | null {
+  const points = measurement?.points;
+  if (!Array.isArray(points) || points.length === 0) {
+    return null;
+  }
+  const rounded = points
+    .slice(0, COORDINATE_POINTS_MAX)
+    .map((p: any) => (Array.isArray(p) ? p.map(Number) : [p?.x, p?.y, p?.z].map(Number)))
+    .filter((p: number[]) => p.length === 3 && p.every(v => Number.isFinite(v)))
+    .map((p: number[]) => p.map(v => Math.round(v * 100) / 100));
+  return rounded.length > 0 ? rounded : null;
+}
+
 export function toReportMeasurement(measurement: any, displaySetService: any): Measurement | null {
   if (!measurement?.uid) {
     return null;
@@ -160,6 +182,15 @@ export function toReportMeasurement(measurement: any, displaySetService: any): M
     laterality: str(instance.Laterality) ?? str(instance.ImageLaterality),
     series: str(displaySet?.SeriesNumber ?? instance.SeriesNumber) ?? secondary.series,
     instance: str(instance.InstanceNumber) ?? secondary.instance,
+    // Image identity: what a finding link points at. Hidden; the server strips it from prompts.
+    studyUid: str(measurement.referenceStudyUID) ?? null,
+    seriesUid: str(measurement.referenceSeriesUID) ?? null,
+    sopUid: str(measurement.SOPInstanceUID) ?? str(instance.SOPInstanceUID) ?? null,
+    frame: frameOf(measurement),
+    trackingId: str(measurement.trackingIdentifier) ?? null,
+    trackingUid: str(measurement.trackingUniqueIdentifier) ?? null,
+    labelSet: !!str(baseLabel),
+    coordinates: coordinatesOf(measurement),
   };
   const location = measurementLocationText(row);
   if (location) {
@@ -823,7 +854,16 @@ export function startMeasurementSync(servicesManager: any, config?: any): (() =>
   if (!measurementService || !displaySetService || !reportingDataService) {
     return null;
   }
-  return new MeasurementSync({
+  // a finding's link chip shows its measurement in the active viewport.
+  reportingDataService.setMeasurementNavigator?.((sourceUid: string) => {
+    const viewportId = servicesManager.services.viewportGridService?.getActiveViewportId?.();
+    if (!viewportId || !measurementService.getMeasurement?.(sourceUid) || !measurementService.jumpToMeasurement) {
+      return false;
+    }
+    measurementService.jumpToMeasurement(viewportId, sourceUid);
+    return true;
+  });
+  const stop = new MeasurementSync({
     measurementService,
     displaySetService,
     trackedMeasurementsService,
@@ -841,4 +881,8 @@ export function startMeasurementSync(servicesManager: any, config?: any): (() =>
       return picture;
     },
   }).start();
+  return () => {
+    reportingDataService.setMeasurementNavigator?.(null);
+    stop();
+  };
 }

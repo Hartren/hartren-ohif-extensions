@@ -3,7 +3,7 @@ import { ReportApiClient } from '../api/ReportApiClient';
 import { ReportApiError, toFailure } from '../api/ReportApiError';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
 import type { EditorPort } from '../editor/EditorPort';
-import { isImageItem, itemKey, viewType } from '../itemGroups';
+import { isImageItem, itemKey, parseMeasurement, viewType } from '../itemGroups';
 import {
   LetterAction,
   LetterStatus,
@@ -29,6 +29,7 @@ import { syncTemplateFromDom } from '../template/syncFromDom';
 import { buildEditorHtml, renderKeyImages } from '../template/templateHtml';
 import type {
   ApplyOutcome,
+  EvidenceLinkChange,
   RenderFailure,
   Report,
   ReportItem,
@@ -2042,6 +2043,7 @@ export default class ReportingDataService extends PubSubService {
       this.upsertItem(item);
       this.markDirty(item);
       this.afterItemWrite(item);
+      this.refreshLinksAfter(item);
       if (options.fromAssistant) {
         this.broadcast(ReportingDataService.EVENTS.NEW_ITEM_FROM_ASSISTANT, { item });
       }
@@ -2051,11 +2053,15 @@ export default class ReportingDataService extends PubSubService {
 
   updateItem(
     itemID: string,
-    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string }
+    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string; links?: EvidenceLinkChange[] }
   ): Promise<ReportItem> {
     const existing = this.items.find(item => itemId(item) === String(itemID));
     return this.writeItem('write', async (session, reportId, epoch) => {
       const body: Record<string, unknown> = { ...(existing ?? {}), ...changes, itemID };
+      // The stored links are server-owned: only send link changes, never the links read back.
+      if (changes.links === undefined) {
+        delete body.links;
+      }
       if (changes.organ !== undefined) {
         body.Organ = changes.organ;
       }
@@ -2064,10 +2070,70 @@ export default class ReportingDataService extends PubSubService {
         return item;
       }
       this.upsertItem(item);
-      this.markDirty(item);
-      this.afterItemWrite(item, { alwaysData: true });
+      if (changes.links === undefined || changes.itemText !== undefined) {
+        this.markDirty(item);
+        this.afterItemWrite(item, { alwaysData: true });
+      } else {
+        // A link decision changes no text the letter is written from.
+        this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+      }
+      this.refreshLinksAfter(item);
       return item;
     });
+  }
+
+  /** Accepts or rejects a suggested link, removes a link, or links a measurement by hand. */
+  changeFindingLinks(itemID: string, links: EvidenceLinkChange[]): Promise<ReportItem> {
+    return this.updateItem(itemID, { links });
+  }
+
+  private linkRefresh: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * A measurement write can add a suggestion to a finding, and a delete marks links removed: the server does it,
+   * so read the items back once the writes settle.
+   */
+  private refreshLinksAfter(item: ReportItem | undefined): void {
+    if (!item || item.itemType !== 'Measurement' || !this.items.some(each => each.itemType === 'Finding')) {
+      return;
+    }
+    if (this.linkRefresh) {
+      clearTimeout(this.linkRefresh);
+    }
+    this.linkRefresh = setTimeout(() => {
+      this.linkRefresh = null;
+      this.reloadItems().catch(() => undefined);
+    }, ReportingDataService.LINK_REFRESH_MS);
+  }
+
+  static LINK_REFRESH_MS = 1500;
+
+  private measurementNavigator: ((sourceUid: string) => boolean) | null = null;
+
+  /** Set by the measurement sync: shows a viewer measurement by its viewer id. `null` clears it. */
+  setMeasurementNavigator(navigate: ((sourceUid: string) => boolean) | null): void {
+    this.measurementNavigator = navigate;
+  }
+
+  /** Shows a linked measurement in the viewer. False when it is not on screen any more (or the sync is off). */
+  jumpToMeasurement(measurementItemId: string): boolean {
+    const row = this.items.find(item => itemId(item) === String(measurementItemId));
+    const sourceUid = row ? parseMeasurement(String(row.itemText ?? '')).sourceUid : undefined;
+    if (!sourceUid || !this.measurementNavigator) {
+      return false;
+    }
+    try {
+      return this.measurementNavigator(sourceUid);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Findings that still have a suggested link. Sign never accepts them; the Sign dialog says so. */
+  getSuggestedLinkCount(): number {
+    return this.items
+      .filter(item => item.itemType === 'Finding')
+      .reduce((count, item) => count + (Array.isArray(item.links) ? item.links.filter(link => link?.state === 'suggested').length : 0), 0);
   }
 
   deleteItem(itemID: string): Promise<void> {
@@ -2079,6 +2145,9 @@ export default class ReportingDataService extends PubSubService {
       }
       this.items = this.items.filter(item => itemId(item) !== String(itemID));
       this.cited.delete(String(itemID));
+      // The letter stops citing it now, not at the next save.
+      this.editor?.removeSourceItem?.(String(itemID));
+      this.refreshLinksAfter(existing);
       if (existing) {
         this.markDirty(existing);
       }
