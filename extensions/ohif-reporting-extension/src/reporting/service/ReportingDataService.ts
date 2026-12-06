@@ -38,6 +38,7 @@ import type {
   StaleChange,
   StaleReason,
 } from '../types';
+import { reportStudyOf } from '../findingLinks';
 import { REPORTING_EVENTS } from './events';
 import { StaleTracker } from './StaleTracker';
 import { errorLabel } from '../../utils/errorLabel';
@@ -310,6 +311,8 @@ export default class ReportingDataService extends PubSubService {
 
   private session: ReportSession | null = null;
   private reportId: string | null = null;
+  /** The report's StudyID when it is a DICOM UID; otherwise null (manual links are refused). */
+  private reportStudy: string | null = null;
   /** Bumped whenever the session changes; answers that belong to an older value are dropped. */
   private epoch = 0;
 
@@ -501,6 +504,7 @@ export default class ReportingDataService extends PubSubService {
     this.session = session ? { ...session } : null;
     this.reportId = session?.reportId ?? null;
     this.items = [];
+    this.reportStudy = null;
     this.templates = [];
     this.selected = undefined;
     this.templateWarning = null;
@@ -582,6 +586,7 @@ export default class ReportingDataService extends PubSubService {
         }
 
         this.items = report.items;
+        this.adoptReportStudy(report);
         this.stale.reset();
         this.dirty = new Map();
         this.userData = userData;
@@ -2119,9 +2124,19 @@ export default class ReportingDataService extends PubSubService {
 
   static LINK_REFRESH_MS = 1500;
 
-  /** Drops a pending link refresh. Call when the service is torn down. */
+  /** The report's StudyID when it is a DICOM UID, else null. Manual links need this and a matching row. */
+  getReportStudy(): string | null {
+    return this.reportStudy;
+  }
+
+  private adoptReportStudy(report: { studyID?: string | null } | null | undefined): void {
+    this.reportStudy = reportStudyOf(report?.studyID);
+  }
+
+  /** Drops a pending link refresh and the viewer jump. Call from onModeExit. */
   destroy(): void {
     this.cancelLinkRefresh();
+    this.measurementNavigator = null;
   }
 
   private measurementNavigator: ((sourceUid: string) => boolean) | null = null;
@@ -2220,6 +2235,7 @@ export default class ReportingDataService extends PubSubService {
       }
     }
     this.items = report.items;
+    this.adoptReportStudy(report);
     this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
     this.refreshKeyImages();
     if (changed) {

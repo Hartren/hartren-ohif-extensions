@@ -103,6 +103,8 @@ export interface ReportSession {
 
 export interface Report {
   reportID?: string;
+  /** The report's DICOM Study Instance UID when the server has one. */
+  studyID?: string | null;
   items: ReportItem[];
   /** The template the saved letter was written in. */
   templateId?: string;

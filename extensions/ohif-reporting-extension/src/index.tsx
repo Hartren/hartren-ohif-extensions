@@ -115,12 +115,13 @@ export default {
     assistantWidget.registerCommands(ohifAssistantService.guardCommandsForStudyOnScreen?.(commands) ?? commands);
   },
 
-  onModeExit() {
+  onModeExit({ servicesManager }) {
     unbindReporting?.();
     unbindReporting = null;
     stopMeasurementSync?.();
     stopMeasurementSync = null;
     unsubscribeToolbarRefresh?.();
     unsubscribeToolbarRefresh = null;
+    servicesManager?.services?.reportingDataService?.destroy?.();
   },
 };

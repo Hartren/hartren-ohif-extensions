@@ -26,6 +26,7 @@ import { REPORTING_EVENTS } from '../service/events';
 import { organForFinding } from '../template/findingOrgan';
 import type ReportingDataService from '../service/ReportingDataService';
 import type { EvidenceLink, EvidenceLinkChange, ReportItem } from '../types';
+import { canLinkMeasurement, linkMeasurementChanged } from '../findingLinks';
 import ConfirmDialog from './ConfirmDialog';
 import { REPORT_ITEM_DRAG_TYPE } from './RichEditor';
 import { SHOW_JUMP_BAR } from './features';
@@ -280,23 +281,10 @@ function linkLabel(link: EvidenceLink): string {
   return [core || 'Measurement', snap.location].filter(Boolean).join(' · ');
 }
 
-function measurementChanged(link: EvidenceLink, items: ReportItem[]): boolean {
-  if (link.measurementChanged) {
-    return true;
-  }
-  const row = items.find(each => each.itemID === link.measurementItemId && each.itemType === 'Measurement');
-  if (!row) {
-    return false;
-  }
-  const now = parseMeasurement(String(row.itemText ?? ''));
-  const snap = link.snapshot ?? {};
-  return [snap.value, snap.unit].join(' ').trim() !== [now.value, now.unit].join(' ').trim();
-}
-
 function linkNotes(link: EvidenceLink, items: ReportItem[]): string {
   return [
     link.edited ? 'edited' : null,
-    measurementChanged(link, items) ? 'measurement changed' : null,
+    linkMeasurementChanged(link, items) ? 'measurement changed' : null,
     link.measurementRemoved ? 'measurement removed' : null,
   ]
     .filter(Boolean)
@@ -315,7 +303,10 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
   const links = (Array.isArray(item.links) ? item.links : []).filter(link => link && link.state !== 'rejected');
   // Rejected tombstones stay on the finding so they are not auto-suggested again, but they do not block a hand pick.
   const taken = new Set(links.map(link => link?.measurementItemId));
-  const measurements = allItems.filter(each => each.itemType === 'Measurement' && !taken.has(each.itemID));
+  const reportStudy = service.getReportStudy?.() ?? null;
+  const measurements = allItems.filter(
+    each => each.itemType === 'Measurement' && !taken.has(each.itemID) && canLinkMeasurement(each, reportStudy)
+  );
 
   const change = (changes: EvidenceLinkChange[]) => {
     setBusy(true);
@@ -386,6 +377,7 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
               type="button"
               className="rr-link-jump"
               title="Show in the viewer"
+              aria-label={`Show ${label} in the viewer`}
               disabled={link.measurementRemoved || !link.measurementItemId}
               onClick={() => {
                 if (!service.jumpToMeasurement(String(link.measurementItemId))) {
@@ -393,7 +385,7 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
                 }
               }}
             >
-              🔗 {label}
+              {label}
             </button>
             {notes ? <span className="rr-link-note">({notes})</span> : null}
             <button type="button" className="rpt-icon-button" aria-label={`Remove link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, remove: true }])}>

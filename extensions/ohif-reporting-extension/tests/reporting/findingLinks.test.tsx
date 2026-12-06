@@ -11,6 +11,7 @@ import { FindingLinks } from '../../src/reporting/ui/ReportDataView';
 import { SuggestedLinksNotice } from '../../src/ReportingColumn/ReportingColumn';
 import ReportingDataService from '../../src/reporting/service/ReportingDataService';
 import type { ReportItem } from '../../src/reporting/types';
+import { canLinkMeasurement, linkMeasurementChanged, reportStudyOf } from '../../src/reporting/findingLinks';
 
 const field = () => {
   const root = document.createElement('div');
@@ -19,7 +20,7 @@ const field = () => {
 };
 
 describe('data-source-items', () => {
-  it('is written with the field, replaced on the next write, dropped for a deleted item and never exported', () => {
+  it('is written with the field, unioned on the next write, dropped for a deleted item and never exported', () => {
     const root = field();
     applyResults(root, [{ xpath: '//*[@id="f"]', value: 'Nodule 8 mm.', itemIds: ['F1', 'F2', 'F1', 'bad id!'], contentType: null }]);
     const target = root.querySelector('#f')!;
@@ -112,15 +113,18 @@ describe('finding chips', () => {
       getItems: () => [item, ...items],
       changeFindingLinks: jest.fn(async () => item),
       jumpToMeasurement: jest.fn(() => true),
+      getReportStudy: () => '1.2.3',
     };
     return { item, service, locked: false, onError: jest.fn(), requestRemove: jest.fn() };
   };
 
   it('offers Accept and Reject for a suggestion, and shows edited and removed links', async () => {
     const measurements: ReportItem[] = [
-      { itemID: 'M2', itemType: 'Measurement', itemText: '{"name":"Length","value":"30","unit":"mm"}' },
-      { itemID: 'M3', itemType: 'Measurement', itemText: '{"name":"Width","value":"12","unit":"mm"}' },
-      { itemID: 'M4', itemType: 'Measurement', itemText: '{"name":"Area","value":"5","unit":"mm"}' },
+      { itemID: 'M2', itemType: 'Measurement', itemText: '{"name":"Length","value":"30","unit":"mm","studyUid":"1.2.3"}' },
+      { itemID: 'M3', itemType: 'Measurement', itemText: '{"name":"Width","value":"12","unit":"mm","studyUid":"1.2.3"}' },
+      { itemID: 'M4', itemType: 'Measurement', itemText: '{"name":"Area","value":"5","unit":"mm","studyUid":"1.2.3"}' },
+      { itemID: 'M5', itemType: 'Measurement', itemText: '{"name":"Prior","value":"4","unit":"mm","studyUid":"9.9.9"}' },
+      { itemID: 'M6', itemType: 'Measurement', itemText: '{"name":"Unknown","value":"4","unit":"mm"}' },
     ];
     const p = props(
       {
@@ -139,6 +143,8 @@ describe('finding chips', () => {
 
     expect(screen.getByText(/Suggested: RUL nodule 8.2 mm · series 3, image 142/)).toBeTruthy();
     expect(screen.getByText('(edited, measurement changed, measurement removed)')).toBeTruthy();
+    expect(screen.getByLabelText('Show Length 30 mm in the viewer')).toBeTruthy();
+    expect(screen.queryByText(/🔗/)).toBeNull();
     await act(async () => {
       fireEvent.click(screen.getByLabelText('Accept link to RUL nodule 8.2 mm · series 3, image 142'));
     });
@@ -155,7 +161,7 @@ describe('finding chips', () => {
 
   it('lets an unlinked finding be linked by hand, and Sign says suggestions stay suggestions', async () => {
     const p = props({ itemID: 'F1', itemType: 'Finding', itemText: 'x' }, [
-      { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"8.2","unit":"mm","location":"series 3, image 142"}' },
+      { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"8.2","unit":"mm","location":"series 3, image 142","studyUid":"1.2.3"}' },
     ]);
     render(<FindingLinks {...(p as any)} />);
     expect(screen.getByText('Unlinked')).toBeTruthy();
@@ -167,5 +173,26 @@ describe('finding chips', () => {
     const { container } = render(<SuggestedLinksNotice count={2} />);
     expect(container.textContent).toContain('2 suggested measurement links are not confirmed');
     expect(render(<SuggestedLinksNotice count={0} />).container.textContent).toBe('');
+  });
+});
+
+describe('manual link rules and amount comparison', () => {
+  const row = (text: string): ReportItem => ({ itemID: 'M1', itemType: 'Measurement', itemText: text });
+
+  it('hides measurements the server would refuse, and treats a missing snapshot as unknown', () => {
+    expect(reportStudyOf('not-a-uid')).toBeNull();
+    expect(reportStudyOf('1.2.840.113619.2.1')).toBe('1.2.840.113619.2.1');
+    const same = row('{"name":"Length","value":"8.20","unit":"mm","studyUid":"1.2.3"}');
+    expect(canLinkMeasurement(same, '1.2.3')).toBe(true);
+    expect(canLinkMeasurement(row('{"name":"Prior","value":"8","unit":"mm","studyUid":"9.9.9"}'), '1.2.3')).toBe(false);
+    expect(canLinkMeasurement(row('{"name":"Unknown","value":"8","unit":"mm"}'), '1.2.3')).toBe(false);
+    expect(canLinkMeasurement(same, null)).toBe(false);
+
+    expect(linkMeasurementChanged({ linkId: 'L1', measurementItemId: 'M1', state: 'linked' }, [same])).toBe(false);
+    expect(linkMeasurementChanged({ linkId: 'L1', measurementItemId: 'M1', state: 'linked', snapshot: { value: '8.2', unit: 'mm' } }, [same])).toBe(false);
+    expect(linkMeasurementChanged({ linkId: 'L1', measurementItemId: 'M1', state: 'linked', snapshot: { value: '0.82', unit: 'cm' } }, [same])).toBe(false);
+    expect(linkMeasurementChanged({ linkId: 'L1', measurementItemId: 'M1', state: 'linked', snapshot: { value: '9', unit: 'mm' } }, [same])).toBe(true);
+    expect(linkMeasurementChanged({ linkId: 'L1', measurementItemId: 'M1', state: 'linked', snapshot: { value: '8.2', unit: 'mm' }, measurementChanged: true }, [same])).toBe(true);
+    expect(linkMeasurementChanged({ linkId: 'L1', measurementItemId: 'M1', state: 'linked', snapshot: { value: '9', unit: 'mm' }, measurementChanged: false }, [same])).toBe(false);
   });
 });
