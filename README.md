@@ -12,11 +12,19 @@
 
 Two extensions and a mode for the OHIF medical image viewer (3.13 or a newer 3.x). The radiologist dictates or types findings, the **Assistant** records them as report data, and **Reporting** turns that data into a report from a template. Reports are drafts: the radiologist reviews, edits and signs them.
 
+**Free Hartren account:** 15 reports per user each month, no card needed.
+
+Hartren is a reporting add-on for OHIF, not a PACS. It drafts reports; a person reviews and signs.
+
 ## See it in action
 
 [![Hartren demo: an AI-drafted radiology report in the OHIF Viewer](https://img.youtube.com/vi/GNnScgCtiz4/hqdefault.jpg)](https://www.youtube.com/watch?v=GNnScgCtiz4)
 
 A chest CT read in the OHIF Viewer: Hartren drafts, the radiologist edits and signs.
+
+![The OHIF Viewer on a public lung CT demo study, with the Reporting panel and the Assistant open](https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/images/patient-and-study-information/viewer-overview.png)
+
+*The viewer on a public lung CT demo study (`R_259`): the image in the middle, the Reporting panel and the Assistant beside it.*
 
 ## Highlights
 
@@ -61,7 +69,7 @@ Do this first, before you install anything. The Assistant and Reporting only wor
 
 You'll use the same account when you choose **Sign in with Hartren** in the viewer ([Step 3](#step-3-run-the-viewer-and-sign-in)).
 
-![The Assistant panel in the OHIF Viewer, showing the Sign in with Hartren button](docs/images/assistant-signin.png)
+![The Assistant panel in the OHIF Viewer, showing the Sign in with Hartren button](https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/docs/images/assistant-signin.png)
 
 *The Assistant panel in the OHIF Viewer, asking you to sign in with your Hartren account.*
 
@@ -235,7 +243,7 @@ The Assistant and Reporting then show **Sign in with Hartren**. It opens a Hartr
 | `hartren.authorizeUrl` | Address of the Hartren sign-in page. | Optional | `'https://www.hartren.com/oauth/authorize'` | `'https://www.hartren.com/oauth/authorize'` |
 | `hartrenApiUrl` | API the Assistant and Reporting send sessions, chat and reports to. Leave it out to use `hartren.apiUrl`. | Optional | `hartren.apiUrl`, then `'https://api.hartren.com/api'` | `'https://api.hartren.com/api'` |
 | `reporting.measurementSync` | Keeps Report data's measurements in step with the viewer's tracked measurements (added, changed and deleted), so findings can link to the measurements and images they describe. `false` turns it off. | Optional | `true` | `false` |
-| `accessToken` | **Coming soon with paid plans.** For a viewer with its own sign-in that passes each user's short-lived Hartren token itself, as a value or a function. Leave it out: **Sign in with Hartren** fills it in while you use the viewer. Setting it turns the sign-in button off. | Optional (leave unset) | Not set: Sign in with Hartren sets it after you sign in | `() => myBackend.getHartrenUserToken()` (coming soon) |
+| `accessToken` | For a viewer with its own sign-in that passes each user's short-lived Hartren token itself, as a value or a function. Leave it out: **Sign in with Hartren** fills it in while you use the viewer. Setting it turns the sign-in button off. | Optional (leave unset) | Not set: Sign in with Hartren sets it after you sign in | `() => myBackend.getHartrenUserToken()` |
 
 Advanced. Most viewers never set these:
 
@@ -248,9 +256,9 @@ Never put a password, a personal access token or any long-lived secret in the ap
 
 Sign-in session: the access token is kept in memory and the refresh token in `sessionStorage`, so a reload keeps you signed in and closing the tab signs you out. Sessions expire; when one does, the panels ask you to sign in again.
 
-### Your own sign-in (coming soon)
+### Your own sign-in
 
-Connecting a viewer that already has its own sign-in, so users don't sign in to Hartren separately (a server-side token exchange with a Hartren integration token, then `accessToken` in the viewer), comes with paid plans. Until then, use **Sign in with Hartren**.
+A viewer that already has its own sign-in can pass each user's short-lived Hartren token in `accessToken`, so users don't sign in to Hartren separately. Otherwise, use **Sign in with Hartren**.
 
 ## Hartren endpoints
 

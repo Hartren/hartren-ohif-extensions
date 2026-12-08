@@ -32,7 +32,7 @@ window.config = {
   //   measurementSync: true, // the default: keeps Report data's measurements in step with the viewer's tracked measurements (false turns it off; findings then cannot link to measurements)
   // },
 
-  // Coming soon with paid plans: a viewer with its own sign-in passes each user's short-lived
+  // A viewer with its own sign-in passes each user's short-lived
   // Hartren token here. Leave it out: Sign in with Hartren fills it in after you sign in, and
   // setting it turns the sign-in button off.
   // accessToken: () => myBackend.getHartrenUserToken(),

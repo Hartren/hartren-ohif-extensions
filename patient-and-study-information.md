@@ -15,7 +15,7 @@ What the viewer and the Reporting panel show about the patient and the study, wh
 
 The date in the Reporting panel is the **study date**, not the date of birth.
 
-<img src="images/patient-and-study-information/viewer-overview.png" alt="The viewer on a public lung CT demo study (R_259) with the Reporting panel docked on the CT Chest Pulmonary Nodule template and the Assistant open. Numbers 1 to 3 mark the header, the image overlay and the Reporting panel header." width="800">
+<img src="https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/images/patient-and-study-information/viewer-overview.png" alt="The viewer on a public lung CT demo study (R_259) with the Reporting panel docked on the CT Chest Pulmonary Nodule template and the Assistant open. Numbers 1 to 3 mark the header, the image overlay and the Reporting panel header." width="800">
 
 **1** Viewer header · **2** Image overlay · **3** Reporting panel header (the study line).
 
@@ -25,7 +25,7 @@ The date in the Reporting panel is the **study date**, not the date of birth.
 
 The patient block in the title bar is OHIF's own (`extensions/default/.../HeaderPatientInfo`). The Assistant layout reuses OHIF's header, so the Reporting Viewer and `/viewer` look the same.
 
-<img src="images/patient-and-study-information/viewer-header.png" alt="The patient block in the viewer header for the demo study: R_259; R_259; O. This study has no date of birth, so none is shown." width="280">
+<img src="https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/images/patient-and-study-information/viewer-header.png" alt="The patient block in the viewer header for the demo study: R_259; R_259; O. This study has no date of birth, so none is shown." width="280">
 
 | Field | DICOM attribute | Shown as |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ The patient block in the title bar is OHIF's own (`extensions/default/.../Header
 
 Text on the image itself. It is OHIF's default (`viewportOverlay.*` customizations in the cornerstone extension), and the Reporting Viewer mode does not change it.
 
-<img src="images/patient-and-study-information/viewer-overlay.png" alt="The top-left corner of the image: 02-Mar-2026 and HEAD AXIAL (SYNTHETIC)." width="520">
+<img src="https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/images/patient-and-study-information/viewer-overlay.png" alt="The top-left corner of the image: 02-Mar-2026 and HEAD AXIAL (SYNTHETIC)." width="520">
 
 | Corner | Shows |
 | --- | --- |
@@ -65,7 +65,7 @@ One line identifies the study: `patient name · patient ID · study date`.
 
 Example, for the demo study in the overview: `R_259 · R_259 · 1996-01-31`.
 
-<img src="images/patient-and-study-information/reporting-panel.png" alt="The Reporting column: the study line under the title, and a Details section filled from placeholders." width="440">
+<img src="https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/images/patient-and-study-information/reporting-panel.png" alt="The Reporting column: the study line under the title, and a Details section filled from placeholders." width="440">
 
 The study line appears under the panel title. The report does not start with it: patient details reach the report only through the template's own fields ([placeholders](#placeholders-in-the-report)), like the example template's **Details** section. Reports saved by older versions keep the bold line they were saved with.
 

@@ -4,6 +4,18 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## Unreleased
+
+### Added
+
+- The README shows the viewer overview screenshot under "See it in action", and mentions the free Hartren account allowance.
+- Issue templates for bug reports and feature requests, each with a reminder not to include patient information.
+
+### Changed
+
+- Screenshots in the README, `patient-and-study-information.md` and the Reporting extension README now use absolute `raw.githubusercontent.com` URLs, so they also show where relative paths don't resolve, for example in extension listings.
+- Shorter `accessToken` configuration notes in the README, the Assistant extension README and the sample config.
+
 ## 0.2.0 - 2026-12-08
 
 ### Added
