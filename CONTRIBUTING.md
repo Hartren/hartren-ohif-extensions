@@ -13,7 +13,7 @@ OHIF/                          # your OHIF 3.13 viewer
 
 OHIF 3.13 needs Node.js 24+ and the pnpm version pinned by the viewer (run `corepack enable` in the viewer folder first).
 
-Point the viewer's `pluginConfig.json` at the directories under `extensions/` and `modes/` in this repo (add the entries to the existing `extensions` and `modes` arrays; do not replace the whole file), add the Hartren client libraries to the viewer app, then install and start the viewer as you normally would. See the [README](README.md#install) for the full steps.
+Point the viewer's `pluginConfig.json` at the directories under `extensions/` and `modes/` in this repo (add the entries to the existing `extensions` and `modes` arrays; do not replace the whole file), add the Hartren client libraries to the viewer app, then install and start the viewer as you normally would. See the [README](README.md#step-2-install) for the full steps.
 
 Run each package's tests with the viewer's jest, from the viewer root, for example:
 

@@ -17,7 +17,7 @@ import {
 import { resolveHartrenApiUrl } from '../../utils/hartrenApiUrl';
 import { installPopupSignIn } from '../../utils/popupSignIn';
 import { reviseUserBubble, userMessageOf } from '../../utils/reviseUserBubble';
-import { studyContextFieldsOf } from './studyContext';
+import { studyContextFieldsOf, withOrderIndication } from './studyContext';
 
 declare global {
     interface Window {
@@ -898,9 +898,14 @@ export default class OHIFAssistantService {
     /**
      * Makes sure there is an active session (and so a report), the same way the chat panel does:
      * resume the latest one for this study, otherwise create one. Reporting needs this because the
-     * chat panel may never have been opened. Concurrent callers share one attempt.
+     * chat panel may never have been opened. Concurrent callers share one attempt, and so do the
+     * chat panel and Reporting when both start on load: every automatic start goes through here.
+     * `resumeLatest: false` (the chat panel, when it shows saved bubbles) never resumes an existing
+     * session over them, and creates one only when there is none. It does not change an attempt
+     * that is already running.
      */
-    public ensureSession(): Promise<boolean> {
+    public ensureSession(options: { resumeLatest?: boolean } = {}): Promise<boolean> {
+        const resumeLatest = options.resumeLatest !== false;
         this.forgetSessionOfOtherStudy();
         if (this._sessionId) {
             return Promise.resolve(true);
@@ -916,7 +921,9 @@ export default class OHIFAssistantService {
                     if (this.getClientId() !== clientId) {
                         return false; // another study was opened meanwhile; its own call opens its session
                     }
-                    await this.resumeLatestSessionIfNeeded(sessions, clientId);
+                    if (resumeLatest) {
+                        await this.resumeLatestSessionIfNeeded(sessions, clientId);
+                    }
                     if (!this._sessionId && this.getClientId() === clientId) {
                         await this.createAndStartNewSession();
                     }
@@ -1672,6 +1679,55 @@ export default class OHIFAssistantService {
     /** Sessions that already have the study context, so it is sent once per session. */
     private _studyContextSent = new Set<string>();
 
+    /** The confirmed order's exam reason and the report it belongs to, set by the Reporting panel. */
+    private _orderIndication: { reportId: string; reason: string } | null = null;
+
+    /** Per session, the number of the latest Study context started: an older one still waiting is dropped. */
+    private _studyContextSeq = new Map<string, number>();
+
+    /** Study context sends run one at a time, so the server always ends with the newest one. */
+    private _studyContextChain: Promise<unknown> = Promise.resolve();
+
+    /**
+     * The exam reason of the order(s) a report answers (null: none). It replaces the DICOM indication in the Study
+     * context, and only in a session of that same report: it is kept with its report, so another report's session never
+     * gets it, whichever of the two changes first. A session that already has the context gets it again, with the new
+     * reason. Best effort.
+     */
+    public setOrderIndication(reason: string | null, reportId: string | null): void {
+        const text = reason && reason.trim() ? reason : null;
+        if (text === null || !reportId) {
+            const previous = this._orderIndication;
+            if (previous && (!reportId || previous.reportId === reportId)) {
+                this._orderIndication = null;
+                this._resendStudyContextForReport(previous.reportId);
+            }
+            return;
+        }
+        if (this._orderIndication?.reportId === reportId && this._orderIndication.reason === text) {
+            return;
+        }
+        this._orderIndication = { reportId, reason: text };
+        this._resendStudyContextForReport(reportId);
+    }
+
+    /** The reason for this session's report, or null (another report's reason is never returned). */
+    private _orderIndicationOfSession(): string | null {
+        return this._orderIndication && this._reportId === this._orderIndication.reportId ? this._orderIndication.reason : null;
+    }
+
+    private _resendStudyContextForReport(reportId: string | null): void {
+        const sessionId = this.getSessionId();
+        if (!sessionId || !this._sessionStudy) {
+            return;
+        }
+        if (reportId && this._reportId !== reportId) {
+            return;
+        }
+        this._studyContextSent.delete(sessionId);
+        void this._sendStudyContext(sessionId, this._sessionStudy);
+    }
+
     /**
      * Sends the study's clinical header values (age, sex, modality, descriptions, body part, contrast,
      * indication; never name or MRN) for the Assistant to read. Best effort,
@@ -1681,27 +1737,56 @@ export default class OHIFAssistantService {
         if (this._studyContextSent.has(sessionId)) {
             return false;
         }
-        const fields = studyContextFieldsOf(this._getStudyInstance(studyInstanceUID), this._getSeriesDescriptions(studyInstanceUID));
-        if (!fields) {
+        const fieldsNow = () =>
+            withOrderIndication(
+                studyContextFieldsOf(this._getStudyInstance(studyInstanceUID), this._getSeriesDescriptions(studyInstanceUID)),
+                this._orderIndicationOfSession()
+            );
+        if (!fieldsNow()) {
             return false;
         }
         this._studyContextSent.add(sessionId);
-        try {
-            const res = await this._authorizedFetch(`${this._getApiBase()}/Assistant/StudyContext`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ session: sessionId, fields }),
-            });
-            if (!res.ok) {
-                this._studyContextSent.delete(sessionId);
-                console.warn(`[OHIFAssistantService] sending the study context failed: ${res.status}`);
+        const seq = (this._studyContextSeq.get(sessionId) ?? 0) + 1;
+        this._studyContextSeq.set(sessionId, seq);
+        const latest = () => this._studyContextSeq.get(sessionId) === seq;
+
+        const post = async (): Promise<boolean> => {
+            if (!latest()) {
+                // A newer context for this session was started while this one waited: it carries the newest values.
+                return false;
             }
-            return res.ok;
-        } catch (err) {
-            this._studyContextSent.delete(sessionId);
-            console.warn('[OHIFAssistantService] sending the study context failed:', errorLabel(err));
-            return false;
-        }
+            // Built when it is sent, not when it was asked for, so it holds the newest reason.
+            const fields = fieldsNow();
+            if (!fields) {
+                if (latest()) {
+                    this._studyContextSent.delete(sessionId);
+                }
+                return false;
+            }
+            try {
+                const res = await this._authorizedFetch(`${this._getApiBase()}/Assistant/StudyContext`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session: sessionId, fields }),
+                });
+                if (!res.ok) {
+                    if (latest()) {
+                        this._studyContextSent.delete(sessionId);
+                    }
+                    console.warn(`[OHIFAssistantService] sending the study context failed: ${res.status}`);
+                }
+                return res.ok;
+            } catch (err) {
+                if (latest()) {
+                    this._studyContextSent.delete(sessionId);
+                }
+                console.warn('[OHIFAssistantService] sending the study context failed:', errorLabel(err));
+                return false;
+            }
+        };
+        const result = this._studyContextChain.then(post, post);
+        this._studyContextChain = result.catch(() => undefined);
+        return result;
     }
 
     /**

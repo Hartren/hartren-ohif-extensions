@@ -25,7 +25,8 @@ import { PRIOR_ACCEPT, priorReportLabel } from '../priorReport';
 import { REPORTING_EVENTS } from '../service/events';
 import { organForFinding } from '../template/findingOrgan';
 import type ReportingDataService from '../service/ReportingDataService';
-import type { ReportItem } from '../types';
+import type { EvidenceLink, EvidenceLinkChange, ReportItem } from '../types';
+import { canLinkMeasurement, linkMeasurementChanged } from '../findingLinks';
 import ConfirmDialog from './ConfirmDialog';
 import { REPORT_ITEM_DRAG_TYPE } from './RichEditor';
 import { SHOW_JUMP_BAR } from './features';
@@ -271,6 +272,133 @@ function DeleteImagePreview({ service, item, position }: { service: ReportingDat
   );
 }
 
+// ---- finding links -------------------------------------------------------------------
+
+function linkLabel(link: EvidenceLink): string {
+  const snap = link.snapshot ?? {};
+  const amount = [snap.value, snap.unit].filter(part => part && String(part).trim() !== '').join(' ');
+  const core = [snap.label, amount].filter(part => part && String(part).trim() !== '').join(' ');
+  return [core || 'Measurement', snap.location].filter(Boolean).join(' · ');
+}
+
+function linkNotes(link: EvidenceLink, items: ReportItem[]): string {
+  return [
+    link.edited ? 'edited' : null,
+    linkMeasurementChanged(link, items) ? 'measurement changed' : null,
+    link.measurementRemoved ? 'measurement removed' : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/**
+ * The measurements a finding is linked to, as chips: a linked one shows its measurement in the viewer, a suggested one can
+ * be accepted or rejected, and a finding can always be linked to another measurement by hand (including one that was
+ * rejected earlier: the server turns that tombstone back into a link). A decision sends only `{ linkId, state }`.
+ * Nothing here changes the letter text.
+ */
+export function FindingLinks({ item, locked, service, onError }: ViewProps & { item: ReportItem }) {
+  const [busy, setBusy] = useState(false);
+  const allItems = service.getItems();
+  const links = (Array.isArray(item.links) ? item.links : []).filter(link => link && link.state !== 'rejected');
+  // Rejected tombstones stay on the finding so they are not auto-suggested again, but they do not block a hand pick.
+  const taken = new Set(links.map(link => link?.measurementItemId));
+  const reportStudy = service.getReportStudy?.() ?? null;
+  const measurements = allItems.filter(
+    each => each.itemType === 'Measurement' && !taken.has(each.itemID) && canLinkMeasurement(each, reportStudy)
+  );
+
+  const change = (changes: EvidenceLinkChange[]) => {
+    setBusy(true);
+    service.changeFindingLinks(item.itemID, changes).then(
+      () => {
+        onError(null);
+        setBusy(false);
+      },
+      error => {
+        onError(message(error, 'Failed to update the link.'));
+        setBusy(false);
+      }
+    );
+  };
+  const disabled = locked || busy;
+
+  const picker =
+    measurements.length === 0 ? null : (
+      <select
+        className="rr-link-pick"
+        aria-label="Link a measurement"
+        disabled={disabled}
+        value=""
+        onChange={event => event.target.value && change([{ measurementItemId: event.target.value }])}
+      >
+        <option value="">Link…</option>
+        {measurements.map(each => (
+          <option key={each.itemID} value={each.itemID}>
+            {describeMeasurement(parseMeasurement(String(each.itemText ?? '')))}
+          </option>
+        ))}
+      </select>
+    );
+
+  if (links.length === 0) {
+    if (!picker) {
+      return null;
+    }
+    return (
+      <span className="rr-links" data-testid="finding-links">
+        <span className="rr-tag rr-link rr-link--none">Unlinked</span>
+        {picker}
+      </span>
+    );
+  }
+
+  return (
+    <span className="rr-links" data-testid="finding-links">
+      {links.map(link => {
+        const label = linkLabel(link);
+        const notes = linkNotes(link, allItems);
+        if (link.state === 'suggested') {
+          return (
+            <span key={link.linkId} className="rr-tag rr-link rr-link--suggested">
+              Suggested: {label}
+              <button type="button" className="rpt-icon-button" aria-label={`Accept link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, state: 'linked' }])}>
+                ✓
+              </button>
+              <button type="button" className="rpt-icon-button" aria-label={`Reject link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, state: 'rejected' }])}>
+                ✕
+              </button>
+            </span>
+          );
+        }
+        return (
+          <span key={link.linkId} className={['rr-tag', 'rr-link', 'rr-link--linked', notes ? 'rr-link--stale' : ''].filter(Boolean).join(' ')}>
+            <button
+              type="button"
+              className="rr-link-jump"
+              title="Show in the viewer"
+              aria-label={`Show ${label} in the viewer`}
+              disabled={link.measurementRemoved || !link.measurementItemId}
+              onClick={() => {
+                if (!service.jumpToMeasurement(String(link.measurementItemId))) {
+                  onError('That measurement is not on screen.');
+                }
+              }}
+            >
+              {label}
+            </button>
+            {notes ? <span className="rr-link-note">({notes})</span> : null}
+            <button type="button" className="rpt-icon-button" aria-label={`Remove link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, remove: true }])}>
+              ✕
+            </button>
+          </span>
+        );
+      })}
+      {picker}
+    </span>
+  );
+}
+
 // ---- letter items ---------------------------------------------------------------------------
 
 interface ItemRowProps extends ViewProps {
@@ -374,6 +502,7 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
           <div className="rr-item-main">
             {item.itemType === 'Finding' && item.organ ? <span className="rr-tag">{item.organ}</span> : null}
             <ExpandableText text={item.itemText} />
+            {item.itemType === 'Finding' ? <FindingLinks item={item} locked={locked} service={service} onError={onError} requestRemove={requestRemove} /> : null}
             {cited && <span className="rpt-sr-only">Used in the last report update</span>}
             {dirty && <span className="rpt-sr-only">Changed since the last report update</span>}
           </div>

@@ -1,6 +1,6 @@
 /**
- * Small pieces of the one Assistant widget that both hosts render: the optional name label
- * and the "suggestion waiting" dot beside the logo, the empty-chat suggestions, and the nudge.
+ * Small pieces of the one Assistant widget that both hosts render: the optional name label, the
+ * "suggestion waiting" dot beside the logo, and the empty-chat suggestions.
  *
  * Kept byte-for-byte the same in the standalone report editor and in the OHIF viewer's Assistant
  * extension (src/ui/AssistantWidget/AssistantWidgetParts.tsx). Change both.
@@ -12,10 +12,6 @@ import {
   ASSISTANT_MOVE_LABEL,
   ASSISTANT_NAME,
   ASSISTANT_WAITING_LABEL,
-  NUDGE_DISMISS_LABEL,
-  NUDGE_GENERATE,
-  NUDGE_RECORD,
-  NUDGE_TEXT,
   WELCOME_DISMISS_LABEL,
   WELCOME_GREETING,
   WELCOME_SUGGESTIONS,
@@ -100,30 +96,6 @@ export function AssistantWelcome({ onPick, onDismiss }: { onPick: (text: string)
         {WELCOME_SUGGESTIONS.map((text) => (
           <button key={text} type="button" className="htrn-aw-chip" onClick={() => onPick(text)}>{text}</button>
         ))}
-      </div>
-    </div>
-  );
-}
-
-/** The bubble from the logo after typing in Report data. */
-export function AssistantNudge({ onGenerate, onRecord, onDismiss, generateDisabled = false, recordDisabled = false }: {
-  onGenerate: () => void;
-  onRecord: () => void;
-  onDismiss: () => void;
-  generateDisabled?: boolean;
-  recordDisabled?: boolean;
-}) {
-  return (
-    <div className="htrn-aw-nudge" role="status" aria-live="polite">
-      <div className="htrn-aw-welcome-top">
-        <p className="htrn-aw-nudge-text">{NUDGE_TEXT}</p>
-        <button type="button" className="htrn-aw-close" aria-label={NUDGE_DISMISS_LABEL} title={NUDGE_DISMISS_LABEL} onClick={onDismiss}>
-          <CloseIcon />
-        </button>
-      </div>
-      <div className="htrn-aw-suggestions">
-        <button type="button" className="htrn-aw-chip primary" onClick={onGenerate} disabled={generateDisabled}>{NUDGE_GENERATE}</button>
-        <button type="button" className="htrn-aw-chip" onClick={onRecord} disabled={recordDisabled}>{NUDGE_RECORD}</button>
       </div>
     </div>
   );

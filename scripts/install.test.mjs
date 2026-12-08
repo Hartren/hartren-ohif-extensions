@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FOLDER, STATE_FILE, WORKSPACE_GLOBS, main } from './install.mjs';
+import { FOLDER, STATE_FILE, WORKSPACE_GLOBS, isSupportedOhif, main } from './install.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assistant = JSON.parse(fs.readFileSync(path.join(REPO, 'extensions/ohif-assistant-extension/package.json'), 'utf8'));
@@ -92,12 +92,12 @@ test('installs: a copy in the viewer, the plugin entries, the client libraries a
 
   const config = plugin(viewer);
   assert.deepEqual(config.extensions.slice(2), [
-    { packageName: '@hartren/ohif-assistant-extension', default: false, version: '0.1.0', directory: `./${FOLDER}/extensions/ohif-assistant-extension` },
-    { packageName: '@hartren/ohif-reporting-extension', default: false, version: '0.1.0', directory: `./${FOLDER}/extensions/ohif-reporting-extension` },
+    { packageName: '@hartren/ohif-assistant-extension', default: false, version: '0.2.0', directory: `./${FOLDER}/extensions/ohif-assistant-extension` },
+    { packageName: '@hartren/ohif-reporting-extension', default: false, version: '0.2.0', directory: `./${FOLDER}/extensions/ohif-reporting-extension` },
   ]);
   assert.deepEqual(config.modes, [
     { packageName: '@ohif/mode-basic', version: '3.0.0' },
-    { packageName: '@hartren/ohif-reporting-mode', version: '0.1.0', directory: `./${FOLDER}/modes/ohif-reporting-mode` },
+    { packageName: '@hartren/ohif-reporting-mode', version: '0.2.0', directory: `./${FOLDER}/modes/ohif-reporting-mode` },
   ]);
   assert.ok(!('default' in config.modes[1]), 'the mode is never default: false (that 404s /hartren)');
   assert.deepEqual(config.public, [], 'other keys stay');
@@ -285,6 +285,20 @@ test('cloned into the viewer root: nothing is copied, and --uninstall leaves the
   assert.ok(fs.existsSync(path.join(viewer, FOLDER)));
 });
 
+test('accepts any OHIF 3.x from 3.13 up without --force', () => {
+  for (const version of ['3.13.0', '3.13.9', '3.14.0', '3.20.1']) {
+    const viewer = fakeViewer({ version });
+    const result = run([viewer]);
+    assert.equal(result.code, 0, `${version}: ${result.out}`);
+    assert.match(result.out, new RegExp(`OHIF ${version.replaceAll('.', '\\.')}`));
+  }
+});
+
+test('isSupportedOhif: 3.13 up to, not including, 4.0', () => {
+  for (const ok of ['3.13', '3.13.9', '3.14.0', '3.14.0-beta.2', '3.99.0']) assert.equal(isSupportedOhif(ok), true, ok);
+  for (const no of ['3.12.4', '3.9.0', '2.20.0', '4.0.0', '4.1.0', '', undefined, 'unknown']) assert.equal(isSupportedOhif(no), false, String(no));
+});
+
 test('refuses a folder it did not make, another OHIF version (unless --force), and a folder that is not a viewer', () => {
   const viewer = fakeViewer();
   fs.mkdirSync(path.join(viewer, FOLDER));
@@ -295,9 +309,16 @@ test('refuses a folder it did not make, another OHIF version (unless --force), a
   const old = fakeViewer({ version: '3.12.4' });
   const refused = run([old]);
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /OHIF 3\.12\.4.*OHIF 3\.13.*--force/);
+  assert.match(refused.out, /OHIF 3\.12\.4.*OHIF 3\.13 or a newer 3\.x.*--force/);
   assert.equal(read(old, 'platform/app/pluginConfig.json'), PLUGIN, 'nothing written');
   assert.equal(run([old, '--force']).code, 0);
+
+  const next = fakeViewer({ version: '4.0.0' });
+  const refusedNext = run([next]);
+  assert.equal(refusedNext.code, 1);
+  assert.match(refusedNext.out, /OHIF 4\.0\.0.*not 4\.0 or later.*--force/);
+  assert.equal(read(next, 'platform/app/pluginConfig.json'), PLUGIN, 'nothing written');
+  assert.equal(run([next, '--force']).code, 0);
 
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'not-ohif-'));
   temps.push(empty);
@@ -310,7 +331,7 @@ test('refuses a folder it did not make, another OHIF version (unless --force), a
 test('--uninstall leaves pluginConfig entries it did not add, and puts back one it changed', () => {
   const viewer = fakeViewer();
   const config = JSON.parse(PLUGIN);
-  const handMade = { packageName: '@hartren/ohif-assistant-extension', default: false, version: '0.1.0', directory: `./${FOLDER}/extensions/ohif-assistant-extension` };
+  const handMade = { packageName: '@hartren/ohif-assistant-extension', default: false, version: '0.2.0', directory: `./${FOLDER}/extensions/ohif-assistant-extension` };
   const elsewhere = { packageName: '@hartren/ohif-reporting-mode', version: '0.0.9', directory: './my-fork/modes/ohif-reporting-mode' };
   config.extensions.push(handMade);
   config.modes.push(elsewhere);

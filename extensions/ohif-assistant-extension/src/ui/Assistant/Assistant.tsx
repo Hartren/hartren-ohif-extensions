@@ -9,12 +9,11 @@ import {
     MIC_TOOLTIP,
     isFirstVisit,
     readStoredFlag,
-    useAssistantNudge,
     useEscapeToClose,
     useWidgetDrag,
     writeStoredFlag,
 } from '../AssistantWidget/assistantWidget';
-import { AssistantMoveHandle, AssistantNudge, AssistantWaitingDot } from '../AssistantWidget/AssistantWidgetParts';
+import { AssistantMoveHandle, AssistantWaitingDot } from '../AssistantWidget/AssistantWidgetParts';
 import { syncAssistantToolbarButton } from '../../utils/syncAssistantToolbarButton';
 import '../AssistantWidget/assistantWidget.css';
 import './Assistant.css';
@@ -67,8 +66,6 @@ function clampWidgetPosition(left, top, width, height) {
 
 /** Open or closed chat, remembered per browser. Written only when the user opens or closes it. */
 export const CHAT_OPEN_KEY = 'hartren.assistant.chatOpen';
-/** The viewer's Report data (Reporting column). Typing here by hand can bring up the nudge. */
-export const REPORT_DATA_SELECTOR = '.rr-data';
 /** Same phone query as the reporting mode's panel layout (COMPACT_QUERY). */
 const COMPACT_QUERY =
     '(max-width: 767px), (max-width: 991px) and (orientation: landscape), (max-height: 520px) and (orientation: landscape)';
@@ -80,24 +77,13 @@ function isCompactScreen() {
 const VIEWER_HIDDEN_MESSAGE = 'hartren:viewer-hidden';
 
 
-/**
- * sessionId|reportId of the report open in Reporting; `sessionId|` for a brand-new report whose id
- * the server has not given yet (it is created on the first write); null when no session is open.
- */
-function readReportKey(reportingDataService) {
-    const sessionId = reportingDataService?.getSession?.()?.sessionId;
-    const reportId = reportingDataService?.getReportId?.();
-    if (!sessionId && !reportId) return null;
-    return `${sessionId ?? ''}|${reportId ?? ''}`;
-}
-
 /** The report cannot change any more: it is signed. */
 function readReportLocked(reportingStateService) {
     const state = reportingStateService?.getState?.();
     return state?.status === 'signed';
 }
 
-function Assistant({ servicesManager, commandsManager, srReport = false, nudgeIdleMs = undefined, nudgeTimeoutMs = undefined, recordingDisabled = false }) {
+function Assistant({ servicesManager, commandsManager, srReport = false }) {
     const { assistantStateService, ohifAssistantService } = servicesManager.services;
     const widgetRef = useRef<HTMLDivElement | null>(null);
     const headRef = useRef<HTMLButtonElement | null>(null);
@@ -450,63 +436,21 @@ function Assistant({ servicesManager, commandsManager, srReport = false, nudgeId
         },
     });
 
-    // The open report and whether it can still change, kept current so a switch, a sign or a lock
-    // drops the nudge at once.
-    const { reportingDataService, reportingStateService } = servicesManager.services;
-    const [reportKey, setReportKey] = useState(() => readReportKey(reportingDataService));
+    // Whether the open report can still change (a signed report turns the mic off).
+    const { reportingStateService } = servicesManager.services;
     const [reportLocked, setReportLocked] = useState(() => readReportLocked(reportingStateService));
-    const nudgeRef = useRef<{ dismiss: () => void } | null>(null);
     useEffect(() => {
         const sync = () => {
-            setReportKey(readReportKey(reportingDataService));
             setReportLocked(readReportLocked(reportingStateService));
         };
-        // Opening a session is always another report, even from a new one that had no id yet.
-        const opened = () => {
-            nudgeRef.current?.dismiss();
-            sync();
-        };
         const subs = [];
-        const dataEvents = reportingDataService?.constructor?.EVENTS ?? reportingDataService?.EVENTS;
-        for (const name of ['SESSION_CHANGED', 'LETTER_CHANGED', 'ITEMS_CHANGED']) {
-            if (dataEvents?.[name] && typeof reportingDataService?.subscribe === 'function') {
-                subs.push(reportingDataService.subscribe(dataEvents[name], name === 'SESSION_CHANGED' ? opened : sync));
-            }
-        }
         const stateEvent = reportingStateService?.EVENTS?.STATE_CHANGED ?? reportingStateService?.constructor?.EVENTS?.STATE_CHANGED;
         if (stateEvent && typeof reportingStateService?.subscribe === 'function') {
             subs.push(reportingStateService.subscribe(stateEvent, sync));
         }
         sync();
         return () => subs.forEach((sub) => (typeof sub === 'function' ? sub() : sub?.unsubscribe?.()));
-    }, [reportingDataService, reportingStateService]);
-    const recordBlocked = reportLocked || recordingDisabled;
-
-    // Typed into Report data by hand: offer to generate or to record a finding (once per report).
-    // Never on a signed or locked report.
-    const nudge = useAssistantNudge({
-        container: REPORT_DATA_SELECTOR,
-        reportKey,
-        // A new report gets its id on its first write, with no event: read it again when typing
-        // and when the pause ends, so the first typing in a new report still nudges.
-        readReportKey: () => readReportKey(reportingDataService),
-        enabled: widgetVisible && !srReport && !reportLocked,
-        idleMs: nudgeIdleMs,
-        timeoutMs: nudgeTimeoutMs,
-    });
-    nudgeRef.current = nudge;
-    const onNudgeGenerate = () => {
-        nudge.dismiss();
-        commandsManager?.runCommand?.('updateReport');
-    };
-    const onNudgeRecord = () => {
-        nudge.dismiss();
-        if (recordBlocked) return;
-        const state = ohifAssistantService.getExistingAgent?.()?.getState?.();
-        const active = typeof state?.isListening === 'boolean' ? state.isListening : assistantState.micState === 'listening';
-        if (!active) toggleMic();
-    };
-
+    }, [reportingStateService]);
     if (!widgetVisible) {
         return null;
     }
@@ -519,9 +463,7 @@ function Assistant({ servicesManager, commandsManager, srReport = false, nudgeId
             data-open={chatOpen ? 'true' : 'false'}
             style={assistantState.style}
         >
-            {nudge.visible ? (
-                <AssistantNudge onGenerate={onNudgeGenerate} onRecord={onNudgeRecord} onDismiss={nudge.dismiss} recordDisabled={recordBlocked} />
-            ) : assistantState.messageVisible &&
+            {assistantState.messageVisible &&
                 assistantState.micState !== 'off' &&
                 assistantState.micState !== 'paused' &&
                 !srReport &&
@@ -548,7 +490,7 @@ function Assistant({ servicesManager, commandsManager, srReport = false, nudgeId
                     title={chatOpen ? ASSISTANT_HIDE_LABEL : ASSISTANT_OPEN_LABEL}
                 >
                     <HartrenMark />
-                    <AssistantWaitingDot show={!chatOpen && (waiting || nudge.visible)} />
+                    <AssistantWaitingDot show={!chatOpen && waiting} />
                 </button>
                 <AssistantMoveHandle onKeyDown={keyProps.onKeyDown} onClick={keyProps.onClick} announcement={announcement} />
                 <AssistantMicCluster

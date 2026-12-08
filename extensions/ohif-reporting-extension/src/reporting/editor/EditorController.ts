@@ -1,4 +1,4 @@
-import { renderUnplacedFindings, applyResults as applyResultsToRoot } from '../template/applyResults';
+import { renderUnplacedFindings, applyResults as applyResultsToRoot, removeSourceItem } from '../template/applyResults';
 import type { ApplyOutcome, GenerateReportResult, ReportItem } from '../types';
 import type { EditorPort, ImageResolver, PlacedImage } from './EditorPort';
 import {
@@ -501,6 +501,10 @@ export class EditorController implements EditorPort {
     this.options.onChange?.();
     this.options.onStateChange?.();
     return true;
+  }
+
+  removeSourceItem(itemId: string): void {
+    removeSourceItem(this.root, itemId);
   }
 
   removeImage(itemId: string): void {

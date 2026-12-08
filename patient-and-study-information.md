@@ -10,7 +10,8 @@ What the viewer and the Reporting panel show about the patient and the study, wh
 | **Image overlay** | Study date, series description, window/level, zoom, instance number. No patient identifiers |
 | **Reporting panel** column header | Patient name · ID · **study date** |
 | The report | What the template pulls in with [placeholders](#placeholders-in-the-report) |
-| Sent with the Assistant's session (not on screen) | Age, sex and a few study values (see [What the Assistant sends](#what-the-assistant-sends)), and the session's name |
+| **Order status card** and study list **Accession** badge (only when your account receives HL7 orders) | The matched order: order numbers, accession, procedure, ordering provider and status. Shown to the signed-in user, never logged |
+| Sent with the Assistant's session (not on screen) | Age, sex, date of birth, study date and a few other study values (see [What the Assistant sends](#what-the-assistant-sends)), and the session's name |
 
 The date in the Reporting panel is the **study date**, not the date of birth.
 
@@ -99,14 +100,16 @@ The Assistant does not read the viewer's screen and has no viewer commands. Apar
 | --- | --- |
 | `patientAge` | `PatientAge` |
 | `patientSex` | `PatientSex` |
+| `patientBirthDate` | `PatientBirthDate` |
+| `studyDate` | `StudyDate` |
 | `modality` | `ModalitiesInStudy`, `Modality` |
 | `studyDescription` | `StudyDescription` |
 | `seriesDescriptions` | `SeriesDescription` of the study's series |
 | `bodyPart` | `BodyPartExamined` |
 | `contrast` | `ContrastBolusAgent` |
-| `indication` | `ReasonForTheRequestedProcedure`, `RequestedProcedureDescription` |
+| `indication` | `ReasonForTheRequestedProcedure`, `RequestedProcedureDescription`. When the report has a confirmed HL7 order with an exam reason, that reason is sent instead (the only order value the Assistant receives). |
 
-Patient name, patient ID, birth date, accession number, institution and physician names are never read for it. The server turns these values into one statement the Assistant reads.
+Patient name, patient ID, accession number, institution and physician names are never read for it. The server keeps these values with the report's study context and turns them into one statement the Assistant reads; the birth date is left out of that statement.
 
 **Report generated**: after each successful Generate, `POST /api/Assistant/StudyContext` with `{ session, kind: "reportGenerated" }`, so the Assistant knows a report exists. No report text is sent with it.
 

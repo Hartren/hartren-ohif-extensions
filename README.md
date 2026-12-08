@@ -1,10 +1,55 @@
 # Hartren Assistant and Reporting for OHIF
 
-Assistant and structured reporting extensions for the [OHIF](https://ohif.org) medical image viewer (3.13).
+**Dictate findings, get a structured draft report, and sign it, all without leaving the [OHIF](https://ohif.org) viewer.**
 
-The radiologist dictates or types findings, the Assistant records them as report data, and Reporting turns that data into a report from a template. Reports are drafts: the radiologist reviews, edits and signs them.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![OHIF 3.13+](https://img.shields.io/badge/OHIF-3.13%2B%20(3.x)-5acce6.svg)](https://github.com/OHIF/Viewers)
+[![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-viewer%20pinned-f69220.svg?logo=pnpm&logoColor=white)](https://pnpm.io)
+[![Changelog](https://img.shields.io/badge/changelog-0.2.0-orange.svg)](CHANGELOG.md)
 
-Website: [https://www.hartren.com](https://www.hartren.com)
+[🚀 Quick start](#quick-start) · [🎬 Demo](#see-it-in-action) · [📝 Changelog](CHANGELOG.md) · [🌐 hartren.com](https://www.hartren.com)
+
+Two extensions and a mode for the OHIF medical image viewer (3.13 or a newer 3.x). The radiologist dictates or types findings, the **Assistant** records them as report data, and **Reporting** turns that data into a report from a template. Reports are drafts: the radiologist reviews, edits and signs them.
+
+## See it in action
+
+[![Hartren demo: an AI-drafted radiology report in the OHIF Viewer](https://img.youtube.com/vi/GNnScgCtiz4/hqdefault.jpg)](https://www.youtube.com/watch?v=GNnScgCtiz4)
+
+A chest CT read in the OHIF Viewer: Hartren drafts, the radiologist edits and signs.
+
+## Highlights
+
+- 🎙️ **Talk or type.** Dictate findings, type them, or upload an audio file. Spoken replies come with a mute button.
+- 📋 **Structured report data.** Findings, impression, measurements, prior reports, key images and report instructions, side by side with the images.
+- 📐 **Measurements that stay in sync.** Tracked viewer measurements flow into Report data, and findings link to the measurements they describe.
+- 🧩 **Template-driven drafts.** Generate or update the report from a template, then edit it in place.
+- ✍️ **You sign, always.** Drafts assist; the Assistant can open the Sign dialog but never signs for you.
+- 📤 **Export your way.** Copy, print, PDF, HTML, and now CSV and JSON for spreadsheets and downstream tools.
+- 🔌 **Drop-in install.** One script adds everything to an OHIF 3.13+ checkout on macOS, Linux or Windows.
+
+## Quick start
+
+You need [Node.js](https://nodejs.org) 24+, git, and a free Hartren account ([Step 1](#step-1-create-your-hartren-account)).
+
+```bash
+# 1. Get OHIF (v3.13.18 here; any 3.13 or newer 3.x release tag works) and these extensions
+git clone --branch v3.13.18 https://github.com/OHIF/Viewers.git
+git clone https://github.com/Hartren/hartren-ohif-extensions.git
+
+# 2. Install the extensions into the viewer
+node hartren-ohif-extensions/scripts/install.mjs Viewers
+
+# 3. Install and start the viewer
+cd Viewers
+corepack enable
+pnpm install --no-frozen-lockfile
+pnpm start
+```
+
+Open `http://localhost:3000/hartren?StudyInstanceUIDs=<uid>` (or pick **Reporting Viewer** in the study list) and choose **Sign in with Hartren**. 🎉
+
+If pnpm refuses a `@hartren` package published in the last 2 days, add `'@hartren/*'` to `minimumReleaseAgeExclude` in the viewer's `pnpm-workspace.yaml` and run the install again. The full walkthrough, options and troubleshooting are below.
 
 ## Step 1: Create your Hartren account
 
@@ -16,6 +61,10 @@ Do this first, before you install anything. The Assistant and Reporting only wor
 
 You'll use the same account when you choose **Sign in with Hartren** in the viewer ([Step 3](#step-3-run-the-viewer-and-sign-in)).
 
+![The Assistant panel in the OHIF Viewer, showing the Sign in with Hartren button](docs/images/assistant-signin.png)
+
+*The Assistant panel in the OHIF Viewer, asking you to sign in with your Hartren account.*
+
 Creating an account from inside the viewer is coming later. The website stays the recommended way.
 
 ## What you get
@@ -23,7 +72,7 @@ Creating an account from inside the viewer is coming later. The website stays th
 | Folder | Package | What it adds |
 | --- | --- | --- |
 | `extensions/ohif-assistant-extension` | `@hartren/ohif-assistant-extension` | **Assistant**: a chat panel and a floating control. Dictation, typed messages, audio file upload, spoken replies with mute, and the session history for the study. |
-| `extensions/ohif-reporting-extension` | `@hartren/ohif-reporting-extension` | **Reporting**: a panel beside the image with **Report data** (findings, impression, measurements, prior reports, key images, report instructions) and **Report preview**. Generate or update the report from a template, edit it, Prelim or Sign, copy, print or download it as PDF or HTML. Auto-saves the report. |
+| `extensions/ohif-reporting-extension` | `@hartren/ohif-reporting-extension` | **Reporting**: a panel beside the image with **Report data** (findings, impression, measurements, prior reports, key images, report instructions) and **Report preview**. Generate or update the report from a template, edit it, Prelim or Sign, copy, print or download it as PDF, HTML, CSV or JSON. Findings link to the measurements they describe. Auto-saves the report. |
 | `modes/ohif-reporting-mode` | `@hartren/ohif-reporting-mode` | **Reporting Viewer** mode at `/hartren`. OHIF's basic viewer with measurement tracking, plus the Assistant and Reporting. |
 
 ## What the Assistant can do
@@ -48,14 +97,14 @@ A site can also open a study in a given template by adding `template=<template i
 
 ## Compatibility
 
-- OHIF viewer 3.13 (tested on 3.13.9)
+- OHIF viewer 3.13 or a newer 3.x (tested on 3.13.18). The installer refuses older versions and 4.0 or later unless you pass `--force`.
 - Node.js 24 or newer, and the pnpm version the viewer pins (run `corepack enable` in the viewer folder first)
 - A free Hartren account ([Step 1](#step-1-create-your-hartren-account))
 - Serve the viewer over `https`, or from `http://localhost` while you develop.
 
 ## Step 2: Install
 
-The viewer compiles these packages from source. You need a git checkout of OHIF 3.13. Pick one:
+The viewer compiles these packages from source. You need a git checkout of OHIF 3.13 or a newer 3.x. Pick one:
 
 - **Copy** (simplest): the installer copies this repository into the viewer.
 - **Link** (recommended if you work on the code): the installer links your clone into the viewer, so your edits show up in the viewer.
@@ -90,7 +139,7 @@ Options:
 | `--link` | Links your clone into the viewer instead of copying it (a junction on Windows), so edits in your clone are what the viewer builds. Keep the clone where it is while it's installed. A clone is linked into one viewer at a time. |
 | `--dry-run` | Lists the changes and makes none. |
 | `--uninstall` | Undoes what the installer added, using `.hartren-install.json`. Run it from your clone, not from the copy inside the viewer. |
-| `--force` | Runs on an OHIF version other than 3.13, and replaces or deletes a copy that has local edits. |
+| `--force` | Runs on an OHIF version older than 3.13 or 4.0 and up, and replaces or deletes a copy that has local edits. |
 
 To update, `git pull` in your clone and run the installer again. It replaces the copy, but stops and lists the files if you edited the copy; copy your edits back first or use `--force`. Then run `pnpm install --no-frozen-lockfile` again.
 
@@ -121,11 +170,11 @@ Then:
    ```json
    {
      "extensions": [
-       { "packageName": "@hartren/ohif-assistant-extension", "default": false, "version": "0.1.0", "directory": "./hartren-ohif-extensions/extensions/ohif-assistant-extension" },
-       { "packageName": "@hartren/ohif-reporting-extension", "default": false, "version": "0.1.0", "directory": "./hartren-ohif-extensions/extensions/ohif-reporting-extension" }
+       { "packageName": "@hartren/ohif-assistant-extension", "default": false, "version": "0.2.0", "directory": "./hartren-ohif-extensions/extensions/ohif-assistant-extension" },
+       { "packageName": "@hartren/ohif-reporting-extension", "default": false, "version": "0.2.0", "directory": "./hartren-ohif-extensions/extensions/ohif-reporting-extension" }
      ],
      "modes": [
-       { "packageName": "@hartren/ohif-reporting-mode", "version": "0.1.0", "directory": "./hartren-ohif-extensions/modes/ohif-reporting-mode" }
+       { "packageName": "@hartren/ohif-reporting-mode", "version": "0.2.0", "directory": "./hartren-ohif-extensions/modes/ohif-reporting-mode" }
      ]
    }
    ```
@@ -134,7 +183,7 @@ Then:
 3. In `platform/app/package.json`, add to `dependencies` (the versions in `extensions/ohif-assistant-extension/package.json`):
 
    ```json
-   "@hartren/assistant-js": "3.0.0",
+   "@hartren/assistant-js": "3.0.1",
    "@hartren/auth": "0.3.1"
    ```
 4. In the viewer's `pnpm-workspace.yaml`, add two lines to `packages`:
@@ -185,7 +234,7 @@ The Assistant and Reporting then show **Sign in with Hartren**. It opens a Hartr
 | `hartren.clientId` | Which Hartren sign-in client the viewer is. | Optional | `'hartren-ohif'` | `'hartren-ohif'` |
 | `hartren.authorizeUrl` | Address of the Hartren sign-in page. | Optional | `'https://www.hartren.com/oauth/authorize'` | `'https://www.hartren.com/oauth/authorize'` |
 | `hartrenApiUrl` | API the Assistant and Reporting send sessions, chat and reports to. Leave it out to use `hartren.apiUrl`. | Optional | `hartren.apiUrl`, then `'https://api.hartren.com/api'` | `'https://api.hartren.com/api'` |
-| `reporting.measurementSync` | `true` keeps Report data's measurements in step with the viewer's tracked measurements (added, changed and deleted). | Optional | `false` | `true` |
+| `reporting.measurementSync` | Keeps Report data's measurements in step with the viewer's tracked measurements (added, changed and deleted), so findings can link to the measurements and images they describe. `false` turns it off. | Optional | `true` | `false` |
 | `accessToken` | **Coming soon with paid plans.** For a viewer with its own sign-in that passes each user's short-lived Hartren token itself, as a value or a function. Leave it out: **Sign in with Hartren** fills it in while you use the viewer. Setting it turns the sign-in button off. | Optional (leave unset) | Not set: Sign in with Hartren sets it after you sign in | `() => myBackend.getHartrenUserToken()` (coming soon) |
 
 Advanced. Most viewers never set these:
@@ -213,6 +262,18 @@ Connecting a viewer that already has its own sign-in, so users don't sign in to 
 | `https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@…`, `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.14.0` | Voice activity detection, loaded by `@hartren/assistant-js` when you dictate |
 
 The viewer sends the study's identifiers and the report content to the API, which is how the Assistant and Reporting work. See [patient-and-study-information.md](patient-and-study-information.md) for what is shown and sent.
+
+## Release notes
+
+What changed in each version is in the [CHANGELOG](CHANGELOG.md). One thing to know when you upgrade from 0.1.0:
+
+**Measurement sync is on by default.** `reporting.measurementSync` is now on unless you set it to `false`. A deployment that omitted the key will start syncing tracked viewer measurements into Report data. To keep the previous off-by-default behaviour, set:
+
+```js
+reporting: {
+  measurementSync: false,
+}
+```
 
 ## Tests
 

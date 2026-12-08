@@ -101,6 +101,17 @@ describe('assistant commands (E1 to E11)', () => {
     expect(answer).not.toMatch(/base64/);
   });
 
+  it('E3c: getReportItems never gives the Assistant the saved study context (it holds the birth date)', async () => {
+    const service = fakeService();
+    service.getItems.mockReturnValue([
+      { itemID: 'F1', itemType: 'Finding', itemText: 'Liver lesion.' },
+      { itemID: 'S1', itemType: 'StudyContext', itemText: 'Birth date: 1970-01-01.' },
+    ]);
+    const answer = await createAssistantCommands(service).getReportItems.commandFn();
+    expect(JSON.parse(answer)).toEqual([{ itemID: 'F1', itemType: 'Finding', itemText: 'Liver lesion.' }]);
+    expect(answer).not.toMatch(/1970|StudyContext/);
+  });
+
   it('E4: updateReportItem changes only what it was given', async () => {
     const service = fakeService();
     await createAssistantCommands(service).updateReportItem.commandFn({ itemID: 'A', itemText: 'new text' });

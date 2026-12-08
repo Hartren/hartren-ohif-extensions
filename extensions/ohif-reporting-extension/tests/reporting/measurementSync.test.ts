@@ -8,6 +8,7 @@ import {
   valueFromDisplayText,
 } from '../../src/reporting/measurementSync';
 import {
+  describeMeasurement,
   formatMeasurement,
   LOCATION_MAX,
   measurementContextLine,
@@ -202,7 +203,31 @@ describe('mapping a viewer measurement (after OHIF mapMeasurementToDisplay)', ()
       bodyPart: 'CHEST',
       series: '3',
       instance: '112',
+      // Image identity, hidden like sourceUid; null when the viewer does not know it.
+      studyUid: STUDY_A,
+      seriesUid: SERIES,
+      sopUid: 'sop-112',
+      frame: null,
+      trackingId: null,
+      trackingUid: null,
+      labelSet: true,
+      coordinates: null,
     });
+  });
+
+  it('stores the image identity on a synced row and keeps it through a hand edit', () => {
+    const row = toReportMeasurement(length('m1', '23.4', { frameNumber: 2, points: [[1.234, 2, 3], [4, 5.678, 6]] }), displaySetService)!;
+    expect(row).toMatchObject({ frame: 2, coordinates: [[1.23, 2, 3], [4, 5.68, 6]] });
+
+    const stored = JSON.parse(formatMeasurement(row)!);
+    expect(stored).toMatchObject({ studyUid: STUDY_A, sopUid: 'sop-112', frame: 2, labelSet: true, trackingUid: null });
+
+    // A hand edit parses and formats again: the identity stays, and it never reaches the readable line.
+    const edited = parseMeasurement(formatMeasurement({ ...parseMeasurement(JSON.stringify(stored)), name: 'RUL nodule' })!);
+    expect(edited).toMatchObject({ name: 'RUL nodule', sopUid: 'sop-112', frame: 2 });
+    expect(describeMeasurement(edited)).not.toMatch(/sop-112|1\.23/);
+    // A row typed by hand gets no identity keys.
+    expect(formatMeasurement({ name: 'Liver', value: '15', unit: 'cm' })).toBe('{"name":"Liver","value":"15","unit":"cm"}');
   });
 
   it('names it by label, then finding, then finding site, then tool type', () => {
@@ -826,10 +851,11 @@ describe('auto Key images from measurements', () => {
 });
 
 describe('the reporting.measurementSync flag', () => {
-  it('is off unless the viewer config turns it on', () => {
-    expect(isMeasurementSyncEnabled(undefined)).toBe(false);
-    expect(isMeasurementSyncEnabled({})).toBe(false);
+  it('is on unless the viewer config turns it off', () => {
+    expect(isMeasurementSyncEnabled(undefined)).toBe(true);
+    expect(isMeasurementSyncEnabled({})).toBe(true);
     expect(isMeasurementSyncEnabled({ reporting: { measurementSync: true } })).toBe(true);
+    expect(isMeasurementSyncEnabled({ reporting: { measurementSync: false } })).toBe(false);
   });
 
   it('starts nothing when off', () => {

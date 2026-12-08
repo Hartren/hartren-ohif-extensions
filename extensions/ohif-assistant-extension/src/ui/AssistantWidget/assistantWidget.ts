@@ -1,13 +1,12 @@
 /**
  * The one Assistant widget: the logo, the mic and speaker, and the
  * chat window are one unit. This file holds what both hosts share: the copy, what is remembered per
- * browser (localStorage), the clamp, the drag that moves the whole widget, Esc to close, and the
- * "generate or record" nudge after typing in Report data.
+ * browser (localStorage), the clamp, the drag that moves the whole widget, and Esc to close.
  *
  * Kept byte-for-byte the same in the standalone report editor and in the OHIF viewer's Assistant
  * extension (src/ui/AssistantWidget/assistantWidget.ts). Change both.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 
 // ---- Copy (product voice: Assistant, Reporting) ----------------------------------------------
@@ -44,26 +43,15 @@ export const WELCOME_SUGGESTIONS = [
 ] as const;
 export const WELCOME_DISMISS_LABEL = "Dismiss suggestions";
 
-export const NUDGE_TEXT = "Want me to generate a report or record a finding?";
-export const NUDGE_GENERATE = "Generate report";
-export const NUDGE_RECORD = "Record a finding";
-export const NUDGE_DISMISS_LABEL = "Dismiss";
-
 // ---- Tuning ------------------------------------------------------------------------------------
 
 /** The "Assistant" text beside the closed logo shows for this many sessions (page loads). */
 export const LABEL_SESSIONS = 3;
-/** The nudge shows once the user stops typing for this long. */
-export const NUDGE_IDLE_MS = 1500;
-/** An ignored nudge goes away after this long. */
-export const NUDGE_TIMEOUT_MS = 12000;
 /** Pointer travel (px) before a press on a handle becomes a drag instead of a tap. */
 export const DRAG_THRESHOLD = 4;
 /** Arrow keys on the move handle move the widget this far (px); with Shift, KEY_STEP_LARGE. */
 export const KEY_STEP = 10;
 export const KEY_STEP_LARGE = 50;
-/** How many reports the "nudged already" list keeps. */
-const NUDGED_LIMIT = 200;
 
 /** Every key this widget stores starts with this. */
 export const STORAGE_PREFIX = "hartren.assistant.";
@@ -71,7 +59,6 @@ export const STORAGE_PREFIX = "hartren.assistant.";
 export const STORAGE_KEYS = {
   sessions: "hartren.assistant.sessions",
   welcomed: "hartren.assistant.welcomed",
-  nudged: "hartren.assistant.nudgedReports",
 } as const;
 
 // ---- Storage -------------------------------------------------------------------------------------
@@ -181,175 +168,10 @@ export function finishFirstVisit(key: string = STORAGE_KEYS.welcomed): void {
   setItem(key, "1");
 }
 
-function readNudged(): string[] {
-  try {
-    const list = JSON.parse(getItem(STORAGE_KEYS.nudged) || "[]");
-    return Array.isArray(list) ? list.filter((item) => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-export function wasNudged(reportKey: string): boolean {
-  return readNudged().includes(reportKey);
-}
-
-export function markNudged(reportKey: string): void {
-  const list = readNudged().filter((item) => item !== reportKey);
-  list.push(reportKey);
-  setItem(STORAGE_KEYS.nudged, JSON.stringify(list.slice(-NUDGED_LIMIT)));
-}
-
 /** Test hook: forget what this page load cached. */
 export function resetWidgetMemoryForTests(): void {
   countedThisLoad.clear();
   firstVisitThisLoad.clear();
-}
-
-// ---- Manual typing --------------------------------------------------------------------------------
-
-const TYPED_INPUT = new Set(["insertText", "insertCompositionText", "insertLineBreak", "insertParagraph"]);
-
-/**
- * An `input` event from the keyboard (or an IME). Paste, drop, autofill and text the app sets itself
- * (generated content, Assistant writes) are not typing: they either fire no input event or a
- * different inputType.
- */
-export function isManualTyping(event: Event): boolean {
-  const inputType = (event as InputEvent).inputType;
-  return typeof inputType === "string" && TYPED_INPUT.has(inputType);
-}
-
-// ---- Nudge ----------------------------------------------------------------------------------------
-
-type NudgeOptions = {
-  /** CSS selector of the Report data area. Typing anywhere else never nudges. */
-  container: string;
-  /**
-   * The open report as `session|report`. Each report is nudged at most once (remembered per
-   * browser). Null: no report open, no nudge. `session|` is a brand-new report whose id is not
-   * known yet: typing in it still counts, and the nudge shows once the id is there (sameReport).
-   * When it changes to another report, a nudge showing or pending for the last one is dropped at once.
-   */
-  reportKey: string | null | undefined;
-  /**
-   * Reads the open report's key now, for hosts where a new report's id can appear with no event or
-   * re-render (it is created on the first write). Read when typing and when the pause ends.
-   */
-  readReportKey?: () => string | null | undefined;
-  /** False on a signed or locked report: nothing shows, and anything showing or pending goes. */
-  enabled?: boolean;
-  idleMs?: number;
-  timeoutMs?: number;
-};
-
-/**
- * After the user types into Report data by hand and pauses, shows the nudge once for the report.
- * Typing on while it shows, or ignoring it, dismisses it.
- */
-/** The key names a report: `session|report` with the report part filled in. */
-export function isCompleteReportKey(key: string | null | undefined): key is string {
-  return typeof key === "string" && key.length > 0 && !key.endsWith("|");
-}
-
-/** Same report: the same key, or a new report (`session|`) that has just got its id. */
-export function sameReport(prev: string | null | undefined, next: string | null | undefined): boolean {
-  if ((prev || null) === (next || null)) return true;
-  return typeof prev === "string" && typeof next === "string" && prev.endsWith("|") && next.startsWith(prev);
-}
-
-/** A pause that ended before a new report had its id looks again this often, for this long. */
-export const NUDGE_KEY_RETRY_MS = 250;
-export const NUDGE_KEY_WAIT_MS = 5000;
-
-export function useAssistantNudge({ container, reportKey, readReportKey, enabled = true, idleMs = NUDGE_IDLE_MS, timeoutMs = NUDGE_TIMEOUT_MS }: NudgeOptions) {
-  const [visible, setVisible] = useState(false);
-  const visibleRef = useRef(false);
-  const currentKey = reportKey || null;
-  const keyRef = useRef(currentKey);
-  keyRef.current = currentKey;
-  const readRef = useRef(readReportKey);
-  readRef.current = readReportKey;
-  const resolveKey = (): string | null => (readRef.current ? readRef.current() || null : keyRef.current);
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
-  const shownFor = useRef<string | null>(null);
-  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearTimers = () => {
-    if (idleTimer.current) clearTimeout(idleTimer.current);
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    idleTimer.current = null;
-    hideTimer.current = null;
-  };
-
-  const dismiss = useCallback(() => {
-    clearTimers();
-    visibleRef.current = false;
-    setVisible(false);
-  }, []);
-
-  useEffect(() => {
-    if (!enabled || typeof document === "undefined") return undefined;
-    const onInput = (event: Event) => {
-      const target = event.target as Element | null;
-      if (!target || typeof target.closest !== "function" || !target.closest(container)) return;
-      if (!isManualTyping(event)) return;
-      const key = resolveKey();
-      if (visibleRef.current) {
-        // Kept typing: they do not want it now.
-        if (sameReport(shownFor.current, key)) {
-          dismiss();
-          return;
-        }
-        dismiss();
-      }
-      if (!key || (isCompleteReportKey(key) && wasNudged(key))) return;
-      if (idleTimer.current) clearTimeout(idleTimer.current);
-      let waited = 0;
-      const fire = () => {
-        idleTimer.current = null;
-        const now = resolveKey();
-        if (!enabledRef.current || !sameReport(key, now)) return;
-        if (!isCompleteReportKey(now)) {
-          // A new report without its id yet: look again for a while, then let it go.
-          waited += NUDGE_KEY_RETRY_MS;
-          if (waited <= NUDGE_KEY_WAIT_MS) idleTimer.current = setTimeout(fire, NUDGE_KEY_RETRY_MS);
-          return;
-        }
-        if (wasNudged(now)) return;
-        markNudged(now);
-        shownFor.current = now;
-        visibleRef.current = true;
-        setVisible(true);
-        hideTimer.current = setTimeout(dismiss, timeoutMs);
-      };
-      idleTimer.current = setTimeout(fire, idleMs);
-    };
-    document.addEventListener("input", onInput, true);
-    return () => {
-      document.removeEventListener("input", onInput, true);
-      clearTimers();
-    };
-  }, [enabled, container, idleMs, timeoutMs, dismiss]);
-
-  // Another report opened, or the report was signed or locked: drop anything showing or pending.
-  // A layout effect, so it is gone before the switched report paints. A new report getting its id
-  // is the same report: what is pending or showing stays.
-  const lastSeen = useRef({ key: currentKey, enabled });
-  useLayoutEffect(() => {
-    const last = lastSeen.current;
-    lastSeen.current = { key: currentKey, enabled };
-    if (last.enabled === enabled && sameReport(last.key, currentKey)) return;
-    dismiss();
-    shownFor.current = null;
-  }, [currentKey, enabled, dismiss]);
-
-  // Unmount: no timer may fire into a dead widget.
-  useEffect(() => () => clearTimers(), []);
-
-  return { visible, dismiss };
 }
 
 // ---- Drag -----------------------------------------------------------------------------------------

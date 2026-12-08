@@ -158,3 +158,32 @@ describe('lists in the letter', () => {
     expect(declarations('.rr-doc li')).toMatch(/display:\s*list-item/);
   });
 });
+
+describe('the finding Link… picker', () => {
+  // A bare native select inherited the panel's cream text over the browser's white list. jsdom draws
+  // nothing, so this reads the stylesheet: the closed control and its options carry the panel colours.
+  const closed = declarations('.rr-link-pick');
+
+  it('has the dark panel background and cream text when closed', () => {
+    expect(closed).toMatch(/background:\s*var\(--rpt-canvas, #10161e\)/);
+    expect(closed).toMatch(/color:\s*var\(--rpt-text, #f4efe6\)/);
+    expect(closed).toMatch(/border:\s*1px solid/);
+    expect(closed).toMatch(/color-scheme:\s*dark/);
+  });
+
+  it('gives every option the ink background and cream text, so the open list is never white-on-white', () => {
+    const option = css.match(/\.rr-link-pick option\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(option).toMatch(/background:\s*var\(--rpt-header, #1c2430\)/);
+    expect(option).toMatch(/color:\s*var\(--rpt-text, #f4efe6\)/);
+  });
+
+  it('has the gold focus ring and hover border of the other selects', () => {
+    expect(css).toMatch(/\.rr-link-pick:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--rpt-gold, #c4a574\)/);
+    expect(css).toMatch(/\.rr-link-pick:hover:not\(:disabled\)\s*\{[^}]*border-color:\s*var\(--rpt-gold-dim, #8c7350\)/);
+  });
+
+  it('uses the themed open list where the browser supports a customizable select', () => {
+    expect(css).toMatch(/\.rr-link-pick::picker\(select\)\s*\{[^}]*background:\s*var\(--rpt-header, #1c2430\)/);
+    expect(css).toMatch(/\.rr-link-pick option:hover,\s*\.rr-link-pick option:focus-visible\s*\{[^}]*color:\s*var\(--rpt-gold, #c4a574\)/);
+  });
+});

@@ -1,7 +1,7 @@
 /**
  * Reporting's New report starts a session outside the chat
  * (OHIFAssistantService.createAndStartNewSession). An open chat reads its session list again, so the switcher
- * shows the new report's session.
+ * shows the new report's session, and it shows that session's conversation, not the previous one's.
  */
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -85,7 +85,8 @@ beforeEach(() => {
     }
     if (path.endsWith('/sessions')) {
       const clientId = new URL(url).searchParams.get('clientId') ?? '';
-      return { ok: true, json: async () => serverSessions[clientId] ?? [] };
+      // A new array per response, as a real fetch returns.
+      return { ok: true, json: async () => [...(serverSessions[clientId] ?? [])] };
     }
     return { ok: true, json: async () => ({}) };
   });
@@ -168,6 +169,104 @@ describe('a session started outside the chat (Reporting New report)', () => {
     await settle(5);
     expect(entry.sessionId).not.toBe(activeBefore);
     expect(sessionListReads()).toBeGreaterThan(before);
+    await chat.close();
+  });
+
+  const STUDY = '1.2.840.mri';
+  const switcherLabel = (container: HTMLElement) => container.querySelector('.rcb-session-select')?.textContent ?? '';
+  const shows = (container: HTMLElement, text: string) => (container.textContent ?? '').includes(text);
+  const label = (iso: string) => {
+    const date = new Date(iso);
+    const month = date.toLocaleString('en-US', { month: 'short' });
+    const time = date.toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+    return `${month} ${date.getDate()}, ${time}`;
+  };
+
+  /** A chat open on the study's first session, with one exchange on screen. */
+  async function chatWithConversation() {
+    const services = makeServices();
+    const chat = await openChat(services.servicesManager);
+    const first = services.service.getSessionId() as string;
+    serverSessions[STUDY] = [{ clientId: STUDY, sessionId: first, createdAt: '2026-12-07T23:00:00Z' }];
+    await act(async () => {
+      services.assistantStateService.publishUserMessage('first report question');
+      services.assistantStateService.publishAiMessage('first report answer');
+    });
+    await settle(30);
+    return { ...services, chat, first };
+  }
+
+  it('Reporting New report: the chat switches to the new report session and drops the old conversation', async () => {
+    const { service, chat, first } = await chatWithConversation();
+    expect(shows(chat.container, 'first report question')).toBe(true);
+
+    let entry: any = null;
+    await act(async () => {
+      entry = await service.createAndStartNewSession();
+      serverSessions[STUDY].push({ clientId: STUDY, sessionId: entry.sessionId, createdAt: '2026-12-07T23:10:00Z' });
+    });
+    await settle(8);
+
+    expect(entry.sessionId).not.toBe(first);
+    expect(switcherLabel(chat.container)).toBe(label('2026-12-07T23:10:00Z'));
+    expect(shows(chat.container, 'first report question')).toBe(false);
+    expect(shows(chat.container, 'first report answer')).toBe(false);
+    await chat.close();
+  });
+
+  it('the old conversation is not kept for the new report session after closing and reopening the chat', async () => {
+    const { servicesManager, service, chat } = await chatWithConversation();
+    await act(async () => {
+      const entry = await service.createAndStartNewSession();
+      serverSessions[STUDY].push({ clientId: STUDY, sessionId: entry!.sessionId, createdAt: '2026-12-07T23:10:00Z' });
+    });
+    await settle(8);
+    await chat.close();
+
+    const reopened = await openChat(servicesManager);
+    expect(shows(reopened.container, 'first report question')).toBe(false);
+    await reopened.close();
+  });
+
+  it('switching back to the first session from the chat still shows its history', async () => {
+    const { service, chat, first } = await chatWithConversation();
+    serverHistory[first] = [
+      { role: 'user', content: 'first report question' },
+      { role: 'assistant', content: 'first report answer' },
+    ];
+    await act(async () => {
+      const entry = await service.createAndStartNewSession();
+      serverSessions[STUDY].push({ clientId: STUDY, sessionId: entry!.sessionId, createdAt: '2026-12-07T23:10:00Z' });
+    });
+    await settle(8);
+    await act(async () => {
+      await service.selectSession(first, null);
+    });
+    await settle(5);
+    expect(switcherLabel(chat.container)).toBe(label('2026-12-07T23:00:00Z'));
+    expect(shows(chat.container, 'first report question')).toBe(true);
+    await chat.close();
+  });
+
+  it('chat + New still moves the chat and Reporting to the new session, with an empty conversation', async () => {
+    const { service, chat, first, assistantStateService } = await chatWithConversation();
+    const published: Array<string | null> = [];
+    assistantStateService.subscribe(assistantStateService.EVENTS.ACTIVE_SESSION_CHANGED, ({ sessionId }: any) => {
+      published.push(sessionId);
+    });
+    const createdBefore = nextSession;
+    await act(async () => {
+      (chat.container.querySelector('.rcb-session-new-btn') as HTMLButtonElement).click();
+    });
+    await settle(5);
+    const next = service.getSessionId() as string;
+    serverSessions[STUDY].push({ clientId: STUDY, sessionId: next, createdAt: '2026-12-07T23:20:00Z' });
+    await settle(5);
+    expect(nextSession).toBe(createdBefore + 1);
+    expect(next).not.toBe(first);
+    // Reporting listens for this event to follow the chat.
+    expect(published).toContain(next);
+    expect(shows(chat.container, 'first report question')).toBe(false);
     await chat.close();
   });
 

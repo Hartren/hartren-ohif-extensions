@@ -1,6 +1,6 @@
 /*
  * The one Assistant widget: shared look for the group border, the open/closed logo, the name
- * label, the waiting dot, the X, the greeting and the nudge. Hosts add their own layout.
+ * label, the waiting dot, the X and the greeting. Hosts add their own layout.
  *
  * Kept byte-for-byte the same in the standalone report editor and in the OHIF viewer's Assistant
  * extension. Change both.
@@ -64,8 +64,7 @@
 .htrn-aw .htrn-aw-close:focus-visible { background: rgba(196, 165, 116, .18); }
 .htrn-aw .htrn-aw-grip { cursor: grab; touch-action: none; user-select: none; }
 
-.htrn-aw .htrn-aw-welcome,
-.htrn-aw .htrn-aw-nudge {
+.htrn-aw .htrn-aw-welcome {
   background: #fff;
   color: #1C2430;
   border: 1.5px solid #C4A574;
@@ -76,10 +75,8 @@
   max-width: 300px;
   box-shadow: 0 8px 22px rgba(0, 0, 0, .25);
 }
-.htrn-aw .htrn-aw-nudge { border-bottom-right-radius: 4px; }
 .htrn-aw .htrn-aw-welcome-top { display: flex; align-items: flex-start; gap: 6px; }
-.htrn-aw .htrn-aw-welcome-text,
-.htrn-aw .htrn-aw-nudge-text { margin: 2px 0 0; flex: 1 1 auto; }
+.htrn-aw .htrn-aw-welcome-text { margin: 2px 0 0; flex: 1 1 auto; }
 .htrn-aw .htrn-aw-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .htrn-aw .htrn-aw-chip {
   border: 1px solid #C4A574;

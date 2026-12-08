@@ -2,7 +2,7 @@ import type { ReportItem } from './types';
 
 /**
  * Voice edits of the generated report in the viewer: report
- * instructions that stay saved and apply on every Generate, the report expert, Auto-generate after an Assistant turn, and the hand-edit
+ * instructions that stay saved and apply on every Generate, answering questions about the report, Auto-generate after an Assistant turn, and the hand-edit
  * warning's "Do not show this again". The standalone report editor does the same (same settings keys).
  */
 
@@ -19,7 +19,7 @@ export const EXPERT_ANSWERS = {
   silent: 'This tool is only available in normal or minimal mode.',
   noQuestion: 'No question was given.',
   noSession: 'There is no report open, so there is nothing to ask about.',
-  failed: 'The report expert could not answer. Try again.',
+  failed: 'The question about the report could not be answered. Try again.',
 } as const;
 
 /** Browser settings, per user in this browser, shared with the standalone report editor (same keys). */

@@ -918,6 +918,11 @@ html.rpt-compact .rpt-column[data-mode='docked'] .rpt-toggle {
 }
 
 /* ---- Template picker, above both views ---- */
+.rpt-order {
+  padding: 6px 12px 0;
+  flex-shrink: 0;
+}
+
 .rpt-template {
   flex-shrink: 0;
   padding: 2px 12px 6px;

@@ -70,6 +70,11 @@ export function hasUnshownUserTurn(
 	return false;
 }
 
+/** A switch from one session to a different one (not the first session, and not a clear). */
+function isOtherSession(shown: string | null, next: string | null): boolean {
+	return shown !== null && next !== null && shown !== next;
+}
+
 const ChatBotContainer = ({ servicesManager }) => {
 
 	// handles setting of settings for the chat bot
@@ -134,6 +139,9 @@ const ChatBotContainer = ({ servicesManager }) => {
 	const sessionsRef = useRef<SessionEntry[]>(sessions);
 	sessionsRef.current = sessions;
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+	// The session the bubbles on screen belong to, for event handlers subscribed once.
+	const activeSessionRef = useRef<string | null>(activeSessionId);
+	activeSessionRef.current = activeSessionId;
 
 	// tracks if textarea is disabled
 	const [textAreaDisabled, setTextAreaDisabled] = useState<boolean>(true);
@@ -312,6 +320,14 @@ const ChatBotContainer = ({ servicesManager }) => {
 		// stop bot typing when simulating stream
 		setIsBotTyping(false);
 
+		// A reply still typing out is shown in full first: two typewriters must never share the chat.
+		const running = streamingRef.current;
+		if (running) {
+			running.message.content = running.fullText;
+			setMessages(prev => [...prev]);
+			running.finish();
+		}
+
 		// set an initial empty message to be used for streaming
 		setMessages(prevMessages => [...prevMessages, message]);
 		isBotStreamingRef.current = true
@@ -349,17 +365,14 @@ const ChatBotContainer = ({ servicesManager }) => {
 
 				setMessages((prevMessages) => {
 					const updatedMessages = [...prevMessages];
-					for (let i = updatedMessages.length - 1; i >= 0; i--) {
-						if (updatedMessages[i].sender === message.sender
-							&& typeof updatedMessages[i].content === "string") {
-							const character = streamMessage[streamIndex];
-							if (character) {
-								message.content += character;
-								updatedMessages[i] = message;
-							}
-							streamIndex++;
-							break;
+					const i = updatedMessages.lastIndexOf(message);
+					if (i >= 0) {
+						const character = streamMessage[streamIndex];
+						if (character) {
+							message.content += character;
+							updatedMessages[i] = message;
 						}
+						streamIndex++;
 					}
 					return updatedMessages;
 				});
@@ -368,7 +381,10 @@ const ChatBotContainer = ({ servicesManager }) => {
 		});
 
 		await simStreamDoneTask;
-		isBotStreamingRef.current = false;
+		// A newer reply may have taken over the chat while this one was finished early; it is still streaming.
+		if (streamingRef.current === null) {
+			isBotStreamingRef.current = false;
+		}
 	};
 
 	/**
@@ -662,8 +678,11 @@ const ChatBotContainer = ({ servicesManager }) => {
 						inputRef.current.value = "";
 					}
 					setInputLength(0);
-				} else if (mapped.length > 0) {
-					// Skip empty history so a new session doesn't wipe the user's in-flight message.
+				} else if (mapped.length > 0 || isOtherSession(activeSessionRef.current, sessionId)) {
+					// Another session of this study (e.g. Reporting's New report) shows its own
+					// history, even an empty one: the previous session's bubbles do not stay.
+					// Empty history for the first session is skipped, so it doesn't wipe the
+					// user's in-flight message.
 					setMessages(mapped);
 				}
 				setActiveSessionId(sessionId);
@@ -706,14 +725,17 @@ const ChatBotContainer = ({ servicesManager }) => {
 				const list = await ohifAssistantService.fetchSessions(clientId);
 				setSessions(list);
 
-				if (!hasPendingHistory) {
-					await ohifAssistantService.resumeLatestSessionIfNeeded(list, clientId);
-				}
+				// The one automatic start of this study's session, shared with Reporting (which starts
+				// one on load too): both used to list, find none and each create one.
+				await ohifAssistantService.ensureSession({ resumeLatest: !hasPendingHistory });
 
-				if (!ohifAssistantService.getSessionId()) {
-					const newEntry = await ohifAssistantService.createAndStartNewSession();
-					if (newEntry) {
-						setSessions(prev => [...prev, newEntry]);
+				// A session created by that start (here or by Reporting) is not in the list read above:
+				// read the list again so the switcher shows it.
+				const activeSessionId = ohifAssistantService.getSessionId();
+				if (activeSessionId && !list.some(entry => entry.sessionId === activeSessionId)) {
+					const fresh = await ohifAssistantService.fetchSessions(clientId);
+					if (Array.isArray(fresh)) {
+						setSessions(fresh);
 					}
 				}
 

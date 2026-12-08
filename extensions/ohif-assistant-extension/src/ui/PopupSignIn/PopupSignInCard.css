@@ -5,6 +5,8 @@
   gap: 8px;
   padding: 32px 16px;
   text-align: center;
+  /* The panel's own text colour: the viewer's page text is black, which is unreadable on the dark panel. */
+  color: var(--rpt-text, #f4efe6);
 }
 
 .htrn-popup-signin-title {

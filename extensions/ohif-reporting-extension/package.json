@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-reporting-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Reporting extension for the OHIF viewer: Report data, report preview, Generate and Update from a template, Prelim, Sign and export.",
   "author": "Hartren LLC",
@@ -46,7 +46,7 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.20.13",
-    "@hartren/assistant-js": "3.0.0",
+    "@hartren/assistant-js": "3.0.1",
     "@hartren/auth": "0.3.1",
     "regenerator-runtime": "^0.14.1"
   }

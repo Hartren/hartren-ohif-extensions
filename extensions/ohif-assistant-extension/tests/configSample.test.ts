@@ -34,9 +34,11 @@ function sampleKeys(text: string): string[] {
   return keys.sort();
 }
 
-/** First-column keys of the tables in the README's Configuration section. */
+/** First-column keys of the tables in the README's Configuration section (its heading may start with an icon). */
 function readmeKeys(text: string): string[] {
-  const section = text.slice(text.indexOf('## Configuration'), text.indexOf('\n## ', text.indexOf('## Configuration') + 1));
+  const start = text.search(/^## (\S+ )?Configuration$/m);
+  expect(start).toBeGreaterThan(-1);
+  const section = text.slice(start, text.indexOf('\n## ', start + 1));
   return [...section.matchAll(/^\| `([A-Za-z.]+)` \|/gm)].map(m => m[1]).sort();
 }
 

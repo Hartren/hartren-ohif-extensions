@@ -1,5 +1,5 @@
 #!/bin/sh
-# Adds the Hartren extensions and the Reporting Viewer mode to an OHIF 3.13 viewer (macOS, Linux).
+# Adds the Hartren extensions and the Reporting Viewer mode to an OHIF 3.x viewer (3.13 or newer) (macOS, Linux).
 # Usage: scripts/install.sh <path-to-ohif-viewer> [--dry-run] [--uninstall] [--link] [--force]
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

@@ -1,9 +1,10 @@
 import { PubSubService } from '@ohif/core';
+import { OrderStatus } from '../orders/OrderStatus';
 import { ReportApiClient } from '../api/ReportApiClient';
 import { ReportApiError, toFailure } from '../api/ReportApiError';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
 import type { EditorPort } from '../editor/EditorPort';
-import { isImageItem, itemKey, viewType } from '../itemGroups';
+import { isImageItem, itemKey, parseMeasurement, viewType } from '../itemGroups';
 import {
   LetterAction,
   LetterStatus,
@@ -16,8 +17,14 @@ import {
 } from '../letter';
 import { readPriorReportText } from '../priorReport';
 import type { PriorFileLike } from '../priorReport';
-import { studyLineOf } from '../studyMetadata';
-import { buildExportHtml, downloadHtml, downloadPdf, embedImages, exportFileName, printHtml } from '../template/exportHtml';
+import { studyHeaderOf, studyLineOf } from '../studyMetadata';
+import {
+  buildStructuredReportExport,
+  hasStructuredContent,
+  structuredReportCsv,
+  structuredReportJson,
+} from '../exportStructured';
+import { buildExportHtml, downloadHtml, downloadPdf, embedImages, exportFileName, printHtml, saveBlob } from '../template/exportHtml';
 import { jumpToField, requiredFieldCheck, requiredFieldMessage } from '../template/omitEmptyOptional';
 import { reportClipboardHtml, reportPlainText, writeReportToClipboard } from '../copyReport';
 import { renderPdf } from '../template/exportPdf';
@@ -29,6 +36,7 @@ import { syncTemplateFromDom } from '../template/syncFromDom';
 import { buildEditorHtml, renderKeyImages } from '../template/templateHtml';
 import type {
   ApplyOutcome,
+  EvidenceLinkChange,
   RenderFailure,
   Report,
   ReportItem,
@@ -37,6 +45,7 @@ import type {
   StaleChange,
   StaleReason,
 } from '../types';
+import { reportStudyOf } from '../findingLinks';
 import { REPORTING_EVENTS } from './events';
 import { StaleTracker } from './StaleTracker';
 import { errorLabel } from '../../utils/errorLabel';
@@ -201,6 +210,8 @@ export interface ReportingDataServiceDeps {
   revokeObjectUrl?: (url: string) => void;
   /** Delay before a change to the letter is saved on its own. Default {@link AUTOSAVE_DELAY_MS}. */
   autosaveDelayMs?: number;
+  /** The confirmed HL7 orders' exam reason changed (null: none), for the Assistant's Study context. */
+  onOrderExamReason?: (reason: string | null, reportId: string | null) => void;
 }
 
 export type InitState = 'idle' | 'loading' | 'ready' | 'error';
@@ -301,6 +312,8 @@ export default class ReportingDataService extends PubSubService {
   static EVENTS = REPORTING_EVENTS;
 
   private readonly api: ReportApiClient;
+  /** The open report's HL7 order(s). */
+  private readonly orders: OrderStatus;
   private readonly getStudyMetadata?: () => StudyMetadata | null | undefined;
   private readonly getPreferredTemplateId?: () => string | null | undefined;
   private readonly now: () => Date;
@@ -309,6 +322,8 @@ export default class ReportingDataService extends PubSubService {
 
   private session: ReportSession | null = null;
   private reportId: string | null = null;
+  /** The report's StudyID when it is a DICOM UID; otherwise null (manual links are refused). */
+  private reportStudy: string | null = null;
   /** Bumped whenever the session changes; answers that belong to an older value are dropped. */
   private epoch = 0;
 
@@ -439,6 +454,17 @@ export default class ReportingDataService extends PubSubService {
     this.createObjectUrl = deps.createObjectUrl ?? (blob => URL.createObjectURL(blob));
     this.revokeObjectUrl = deps.revokeObjectUrl ?? (url => URL.revokeObjectURL(url));
     this.autosaveDelayMs = deps.autosaveDelayMs ?? AUTOSAVE_DELAY_MS;
+    this.orders = new OrderStatus({
+      api: deps.api,
+      getReportId: () => this.reportId,
+      getStudyMetadata: deps.getStudyMetadata,
+      onExamReason: deps.onOrderExamReason,
+    });
+  }
+
+  /** The open report's HL7 order status. The panel asks it to check when a report opens. */
+  getOrders(): OrderStatus {
+    return this.orders;
   }
 
   // ---- session ----------------------------------------------------------------------------
@@ -475,6 +501,7 @@ export default class ReportingDataService extends PubSubService {
     const previousSaves = this.saveChain;
     const leftReportId = this.reportId;
     this.cancelAutosave();
+    this.cancelLinkRefresh();
     this.letterCheckNeeded = false; // the next report is read from the server when it opens
     this.letterCheckRun = null;
     this.refreshedSinceHidden = false;
@@ -498,7 +525,9 @@ export default class ReportingDataService extends PubSubService {
 
     this.session = session ? { ...session } : null;
     this.reportId = session?.reportId ?? null;
+    this.orders.reset();
     this.items = [];
+    this.reportStudy = null;
     this.templates = [];
     this.selected = undefined;
     this.templateWarning = null;
@@ -580,6 +609,7 @@ export default class ReportingDataService extends PubSubService {
         }
 
         this.items = report.items;
+        this.adoptReportStudy(report);
         this.stale.reset();
         this.dirty = new Map();
         this.userData = userData;
@@ -1572,7 +1602,14 @@ export default class ReportingDataService extends PubSubService {
       return Promise.resolve(false);
     }
     this.cancelAutosave(); // this save carries the letter
-    return this.saveLetter('Sign');
+    const signing = this.reportId;
+    return this.saveLetter('Sign').then(signed => {
+      if (signed && signing !== null && signing === this.reportId && this.isLocked()) {
+        // The orders are frozen with the signature: show "Signed with orders" now, in this view.
+        void this.orders.refreshIfShown();
+      }
+      return signed;
+    });
   }
 
   /**
@@ -2042,6 +2079,7 @@ export default class ReportingDataService extends PubSubService {
       this.upsertItem(item);
       this.markDirty(item);
       this.afterItemWrite(item);
+      this.refreshLinksAfter(item);
       if (options.fromAssistant) {
         this.broadcast(ReportingDataService.EVENTS.NEW_ITEM_FROM_ASSISTANT, { item });
       }
@@ -2051,11 +2089,15 @@ export default class ReportingDataService extends PubSubService {
 
   updateItem(
     itemID: string,
-    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string }
+    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string; links?: EvidenceLinkChange[] }
   ): Promise<ReportItem> {
     const existing = this.items.find(item => itemId(item) === String(itemID));
     return this.writeItem('write', async (session, reportId, epoch) => {
       const body: Record<string, unknown> = { ...(existing ?? {}), ...changes, itemID };
+      // The stored links are server-owned: only send link changes, never the links read back.
+      if (changes.links === undefined) {
+        delete body.links;
+      }
       if (changes.organ !== undefined) {
         body.Organ = changes.organ;
       }
@@ -2064,10 +2106,95 @@ export default class ReportingDataService extends PubSubService {
         return item;
       }
       this.upsertItem(item);
-      this.markDirty(item);
-      this.afterItemWrite(item, { alwaysData: true });
+      if (changes.links === undefined || changes.itemText !== undefined) {
+        this.markDirty(item);
+        this.afterItemWrite(item, { alwaysData: true });
+      } else {
+        // A link decision changes no text the letter is written from.
+        this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+      }
+      this.refreshLinksAfter(item);
       return item;
     });
+  }
+
+  /**
+   * Accepts or rejects a suggested link, removes a link, or links a measurement by hand.
+   * A decision sends only `{ linkId, state }`. A remove sends only `{ linkId, remove: true }`.
+   * A manual pick sends only `{ measurementItemId }`. Never send a stored link back (both ids);
+   * the server ignores that as an echo.
+   */
+  changeFindingLinks(itemID: string, links: EvidenceLinkChange[]): Promise<ReportItem> {
+    return this.updateItem(itemID, { links });
+  }
+
+  private linkRefresh: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * A measurement write can add a suggestion to a finding, and a delete marks links removed: the server does it,
+   * so read the items back once the writes settle.
+   */
+  private cancelLinkRefresh(): void {
+    if (this.linkRefresh) {
+      clearTimeout(this.linkRefresh);
+      this.linkRefresh = null;
+    }
+  }
+
+  private refreshLinksAfter(item: ReportItem | undefined): void {
+    if (!item || item.itemType !== 'Measurement' || !this.items.some(each => each.itemType === 'Finding')) {
+      return;
+    }
+    this.cancelLinkRefresh();
+    this.linkRefresh = setTimeout(() => {
+      this.linkRefresh = null;
+      this.reloadItems().catch(() => undefined);
+    }, ReportingDataService.LINK_REFRESH_MS);
+  }
+
+  static LINK_REFRESH_MS = 1500;
+
+  /** The report's StudyID when it is a DICOM UID, else null. Manual links need this and a matching row. */
+  getReportStudy(): string | null {
+    return this.reportStudy;
+  }
+
+  private adoptReportStudy(report: { studyID?: string | null } | null | undefined): void {
+    this.reportStudy = reportStudyOf(report?.studyID);
+  }
+
+  /** Drops a pending link refresh and the viewer jump. Call from onModeExit. */
+  destroy(): void {
+    this.cancelLinkRefresh();
+    this.measurementNavigator = null;
+  }
+
+  private measurementNavigator: ((sourceUid: string) => boolean) | null = null;
+
+  /** Set by the measurement sync: shows a viewer measurement by its viewer id. `null` clears it. */
+  setMeasurementNavigator(navigate: ((sourceUid: string) => boolean) | null): void {
+    this.measurementNavigator = navigate;
+  }
+
+  /** Shows a linked measurement in the viewer. False when it is not on screen any more (or the sync is off). */
+  jumpToMeasurement(measurementItemId: string): boolean {
+    const row = this.items.find(item => itemId(item) === String(measurementItemId));
+    const sourceUid = row ? parseMeasurement(String(row.itemText ?? '')).sourceUid : undefined;
+    if (!sourceUid || !this.measurementNavigator) {
+      return false;
+    }
+    try {
+      return this.measurementNavigator(sourceUid);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Findings that still have a suggested link. Sign never accepts them; the Sign dialog says so. */
+  getSuggestedLinkCount(): number {
+    return this.items
+      .filter(item => item.itemType === 'Finding')
+      .reduce((count, item) => count + (Array.isArray(item.links) ? item.links.filter(link => link?.state === 'suggested').length : 0), 0);
   }
 
   deleteItem(itemID: string): Promise<void> {
@@ -2079,6 +2206,9 @@ export default class ReportingDataService extends PubSubService {
       }
       this.items = this.items.filter(item => itemId(item) !== String(itemID));
       this.cited.delete(String(itemID));
+      // The letter stops citing it now, not at the next save.
+      this.editor?.removeSourceItem?.(String(itemID));
+      this.refreshLinksAfter(existing);
       if (existing) {
         this.markDirty(existing);
       }
@@ -2135,6 +2265,7 @@ export default class ReportingDataService extends PubSubService {
       }
     }
     this.items = report.items;
+    this.adoptReportStudy(report);
     this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
     this.refreshKeyImages();
     if (changed) {
@@ -2449,6 +2580,11 @@ export default class ReportingDataService extends PubSubService {
       // nothing is deleted here.
       if (!superseded()) {
         this.broadcast(ReportingDataService.EVENTS.REPORT_GENERATED, {});
+        // Generate can suggest finding ↔ measurement links on the server (its value went into the finding's sentence):
+        // read the items back so the chips show without a reload.
+        if (this.items.some(item => item.itemType === 'Finding') && this.items.some(item => item.itemType === 'Measurement')) {
+          this.reloadItems().catch(() => undefined);
+        }
       }
       return true;
     } catch (error) {
@@ -2500,7 +2636,7 @@ export default class ReportingDataService extends PubSubService {
 
   /**
    * The askReportExpert answer: the letter on screen is saved first, then the
-   * server's report expert reads it. A read, so it also works on a signed report.
+   * server answers it from the saved letter. A read, so it also works on a signed report.
    */
   async askReportExpert(question: string): Promise<string> {
     const session = this.requireSession();
@@ -2593,6 +2729,37 @@ export default class ReportingDataService extends PubSubService {
       return false;
     }
     return writeReportToClipboard({ text, html: reportClipboardHtml(root) });
+  }
+
+  /**
+   * Saves the structured report as a JSON or CSV file, built in the browser from the report items, the
+   * letter (as PDF, HTML and Copy export it) and the open study's header. `false` means there is nothing
+   * to export: no letter and no findings, impression, recommendations or measurements. `'not-saved'` means
+   * the user dismissed the phone Save button.
+   */
+  async exportStructured(format: 'json' | 'csv'): Promise<boolean | 'not-saved'> {
+    const letterHtml = this.editor && this.editor.hasContent() ? buildExportHtml(this.editor.getHtml()) : null;
+    // One clock reading for `exportedAt` and the file name, so they agree across a minute boundary.
+    const now = this.now();
+    const data = buildStructuredReportExport({
+      items: this.getItems(),
+      letterHtml,
+      reportId: this.reportId,
+      letterStatus: this.letterStatus,
+      letterUpdatedAt: this.letterUpdatedAt,
+      template: this.selected,
+      header: studyHeaderOf(this.getStudyMetadata?.()?.instance),
+      now,
+    });
+    if (!hasStructuredContent(data)) {
+      return false;
+    }
+    const blob =
+      format === 'json'
+        ? new Blob([structuredReportJson(data)], { type: 'application/json;charset=utf-8' })
+        : new Blob([structuredReportCsv(data)], { type: 'text/csv;charset=utf-8' });
+    const outcome = await saveBlob(blob, exportFileName(now, format));
+    return outcome === 'shared' || outcome === 'downloaded' ? true : 'not-saved';
   }
 
   // ---- recorder ---------------------------------------------------------------------------

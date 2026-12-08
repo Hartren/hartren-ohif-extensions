@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-assistant-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Assistant extension for the OHIF viewer: dictation, typed messages, audio upload and spoken replies for radiology reporting.",
   "author": "Hartren LLC",
@@ -45,7 +45,7 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.20.13",
-    "@hartren/assistant-js": "3.0.0",
+    "@hartren/assistant-js": "3.0.1",
     "@hartren/auth": "0.3.1",
     "buffer": "^6.0.3"
   },

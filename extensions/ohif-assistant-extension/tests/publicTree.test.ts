@@ -64,10 +64,16 @@ const INTERNAL_WORDS = new Set([
   'c7474e5a5515f9cf5d86290fb3fe96c2c6f340b3b945dc80c2265e82310ddca3',
   '6171984c86b2ee4a120dcaefa1d28c1cccea3a34f3456429229c553b832d20af',
   '65b56d742e79b959940776893780dc728346877dbd39cc4b464001a492c4d27d',
+  '0a8f1ca3d1c7c825ec08fed4f997bd58a92606d13c68bfaf5562ba4c1fd60968',
+  'b6646d797823fd5a44716f050ae4ba36e498a2f79fff34b3ba9dd6c19d301ae1',
+  'dd274db48c15dad0f0abeadba13f6cd4d03701c27ebe04bf8279a98c0ed9869a',
+  'db2f8cd4c9ae8784ce7b92a1bc121a8866a5ee96270fe4db88c33520b1874d8e',
   ...privateWords(),
 ]);
 /** The repository's own folder name, kept out of the word scan (it is not an internal name). */
 const REPO_NAME = 'hartren-ohif-extensions';
+/** Public website pages the code links to, kept out of the word scan: users see these addresses in the browser. */
+const PUBLIC_PAGES = ['www.hartren.com/user/reportcreator'];
 
 const HOSTS_AND_SECRETS = [
   /azurewebsites\.net|azurefd\.net|blob\.core\.windows\.net|vault\.azure\.net|documents\.azure\.com/,
@@ -87,12 +93,11 @@ const DOC_CLAIMS = [
 
 /** The words of a line (lower-cased), and runs of two and three words joined with "-". */
 function candidates(line: string): string[] {
-  const words =
-    line
-      .toLowerCase()
-      .split(REPO_NAME)
-      .join(' ')
-      .match(/[a-z0-9]+/g) ?? [];
+  const allowed = [REPO_NAME, ...PUBLIC_PAGES].reduce(
+    (text, name) => text.split(name).join(' '),
+    line.toLowerCase()
+  );
+  const words = allowed.match(/[a-z0-9]+/g) ?? [];
   const out: string[] = [];
   words.forEach((w, i) => {
     out.push(w);

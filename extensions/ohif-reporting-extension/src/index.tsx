@@ -12,11 +12,19 @@ import { reportingDataServiceRegistration } from './reporting/registration';
 import { installTemplateHint } from './reporting/template/templateHint';
 import { startMeasurementSync } from './reporting/measurementSync';
 import { installPopupSignIn } from '../../ohif-assistant-extension/src/utils/popupSignIn';
+import { accessTokenFor, createReportApiClient } from './reporting/registration';
+import { ReportApiError } from './reporting/api/ReportApiError';
+import { createOrderLookup } from './reporting/orders/orderLookup';
+import type { OrderLookup } from './reporting/orders/orderLookup';
+import { withOrderBadge } from './reporting/orders/OrderBadgeColumn';
+import { runAccessionLaunch } from './reporting/orders/accessionLaunch';
 
 // Mode-scoped cleanups, so leaving the viewer unsubscribes everything it subscribed on entry.
 let unbindReporting: (() => void) | null = null;
 let unsubscribeToolbarRefresh: (() => void) | null = null;
 let stopMeasurementSync: (() => void) | null = null;
+// One order lookup for the study list, made when the extension registers.
+let orderLookup: OrderLookup | null = null;
 
 /**
  * The Reporting extension: the Reporting column and the assistant's pointer (components for the Assistant
@@ -42,6 +50,20 @@ export default {
     servicesManager.registerService(reportingDataServiceRegistration);
     // Read `template=<uid>` now, before anything tidies the address, and on every hashchange.
     installTemplateHint();
+
+    // Orders: the study list badge, and a launch by accession (`#accession=`), both through POST /api/orders/query.
+    const api = createReportApiClient(servicesManager);
+    orderLookup = createOrderLookup({ query: accessions => api.queryOrders({ accessions }) });
+    void runAccessionLaunch({
+      win: window,
+      resolve: accession => api.queryOrders({ accessions: [accession], includeImages: true }),
+      hasToken: async () => Boolean(await accessTokenFor(servicesManager)()),
+      notify: message =>
+        servicesManager.services.uiNotificationService?.show?.({ title: 'Open case', message, type: 'warning', duration: 8000 }),
+      isSignInNeeded: error => error instanceof ReportApiError && error.status === 401,
+    }).catch(() => {
+      // never blocks the viewer
+    });
 
     // The svg has no intrinsic size and no fill (so it paints black): give it the toolbar icon
     // size (28px) and `currentColor` so it follows the button's text colour like other icons.
@@ -79,6 +101,20 @@ export default {
 
   getToolbarModule,
 
+  /**
+   * The study list's Accession cell gets the order badge. No badge when HL7 is off or the lookup fails.
+   * Depends on preRegistration having run first: it creates `orderLookup`. OHIF calls preRegistration for every
+   * extension before it reads modules, so this holds; if that order ever changes, the badge is simply absent.
+   */
+  getCustomizationModule: () => [
+    {
+      name: 'global',
+      value: orderLookup
+        ? { 'workList.columns': { $apply: (columns: unknown) => withOrderBadge(columns, orderLookup as OrderLookup) } }
+        : {},
+    },
+  ],
+
   getCommandsModule: ({ servicesManager }) => ({
     definitions: commandsModule({ servicesManager }),
   }),
@@ -92,7 +128,7 @@ export default {
     unbindReporting?.();
     unbindReporting = ohifAssistantService ? bindReporting(servicesManager) : null;
 
-    // Tracked viewer measurements → Report data Measurements, behind `reporting.measurementSync`.
+    // Tracked viewer measurements → Report data Measurements, on unless `reporting.measurementSync` is `false`.
     stopMeasurementSync?.();
     stopMeasurementSync = startMeasurementSync(servicesManager);
 
@@ -115,12 +151,13 @@ export default {
     assistantWidget.registerCommands(ohifAssistantService.guardCommandsForStudyOnScreen?.(commands) ?? commands);
   },
 
-  onModeExit() {
+  onModeExit({ servicesManager }) {
     unbindReporting?.();
     unbindReporting = null;
     stopMeasurementSync?.();
     stopMeasurementSync = null;
     unsubscribeToolbarRefresh?.();
     unsubscribeToolbarRefresh = null;
+    servicesManager?.services?.reportingDataService?.destroy?.();
   },
 };

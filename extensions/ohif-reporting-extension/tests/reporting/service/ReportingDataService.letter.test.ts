@@ -458,6 +458,28 @@ describe('ReportingDataService: the letter', () => {
       expect(api.saveLetter).not.toHaveBeenCalled();
     });
 
+    it('asks for the report\'s orders again after signing, so the panel says so in the same view', async () => {
+      const first = { status: 'matched', source: 'accession', frozen: false, canConfirm: false, examReason: null, orders: [] };
+      const matchOrders = jest
+        .fn()
+        .mockResolvedValueOnce(first)
+        .mockResolvedValueOnce({ ...first, frozen: true });
+      const { service } = await generated({ api: makeApi({ matchOrders }) });
+      await service.getOrders().check();
+      expect(service.getOrders().getState()).toMatchObject({ kind: 'ready', match: { frozen: false } });
+
+      await expect(service.sign()).resolves.toBe(true);
+      expect(matchOrders).toHaveBeenCalledTimes(2);
+      expect(service.getOrders().getState()).toMatchObject({ kind: 'ready', match: { frozen: true } });
+    });
+
+    it('does not ask for orders after signing when the panel has nothing to show', async () => {
+      const matchOrders = jest.fn();
+      const { service } = await generated({ api: makeApi({ matchOrders }) });
+      await expect(service.sign()).resolves.toBe(true);
+      expect(matchOrders).not.toHaveBeenCalled();
+    });
+
     it('signs a current letter, shows the signed text from the server, and locks', async () => {
       const { service, api, editor } = await generated();
       const events = recordEvents(service, [EVENTS.LETTER_CHANGED]);
@@ -1121,5 +1143,39 @@ describe('ReportingDataService: Copy report', () => {
     expect((downloadHtml as jest.Mock).mock.calls[1][0]).toBe(before[0]);
     expect((printHtml as jest.Mock).mock.calls[1][0]).toBe(before[1]);
     expect(editor.getHtml()).toBe(LETTER);
+  });
+});
+
+describe('Generate and finding links', () => {
+  const measurement = { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"22.5","unit":"mm"}' };
+  const suggested = [{ linkId: 'L1', measurementItemId: 'M1', state: 'suggested', method: 'generate' }];
+
+  it('reads the items back after Generate, so a link the server suggested shows without a reload', async () => {
+    let call = 0;
+    const api = makeApi({
+      getReport: jest.fn(async () => {
+        call += 1;
+        const items: any[] = [...fixtureItems.map(item => ({ ...item })), { ...measurement }];
+        if (call > 1) {
+          items[0] = { ...items[0], links: suggested };
+        }
+        return { reportID: 'r1', items };
+      }),
+    });
+    const { service } = await ready({ api });
+    expect(api.getReport).toHaveBeenCalledTimes(1);
+
+    await expect(service.updateReport()).resolves.toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(api.getReport).toHaveBeenCalledTimes(2);
+    expect(service.getItems().find(item => item.itemID === 'F1')?.links).toEqual(suggested);
+  });
+
+  it('does not read the items back when there is no measurement to link', async () => {
+    const { service, api } = await ready();
+    await service.updateReport();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(api.getReport).toHaveBeenCalledTimes(1);
   });
 });

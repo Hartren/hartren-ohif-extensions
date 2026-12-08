@@ -67,3 +67,45 @@ export function studyLineOf(instance: unknown): string {
   const date = formatStudyDate(readPath(instance, 'StudyDate') || '');
   return [name, id, date].filter(Boolean).join(' · ');
 }
+
+/** The open study's header as separate fields, for the CSV and JSON export. A field the study does not carry is null. */
+export interface StudyHeaderFields {
+  patientName: string | null;
+  patientId: string | null;
+  studyDate: string | null;
+  accessionNumber: string | null;
+  studyDescription: string | null;
+  modality: string | null;
+}
+
+const textOf = (value: unknown): string | null => {
+  const raw = Array.isArray(value) ? value.find(part => typeof part === 'string') : value;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+};
+
+/** The same patient name, id and date as the study line, plus accession number, study description and modality. */
+export function studyHeaderOf(instance: unknown): StudyHeaderFields {
+  const empty: StudyHeaderFields = {
+    patientName: null,
+    patientId: null,
+    studyDate: null,
+    accessionNumber: null,
+    studyDescription: null,
+    modality: null,
+  };
+  if (!instance || typeof instance !== 'object') {
+    return empty;
+  }
+  const record = instance as Record<string, unknown>;
+  const name = formatPersonName(readPath(instance, 'PatientName') || readPath(instance, 'PatientName.Alphabetic') || '');
+  const id = (readPath(instance, 'PatientID') || '').trim();
+  const date = formatStudyDate(readPath(instance, 'StudyDate') || '');
+  return {
+    patientName: name || null,
+    patientId: id || null,
+    studyDate: date || null,
+    accessionNumber: textOf(record.AccessionNumber),
+    studyDescription: textOf(record.StudyDescription),
+    modality: textOf(record.Modality),
+  };
+}
