@@ -4,6 +4,38 @@
  * returned by `ProcessTemplateByData`.
  */
 
+/** A finding's link to a synced measurement, as the server stores it. */
+export interface EvidenceLink {
+  linkId: string;
+  measurementItemId?: string | null;
+  kind?: string;
+  /** `suggested`, `linked` or `rejected`. */
+  state: 'suggested' | 'linked' | 'rejected' | string;
+  /** `label`, `value` or `manual`. */
+  method?: string;
+  confidence?: string;
+  imageRef?: {
+    studyUid?: string | null;
+    seriesUid?: string | null;
+    sopUid?: string | null;
+    frame?: number | null;
+    trackingId?: string | null;
+    trackingUid?: string | null;
+  } | null;
+  keyImageItemId?: string | null;
+  snapshot?: { label?: string | null; value?: string | null; unit?: string | null; location?: string | null } | null;
+  edited?: boolean;
+  measurementRemoved?: boolean;
+  measurementChanged?: boolean;
+  decidedBy?: string;
+}
+
+/** One change to a finding's links in a PATCH: accept or reject a link, remove it, or link a measurement by hand. */
+export type EvidenceLinkChange =
+  | { linkId: string; state: 'linked' | 'rejected' }
+  | { linkId: string; remove: true }
+  | { measurementItemId: string };
+
 export interface ReportItem {
   itemID: string;
   /** `Finding`, `Impression`, `Recommendation`, `Technique`, `ClinicalInfo`, `Image`, ... */
@@ -15,6 +47,8 @@ export interface ReportItem {
    * Already a field on the Hartren API's report image. Never a DICOM UID.
    */
   imageId?: string;
+  /** Findings only. */
+  links?: EvidenceLink[] | null;
   [extra: string]: unknown;
 }
 
@@ -69,6 +103,8 @@ export interface ReportSession {
 
 export interface Report {
   reportID?: string;
+  /** The report's DICOM Study Instance UID when the server has one. */
+  studyID?: string | null;
   items: ReportItem[];
   /** The template the saved letter was written in. */
   templateId?: string;

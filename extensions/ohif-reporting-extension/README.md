@@ -78,9 +78,13 @@ Reporting reads these `window.config` keys. Every one is optional; the [reposito
 | --- | --- | --- |
 | `hartren` | `{ apiUrl, clientId, authorizeUrl }` for **Sign in with Hartren** | `apiUrl` `'https://api.hartren.com/api'`, `clientId` `'hartren-ohif'` |
 | `hartrenApiUrl` | API for reports, sessions and chat | `hartren.apiUrl`, then `'https://api.hartren.com/api'` |
-| `reporting.measurementSync` | `true` keeps Report data's measurements in step with the viewer's tracked measurements | `false` |
+| `reporting.measurementSync` | Keeps Report data's measurements in step with the viewer's tracked measurements, so findings can link to them; `false` turns it off | `true` |
 | `ohifBaseUrl` | Advanced: a different address for the report API only | `hartrenApiUrl` |
 | `hartrenAuthHostOrigins` | Advanced: only when another page frames the viewer, the origins that may post `hartren:viewer-hidden`, `hartren:viewer-shown` and `hartren:viewer-account-changed` | `[]` |
+
+## Release notes
+
+**Measurement sync is on by default.** `reporting.measurementSync` is now on unless you set it to `false`. To opt out, set `reporting: { measurementSync: false }` in the viewer config (see the [repository README](../../README.md#release-notes)).
 
 ## How the report works
 
@@ -115,6 +119,9 @@ Things to know when changing it:
 - **Drafted text is sanitised** before it enters the document (no scripts, handlers, forms, ids or classes). The editor lives in the viewer's own page, not in an iframe.
 - **Findings that fit no AI field** are listed under the template's **Other** field (and in a notice when the template has none), so they do not silently drop out of the report.
 - **Undo and redo** use the editor's own history, because the browser's cannot follow changes the app makes.
+- **Findings link to measurements.** With the measurement sync on, the server links a finding to the synced measurement it names (a set label) and suggests one whose size matches; each finding in Report data shows its links as chips. A linked chip shows the measurement in the viewer, a suggestion can be accepted or rejected, and an unlinked finding can be linked by hand. Measurements of a prior study are never linked. Sign does not accept suggestions; the Sign dialog says how many are still open. The image identity (study, series and instance UIDs, frame, points) is stored hidden in the measurement row and is never shown. It is not sent to the model with a server that excludes these keys from prompts.
+- **A field remembers its sources.** Generate writes the ids of the items a field was written from into `data-source-items` on that field. It is editor-only: HTML, PDF, print and copy strip it, and deleting an item takes its id out at once.
+- **CSV and JSON export.** The Download menu builds both in the browser (`src/reporting/exportStructured.ts`) from the report items, the letter and the open study's header, and saves them like the PDF and HTML. No extra API call. JSON keeps raw values; CSV is RFC 4180 with a UTF-8 byte-order mark, and a text cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading `'` so a spreadsheet does not run it as a formula.
 
 ### Assistant commands
 
@@ -127,7 +134,7 @@ Registered once on the Assistant client: `recordFinding`, `recordReportItem`, `g
 **Voice edits of the generated report**:
 
 - `recordReportInstruction` (`{ instructions }`) stores what the radiologist wants Generate to do with report text no item holds ("make the impression shorter", "always bold the organ names") as one `ReportInstruction` item, listed under **Report instructions** in Report data. It stays saved and every Generate follows it; nothing is deleted after a Generate. Older `Instruction` and `ContentInstruction` items show in the same group and never print. No open report or a signed report records nothing.
-- `askReportExpert` (`{ question }`) saves the report on screen, then `POST /StructuredReport/AskReportExpert` returns the report expert's short answer, which the Assistant gives back. It reads only the report text and changes nothing, so it also works on a signed report. In Silent mode it answers that the tool works only in normal or minimal mode.
+- `askReportExpert` (`{ question }`) saves the report on screen, then `POST /StructuredReport/AskReportExpert` returns a short answer about the report, which the Assistant gives back. It reads only the report text and changes nothing, so it also works on a signed report. In Silent mode it answers that the tool works only in normal or minimal mode.
 - After each successful Generate the viewer posts `{ session, kind: "reportGenerated" }` to `/Assistant/StudyContext`, so the Assistant knows a report exists. The server adds a fixed line; no report text is sent.
 - **Auto-generate** (on by default) and **Warn before overwriting hand edits** (on by default) are checkboxes under the report preview, saved in this browser (`hartren.reporting.autoGenerate`, `hartren.reporting.warnHandEdits`, the same keys as the standalone report editor). With Auto-generate on, an Assistant turn that ran tools and itself changed Report data (the data revision differs between the turn's start, a typed send or a spoken line, and its end) is followed by one Update report. Not after a failed turn, a turn of another study or session, a question only (even when the report was already out of date from earlier edits), on a signed report or while generating.
 - The "Generate may overwrite edits" warning has **Do not show this again**, checked by default. Confirming with it ticked turns the warning off; the preview option brings it back. An Assistant regenerate over hand edits shows the same warning while it is on.
@@ -215,3 +222,11 @@ Imports resolve from the viewer's `node_modules` (see the [repository README](..
 | Package | Version used by the viewer |
 | --- | --- |
 | `@hartren/ohif-assistant-extension` | Required at runtime |
+
+## HL7 orders
+
+When the signed-in user's tenant receives HL7 orders, three things use the orders API:
+
+- **Order status card.** At the top of the Reporting panel, above Template, on both views: the matched order, or a choice when one accession has several orders.
+- **Study list badge.** The Accession cell shows `Ordered`, `Signed`, `Result sent` or `Result failed` for a study with an order. All the accessions on the page are looked up in one request (`POST /api/orders/query`, accessions in the body). No badge when orders are off or the lookup fails.
+- **Launch by accession.** `<viewer>/<mode>/<data-source>#accession=<value>` opens the study the order points to. The value is read from the fragment only, removed from the address at once, and resolved with the signed-in user's token. A Study Instance UID in the same address wins. If the case can't be opened, the viewer says so and stays on the study list.

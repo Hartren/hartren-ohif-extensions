@@ -126,7 +126,8 @@ function stripActiveAttributes(element: Element): void {
     // Browsers ignore spaces and control characters inside a scheme ("java\tscript:").
     const url = Array.from(value).filter((ch) => ch.charCodeAt(0) > 0x20 && ch.charCodeAt(0) !== 0x7f).join("");
     const script = /expression\(|javascript:/i.test(url);
-    if (key.startsWith("on") || key === "srcdoc" || (key === "style" && script) || (URL_ATTRIBUTES.includes(key) && UNSAFE_URL.test(url))) {
+    // data-source-items: which report items a field came from (editor only, never in a copy).
+    if (key.startsWith("on") || key === "srcdoc" || key === "data-source-items" || (key === "style" && script) || (URL_ATTRIBUTES.includes(key) && UNSAFE_URL.test(url))) {
       element.removeAttribute(name);
     }
   });

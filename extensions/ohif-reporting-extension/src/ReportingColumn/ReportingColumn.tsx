@@ -28,6 +28,7 @@ import ReportContent from '../reporting/ui/ReportContent';
 import ConfirmDialog from '../reporting/ui/ConfirmDialog';
 import TemplateDropdown from '../reporting/ui/TemplateDropdown';
 import { formatLetterTime } from '../reporting/ui/ReportView';
+import OrderStatusCard from '../reporting/orders/OrderStatusCard';
 import '../reporting/ui/reporting.css';
 import './ReportingColumn.css';
 import { REPORT_PREVIEW_LABEL } from '../reporting/ui/labels';
@@ -47,14 +48,17 @@ export const DONT_SHOW_AGAIN_LABEL = 'Do not show this again';
 type Dialog = 'generate' | 'prelim' | 'sign' | 'newReport' | null;
 
 /**
- * The Download menu: a PDF file, an HTML file, the browser's print dialog, or Copy. Each item has
- * its icon, and Copy is called Copy, as in the standalone report editor's menu.
+ * The Download menu: a PDF file, an HTML file, the browser's print dialog, Copy, or the structured report
+ * as a JSON or CSV file. Each item has its icon, and Copy is called Copy, as in the standalone report
+ * editor's menu.
  */
 export const DOWNLOADS = [
   { kind: 'pdf', label: 'PDF', Icon: FileDownIcon },
   { kind: 'html', label: 'HTML', Icon: FileDownIcon },
   { kind: 'print', label: 'Print', Icon: PrinterIcon },
   { kind: 'copy', label: 'Copy', Icon: CopyIcon },
+  { kind: 'json', label: 'JSON', Icon: FileDownIcon },
+  { kind: 'csv', label: 'CSV', Icon: FileDownIcon },
 ] as const;
 
 export type DownloadKind = (typeof DOWNLOADS)[number]['kind'];
@@ -74,6 +78,19 @@ export function DownloadMenu({ onPick }: { onPick: (kind: DownloadKind) => void 
 }
 
 const STATUS_LABEL = { draft: 'Draft', preliminary: 'Preliminary', signed: 'Signed' } as const;
+
+/** Sign never turns a suggested finding link into a link: say so when some are still open. */
+export function SuggestedLinksNotice({ count }: { count: number }) {
+  if (!count) {
+    return null;
+  }
+  return (
+    <p className="rr-sign-links-note" role="note">
+      {count === 1 ? '1 suggested measurement link is' : `${count} suggested measurement links are`} not confirmed. Signing keeps
+      {count === 1 ? ' it' : ' them'} as suggestions; only confirmed links go with the signed report.
+    </p>
+  );
+}
 
 /**
  * The required fields still empty, in the Prelim and Sign dialogs. Each name closes the dialog
@@ -605,6 +622,9 @@ export default function ReportingColumn({ servicesManager }) {
             </div>
           </header>
 
+          {/* The order card sits above Template, so it shows on both views. */}
+          {sessionId && <OrderStatusCard service={reportingDataService} />}
+
           {/* The template is chosen here, above both views, before anything is generated. */}
           {sessionId && (
             <div className="rpt-template">
@@ -872,6 +892,7 @@ export default function ReportingColumn({ servicesManager }) {
                 <>
                   <p>This stores the report as signed, with your name and the time from the server, and locks further edits.</p>
                   <p>It is not a cryptographic signature, and it cannot be undone.</p>
+                  <SuggestedLinksNotice count={reportingDataService.getSuggestedLinkCount?.() ?? 0} />
                   <RequiredFieldsNotice check={required} action="sign" onJump={jumpToRequiredField} />
                 </>
               }

@@ -26,6 +26,7 @@ function makeServices() {
     fetchSessions: jest.fn(async () => []),
     resumeLatestSessionIfNeeded: jest.fn(async () => undefined),
     createAndStartNewSession: jest.fn(async () => null),
+    ensureSession: jest.fn(async () => true),
     selectSession: jest.fn(async () => undefined),
   };
   const assistantStateService = {

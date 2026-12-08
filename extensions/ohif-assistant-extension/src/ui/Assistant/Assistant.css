@@ -53,7 +53,6 @@
 /* ---- One Assistant widget. The shared look is AssistantWidget/assistantWidget.css. ---- */
 #floating-assistant .htrn-aw-dock { gap: 8px; }
 #floating-assistant .htrn-aw-dock .assistant-toggle-button { cursor: pointer; }
-#floating-assistant .htrn-aw-nudge { position: absolute; right: 0; bottom: calc(100% + 10px); width: 280px; }
 
 /* The mic is the main control: bigger than the speaker, gold, always readable. */
 #floating-assistant .htrn-aw-dock .htrn-mic-pill { height: 40px; padding: 0 14px 0 12px; font-size: 13px; border-width: 2px; border-color: #C4A574; color: #C4A574; }

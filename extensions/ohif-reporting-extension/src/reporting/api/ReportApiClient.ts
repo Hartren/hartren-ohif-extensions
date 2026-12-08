@@ -4,8 +4,13 @@ import { priorReportErrorFor } from '../priorReport';
 import type { ExtractedText } from '../priorReport';
 import type { GenerateReportResult, Report, ReportItem, ReportTemplate } from '../types';
 import type { TemplateDefaults } from '../template/templateOwner';
+import { parseOrderMatch } from '../orders/orderMatch';
+import type { OrderKey, OrderMatch } from '../orders/orderMatch';
+import { parseOrderQuery, parseOrderSettings } from '../orders/orderQuery';
+import type { OrderQueryResult, OrderSettings } from '../orders/orderQuery';
 import { ReportApiError } from './ReportApiError';
 import { isSavedTemplateResponse, savedTemplateOwner, templateRequestId } from '../template/templateOwner';
+import { isStudyContextType } from '../itemGroups';
 
 export interface ReportApiClientOptions {
   /** Base URL of the API, e.g. `https://host/api`. Read on every call so a config change is picked up. */
@@ -194,7 +199,7 @@ export class ReportApiClient {
     );
   }
 
-  /** The report expert's answer about the saved letter. Allowed after Sign. */
+  /** The server's answer to a question about the saved letter. Allowed after Sign. */
   async askReportExpert(session: string, reportId: string, question: string): Promise<string> {
     const response = await this.send(
       `/StructuredReport/AskReportExpert?${query({ session, structuredReportId: reportId })}`,
@@ -203,7 +208,7 @@ export class ReportApiClient {
     const data = await this.readJson(response);
     const answer = data?.answer ?? data?.Answer;
     if (typeof answer !== 'string') {
-      throw this.unexpected('The report expert did not answer.');
+      throw this.unexpected('No answer came back for the question about the report.');
     }
     return answer;
   }
@@ -276,6 +281,57 @@ export class ReportApiClient {
     await this.send(`/StructuredReportRecorder/StopRecording/?${query({ session, structuredReportId: reportId })}`, {
       method: 'GET',
     });
+  }
+
+  // ---- HL7 orders (/api/orders) -------------------------------------------------------------
+  // The tenant and the user come from the token. Identifiers go in the body, never the URL. Never cached.
+
+  /** The report's order(s), matched from the study's Study Instance UID and accession. */
+  async matchOrders(request: { reportId: string; studyInstanceUid: string | null; accessionNumber: string | null }): Promise<OrderMatch> {
+    const response = await this.send('/orders/match', {
+      method: 'POST',
+      cache: 'no-store',
+      body: JSON.stringify(request),
+    });
+    return this.toOrderMatch(await this.readJson(response));
+  }
+
+  /** Records which orders this report answers. 409: the orders changed, or the report is signed. */
+  async confirmOrders(request: { reportId: string; orderKeys: OrderKey[] }): Promise<OrderMatch> {
+    const response = await this.send('/orders/links', {
+      method: 'PUT',
+      cache: 'no-store',
+      body: JSON.stringify(request),
+    });
+    return this.toOrderMatch(await this.readJson(response));
+  }
+
+  /**
+   * Whether HL7 orders are on for the signed-in user's tenant: `GET /api/orders/settings`, the existing tenant orders
+   * settings read. Settings only, no order rows.
+   */
+  async orderSettings(): Promise<OrderSettings> {
+    const response = await this.send('/orders/settings', { method: 'GET', cache: 'no-store' });
+    const result = parseOrderSettings(await this.readJson(response));
+    if (!result) {
+      throw this.unexpected('The orders settings have an unexpected format.');
+    }
+    return result;
+  }
+
+  /** The tenant's orders for these accessions (at most 100), with image availability when asked. */
+  async queryOrders(request: { accessions: string[]; includeImages?: boolean }, signal?: AbortSignal): Promise<OrderQueryResult> {
+    const response = await this.send('/orders/query', {
+      method: 'POST',
+      cache: 'no-store',
+      body: JSON.stringify({ accessions: request.accessions, includeImages: request.includeImages === true, sinceDays: 90 }),
+      signal,
+    });
+    const result = parseOrderQuery(await this.readJson(response));
+    if (!result) {
+      throw this.unexpected('The orders list has an unexpected format.');
+    }
+    return result;
   }
 
   // ---- plumbing -----------------------------------------------------------------------------
@@ -357,6 +413,14 @@ export class ReportApiClient {
     return defaults;
   }
 
+  private toOrderMatch(raw: unknown): OrderMatch {
+    const match = parseOrderMatch(raw);
+    if (!match) {
+      throw this.unexpected('The order status has an unexpected format.');
+    }
+    return match;
+  }
+
   private toItem(raw: any): ReportItem {
     const item = camelizeKeys<ReportItem>(raw);
     if (!item || typeof item !== 'object' || !item.itemID) {
@@ -367,7 +431,8 @@ export class ReportApiClient {
 
   private toReport(raw: any): Report {
     const report = camelizeKeys<Report>(raw) ?? ({} as Report);
-    report.items = Array.isArray(report.items) ? report.items : [];
+    // The saved study context is for the server only: never part of the items the view works with.
+    report.items = (Array.isArray(report.items) ? report.items : []).filter(item => !isStudyContextType(item?.itemType));
     return report;
   }
 }

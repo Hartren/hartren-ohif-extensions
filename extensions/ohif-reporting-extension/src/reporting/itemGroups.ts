@@ -48,6 +48,18 @@ export function viewType(type: string | undefined | null): string {
   return isReportInstructionType(value) ? REPORT_INSTRUCTION_TYPE : value;
 }
 
+/**
+ * The server saves the study context (age, sex, birth date, study date, indication...) in the report's data as one item
+ * of this type, for use on the server. It is not dictated data: the view never lists it, nothing here counts it or sends it
+ * to the Assistant, and Generate never reads it.
+ */
+export const STUDY_CONTEXT_TYPE = 'StudyContext';
+
+/** True for the saved study context item. */
+export function isStudyContextType(type: string | undefined | null): boolean {
+  return String(type ?? '').trim().toLowerCase() === 'studycontext';
+}
+
 /** Inputs to the draft. They have their own controls in the view and do not print on their own. */
 export const DRAFT_GROUPS: ItemGroupDefinition[] = [
   { type: REPORT_INSTRUCTION_TYPE, label: 'Report instructions', addLabel: 'Add instruction', placeholder: 'Add an instruction' },
@@ -128,6 +140,21 @@ export interface MeasurementSource {
    * `formatMeasurement` no longer stores it.
    */
   unlinked?: boolean;
+  /**
+   * Image identity. Hidden like `sourceUid`: never shown, never in readable text, and removed from model prompts
+   * by the server. The server keeps them when a write leaves them out; `null` clears one.
+   */
+  studyUid?: string | null;
+  seriesUid?: string | null;
+  sopUid?: string | null;
+  /** 1-based frame of a multi-frame image. */
+  frame?: number | null;
+  trackingId?: string | null;
+  trackingUid?: string | null;
+  /** The radiologist named it (a label, not the tool's default name). */
+  labelSet?: boolean | null;
+  /** The annotation's points in patient space (mm), rounded. */
+  coordinates?: number[][] | null;
 }
 
 export interface Measurement extends MeasurementSource {
@@ -148,6 +175,33 @@ export const SERIES_DESCRIPTION_MAX = 64;
 export const LOCATION_MAX = 80;
 
 const SOURCE_TEXT_KEYS = ['sourceUid', 'type', 'modality', 'seriesDescription', 'bodyPart', 'laterality', 'series', 'instance'] as const;
+
+/** Image identity keys, stored after the readable keys. A synced row writes every one, `null` when unknown. */
+export const IDENTITY_KEYS = ['studyUid', 'seriesUid', 'sopUid', 'frame', 'trackingId', 'trackingUid', 'labelSet', 'coordinates'] as const;
+
+function identityValue(key: (typeof IDENTITY_KEYS)[number], raw: unknown): unknown {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  switch (key) {
+    case 'frame': {
+      const n = Number(raw);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    }
+    case 'labelSet':
+      return raw === true;
+    case 'coordinates':
+      return Array.isArray(raw) &&
+        raw.length > 0 &&
+        raw.every(p => Array.isArray(p) && p.every(v => typeof v === 'number' && Number.isFinite(v)))
+        ? raw
+        : null;
+    default: {
+      const text = String(raw).trim();
+      return text === '' ? null : text;
+    }
+  }
+}
 
 /**
  * Measurements are stored as JSON in the item text. A plain string (written by an older client or
@@ -176,6 +230,11 @@ export function parseMeasurement(text: string): Measurement {
       if (parsed.unlinked === true) {
         measurement.unlinked = true;
       }
+      for (const key of IDENTITY_KEYS) {
+        if (key in parsed) {
+          (measurement as any)[key] = identityValue(key, parsed[key]);
+        }
+      }
       return measurement;
     }
   } catch {
@@ -202,6 +261,12 @@ export function formatMeasurement(measurement: Measurement): string | null {
   const location = capLocation(measurement.location?.trim() || measurementLocationText(measurement));
   if (location) {
     stored.location = location;
+  }
+  // Identity keys: all of them for a synced row (null when unknown), otherwise only the ones it has.
+  for (const key of IDENTITY_KEYS) {
+    if (stored.sourceUid !== undefined || measurement[key] !== undefined) {
+      stored[key] = identityValue(key, measurement[key]);
+    }
   }
   // Never write unlinked: a hand edit must not unlink the row from the viewer.
   return JSON.stringify(stored);

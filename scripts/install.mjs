@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Adds the Hartren Assistant and Reporting extensions and the Reporting Viewer mode to an OHIF 3.13
- * viewer checkout, on macOS, Linux and Windows. It does what the README's manual install does:
+ * Adds the Hartren Assistant and Reporting extensions and the Reporting Viewer mode to an OHIF 3.x
+ * viewer checkout (3.13 or newer), on macOS, Linux and Windows. It does what the README's manual install does:
  *
  *   1. puts this repository in the viewer root as `hartren-ohif-extensions/` (a copy, or a link with --link)
  *   2. adds the two extensions and the mode to `platform/app/pluginConfig.json`
@@ -29,7 +29,19 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 export const FOLDER = 'hartren-ohif-extensions';
+/** The oldest OHIF this installs on without --force. Any newer 3.x is accepted; 4.0 and up are not. */
 export const SUPPORTED_OHIF = '3.13';
+const SUPPORTED_RANGE = `${SUPPORTED_OHIF} or a newer 3.x`;
+
+/** True for OHIF 3.13 up to, not including, 4.0. An unreadable version is not supported. */
+export function isSupportedOhif(version) {
+  const match = /^(\d+)\.(\d+)/.exec(String(version ?? ''));
+  if (!match) return false;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  const [minMajor, minMinor] = SUPPORTED_OHIF.split('.').map(Number);
+  return major === minMajor && minor >= minMinor;
+}
+
 /** Written in the viewer root: what this installer added, so --uninstall removes only that. */
 export const STATE_FILE = '.hartren-install.json';
 /** The lines this installer adds to the viewer's .gitignore: the folder, and the state file. */
@@ -47,7 +59,7 @@ export const WORKSPACE_GLOBS = [`${FOLDER}/extensions/*`, `${FOLDER}/modes/*`];
 /** What a copy leaves out. */
 const SKIPPED = new Set(['.git', 'node_modules', 'dist', '.cache', '.DS_Store']);
 
-const USAGE = `Adds the Hartren Assistant, Reporting and Reporting Viewer to an OHIF ${SUPPORTED_OHIF} viewer.
+const USAGE = `Adds the Hartren Assistant, Reporting and Reporting Viewer to an OHIF ${SUPPORTED_RANGE} viewer.
 
 Usage: node scripts/install.mjs <path-to-ohif-viewer> [options]
 
@@ -56,8 +68,8 @@ Options:
   --uninstall  Take back what an earlier run added.
   --link       Link this folder into the viewer instead of copying it (a junction on Windows),
                so changes here show in the viewer. Keep this folder where it is while it is linked.
-  --force      Run on an OHIF version other than ${SUPPORTED_OHIF}, and replace or delete a copy
-               that has local edits.
+  --force      Run on an OHIF version older than ${SUPPORTED_OHIF} or 4.0 and up, and replace or
+               delete a copy that has local edits.
   --help       Show this text.`;
 
 export class InstallError extends Error {}
@@ -610,10 +622,9 @@ export function checkViewer(viewer, { force = false } = {}) {
     throw new InstallError(`${viewer} is not an OHIF viewer checkout: platform/app/pluginConfig.json was not found.`);
   }
   const version = ohifVersion(viewer);
-  const [major, minor] = version.split('.');
-  if (`${major}.${minor}` !== SUPPORTED_OHIF && !force) {
+  if (!isSupportedOhif(version) && !force) {
     throw new InstallError(
-      `This viewer is OHIF ${version || 'of an unknown version'}. These packages are for OHIF ${SUPPORTED_OHIF}. Use --force to install anyway.`
+      `This viewer is OHIF ${version || 'of an unknown version'}. These packages are for OHIF ${SUPPORTED_RANGE} (not 4.0 or later). Use --force to install anyway.`
     );
   }
   return version;
@@ -680,7 +691,7 @@ export function main(argv = process.argv.slice(2), { log = console.log, repo = p
   const viewer = path.resolve(positionals[0]);
   try {
     if (Number(process.versions.node.split('.')[0]) < 24) {
-      log(`Note: OHIF ${SUPPORTED_OHIF} needs Node.js 24 or newer to build; this is Node.js ${process.versions.node}.`);
+      log(`Note: OHIF ${SUPPORTED_OHIF} and newer need Node.js 24 or newer to build; this is Node.js ${process.versions.node}.`);
     }
     if (!values.uninstall) {
       const version = checkViewer(viewer, { force: values.force });

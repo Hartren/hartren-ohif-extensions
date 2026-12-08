@@ -5,10 +5,10 @@ import { DownloadMenu } from '../../src/ReportingColumn/ReportingColumn';
 // the viewer's Download menu matches the standalone report editor's: every item has its icon, and the
 // copy item is called Copy (not "Copy report").
 describe('Download menu', () => {
-  it('lists PDF, HTML, Print and Copy, each with an icon', () => {
+  it('lists PDF, HTML, Print, Copy, JSON and CSV, each with an icon', () => {
     render(<DownloadMenu onPick={() => undefined} />);
     const items = screen.getAllByRole('menuitem');
-    expect(items.map(item => item.textContent)).toEqual(['PDF', 'HTML', 'Print', 'Copy']);
+    expect(items.map(item => item.textContent)).toEqual(['PDF', 'HTML', 'Print', 'Copy', 'JSON', 'CSV']);
     for (const item of items) {
       const icon = item.querySelector('svg');
       expect(icon).not.toBeNull();

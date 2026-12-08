@@ -1,4 +1,4 @@
-# Adds the Hartren extensions and the Reporting Viewer mode to an OHIF 3.13 viewer (Windows).
+# Adds the Hartren extensions and the Reporting Viewer mode to an OHIF 3.x viewer (3.13 or newer) (Windows).
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <path-to-ohif-viewer> [--dry-run] [--uninstall] [--link] [--force]
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {

@@ -29,7 +29,7 @@ window.config = {
   // hartrenApiUrl: 'https://api.hartren.com/api',
 
   // reporting: {
-  //   measurementSync: false, // true keeps Report data's measurements in step with the viewer's tracked measurements
+  //   measurementSync: true, // the default: keeps Report data's measurements in step with the viewer's tracked measurements (false turns it off; findings then cannot link to measurements)
   // },
 
   // Coming soon with paid plans: a viewer with its own sign-in passes each user's short-lived

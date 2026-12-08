@@ -27,6 +27,8 @@ const EDITOR_ONLY_ATTRIBUTES = [
   'data-rr-unplaced',
   'data-report-item',
   'data-image-src',
+  // The report items a field was written from: editor only, never in an export.
+  'data-source-items',
   'spellcheck',
 ];
 
@@ -176,7 +178,10 @@ export async function embedImages(
 const pad = (value: number) => String(value).padStart(2, '0');
 
 /** `Report-2026-10-14-1530.html`: dated, so files can be told apart, and free of patient data. */
-export function exportFileName(now: Date = new Date(), extension: 'html' | 'pdf' = 'html'): string {
+export function exportFileName(
+  now: Date = new Date(),
+  extension: 'html' | 'pdf' | 'json' | 'csv' = 'html'
+): string {
   return (
     `Report-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
     `-${pad(now.getHours())}${pad(now.getMinutes())}.${extension}`

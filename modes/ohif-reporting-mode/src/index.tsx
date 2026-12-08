@@ -31,8 +31,8 @@ const assistant = {
 const extensionDependencies = {
   ...basicDependencies,
   '@ohif/extension-measurement-tracking': '^3.0.0',
-  '@hartren/ohif-assistant-extension': '0.1.0',
-  '@hartren/ohif-reporting-extension': '0.1.0',
+  '@hartren/ohif-assistant-extension': '0.2.0',
+  '@hartren/ohif-reporting-extension': '0.2.0',
 };
 
 // Built on every mode entry: the panel layout depends on the current screen size

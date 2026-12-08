@@ -338,8 +338,11 @@ export async function signReport(servicesManager): Promise<boolean> {
   return signed;
 }
 
-/** Download as HTML, or open the print dialog (which also saves as PDF), or copy the report. */
-export async function exportReport(servicesManager, kind: 'pdf' | 'html' | 'print' | 'copy'): Promise<boolean> {
+/** Download as PDF, HTML, JSON or CSV, open the print dialog (which also saves as PDF), or copy the report. */
+export async function exportReport(
+  servicesManager,
+  kind: 'pdf' | 'html' | 'print' | 'copy' | 'json' | 'csv'
+): Promise<boolean> {
   const { reportingDataService } = getServices(servicesManager);
   if (kind === 'copy') {
     try {
@@ -360,7 +363,9 @@ export async function exportReport(servicesManager, kind: 'pdf' | 'html' | 'prin
         ? await reportingDataService.exportPdf()
         : kind === 'html'
           ? await reportingDataService.exportHtml()
-          : await reportingDataService.printReport();
+          : kind === 'json' || kind === 'csv'
+            ? await reportingDataService.exportStructured(kind)
+            : await reportingDataService.printReport();
     if (done === 'not-saved') {
       return false;
     }

@@ -1899,3 +1899,178 @@
 .rr-dialog-image figcaption {
   font-weight: 600;
 }
+
+/* ---- HL7 order status ------------------------------------------------------------ */
+
+.rr-orders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--rr-border, rgba(255, 255, 255, 0.15));
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.rr-orders--warning {
+  border-color: var(--rr-warning, #d9a400);
+}
+
+.rr-orders-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rr-orders-dismiss {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.rr-orders-dismiss:hover,
+.rr-orders-dismiss:focus-visible {
+  opacity: 1;
+}
+
+.rr-orders-live {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rr-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.rr-chip--matched {
+  background: rgba(46, 160, 67, 0.25);
+}
+
+.rr-chip--mismatch,
+.rr-chip--cancelled {
+  background: rgba(218, 54, 51, 0.25);
+}
+
+.rr-orders-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rr-orders-cancelled {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.rr-orders-sent {
+  opacity: 0.6;
+}
+
+.rr-orders-locked {
+  font-weight: 600;
+}
+
+.rr-orders-confirm fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rr-orders-legend {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.rr-orders-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.rr-orders-reason-label {
+  font-weight: 600;
+}
+
+/* Finding ↔ measurement links */
+.rr-links { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.rr-link { display: inline-flex; align-items: center; gap: 2px; }
+.rr-link--suggested { border-style: dashed; }
+.rr-link--stale { opacity: 0.75; }
+.rr-link-jump { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; font: inherit; }
+.rr-link-jump:disabled { cursor: default; text-decoration: line-through; }
+.rr-link-note { font-style: italic; }
+/* The finding's Link… picker: the toolbar selects' dark theme, closed and open, so the list is never white-on-white */
+.rr-link-pick {
+  box-sizing: border-box;
+  height: 22px;
+  max-width: 180px;
+  padding: 0 4px;
+  border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+  border-radius: 6px;
+  background: var(--rpt-canvas, #10161e);
+  color: var(--rpt-text, #f4efe6);
+  color-scheme: dark;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.rr-link-pick:hover:not(:disabled) { border-color: var(--rpt-gold-dim, #8c7350); }
+.rr-link-pick:focus-visible { outline: 2px solid var(--rpt-gold, #c4a574); outline-offset: 1px; }
+.rr-link-pick:disabled { opacity: 0.45; cursor: not-allowed; }
+.rr-link-pick option { background: var(--rpt-header, #1c2430); color: var(--rpt-text, #f4efe6); }
+
+@supports (appearance: base-select) {
+  .rr-link-pick,
+  .rr-link-pick::picker(select) {
+    appearance: base-select;
+  }
+  .rr-link-pick { align-items: center; }
+  .rr-link-pick:open { border-color: var(--rpt-gold, #c4a574); }
+  .rr-link-pick::picker(select) {
+    box-sizing: border-box;
+    margin-top: 4px;
+    padding: 4px;
+    border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2));
+    border-radius: 10px;
+    background: var(--rpt-header, #1c2430);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+    scrollbar-color: var(--rpt-gold-dim, #8c7350) transparent;
+    scrollbar-width: thin;
+  }
+  .rr-link-pick option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--rpt-text, #f4efe6);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .rr-link-pick option:hover,
+  .rr-link-pick option:focus-visible {
+    background: color-mix(in srgb, var(--rpt-gold, #c4a574) 14%, transparent);
+    box-shadow: inset 0 0 0 1px var(--rpt-gold-dim, #8c7350);
+    color: var(--rpt-gold, #c4a574);
+    outline: none;
+  }
+  .rr-link-pick option:checked { color: var(--rpt-gold, #c4a574); }
+  .rr-link-pick option::checkmark { order: 1; margin-left: auto; color: var(--rpt-gold, #c4a574); }
+}

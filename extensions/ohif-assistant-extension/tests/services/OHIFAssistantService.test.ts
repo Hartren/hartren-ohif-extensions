@@ -305,6 +305,7 @@ describe('OHIFAssistantService sends the study context once per session', () => 
     PatientName: 'DOE^JANE',
     PatientID: 'MRN-0001',
     PatientBirthDate: '19700101',
+    StudyDate: '20261201',
     AccessionNumber: 'ACC-9',
     InstitutionName: 'Synthetic Hospital',
     ReferringPhysicianName: 'WHO^DR',
@@ -332,7 +333,7 @@ describe('OHIFAssistantService sends the study context once per session', () => 
 
   const contextCalls = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith('/Assistant/StudyContext'));
 
-  it('posts the whitelisted header values with the new session, and never the name, MRN or other identifiers', async () => {
+  it('posts the whitelisted header values (with the birth date and study date) with the new session, and never the name, MRN or other identifiers', async () => {
     services.displaySetService = { getActiveDisplaySets: () => [set('Axial 1mm'), set('Coronal'), set('Axial 1mm'), set('Other study', '9.9')] };
     await make().createAndStartNewSession();
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -345,6 +346,8 @@ describe('OHIFAssistantService sends the study context once per session', () => 
       fields: {
         patientAge: '054Y',
         patientSex: 'F',
+        patientBirthDate: '19700101',
+        studyDate: '20261201',
         modality: 'CT',
         studyDescription: 'CT CHEST WITH CONTRAST',
         seriesDescriptions: ['Axial 1mm', 'Coronal'],
@@ -353,7 +356,7 @@ describe('OHIFAssistantService sends the study context once per session', () => 
         indication: 'Cough',
       },
     });
-    expect(init.body).not.toMatch(/DOE|JANE|MRN-0001|19700101|ACC-9|Synthetic Hospital|WHO\^DR/);
+    expect(init.body).not.toMatch(/DOE|JANE|MRN-0001|ACC-9|Synthetic Hospital|WHO\^DR/);
   });
 
   it('sends it once for a session, also when the session is selected again', async () => {
@@ -391,6 +394,116 @@ describe('OHIFAssistantService sends the study context once per session', () => 
       return url.endsWith('/sessions') ? { ok: true, json: async () => ({ sessionId: 's-2', reportId: 'r-2' }) } : { ok: true, json: async () => ({}) };
     });
     await expect(make().createAndStartNewSession()).resolves.toMatchObject({ sessionId: 's-2' });
+  });
+});
+
+describe('OHIFAssistantService puts the confirmed order\'s exam reason in the study context', () => {
+  const services = servicesManager.services as any;
+  const instance = { PatientAge: '054Y', Modality: 'CT', ReasonForTheRequestedProcedure: 'Cough' };
+  const set = { StudyInstanceUID: '1.2.3', SeriesDescription: 'Axial', instances: [instance] };
+
+  let nextReport = 'r-1';
+  beforeEach(() => {
+    sessionStorage.setItem('_radt', 't');
+    setUrl('?StudyInstanceUIDs=1.2.3');
+    nextReport = 'r-1';
+    services.assistantStateService.publishActiveSessionChanged = jest.fn();
+    services.displaySetService = { getActiveDisplaySets: () => [set] };
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/sessions')
+        ? { ok: true, json: async () => ({ sessionId: `s-${nextReport}`, reportId: nextReport }) }
+        : { ok: true, status: 204, json: async () => ({}) }
+    );
+  });
+  afterEach(() => {
+    delete services.displaySetService;
+  });
+
+  const contextCalls = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith('/Assistant/StudyContext'));
+  const indications = () => contextCalls().map(([, init]) => JSON.parse(init.body).fields.indication);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it('sends the reason again to the session of that report, in place of the DICOM indication', async () => {
+    const service = make();
+    await service.createAndStartNewSession();
+    await settle();
+    expect(indications()).toEqual(['Cough']);
+
+    service.setOrderIndication('Fictional abdominal pain', 'r-1');
+    await settle();
+    expect(indications()).toEqual(['Cough', 'Fictional abdominal pain']);
+
+    service.setOrderIndication('Fictional abdominal pain', 'r-1');
+    await settle();
+    expect(contextCalls()).toHaveLength(2);
+
+    service.setOrderIndication(null, 'r-1');
+    await settle();
+    expect(indications()).toEqual(['Cough', 'Fictional abdominal pain', 'Cough']);
+  });
+
+  it('never gives one report\'s reason to another report\'s session', async () => {
+    const service = make();
+    await service.createAndStartNewSession();
+    await settle();
+    service.setOrderIndication('Fictional reason of report one', 'r-1');
+    await settle();
+    expect(indications().at(-1)).toBe('Fictional reason of report one');
+
+    // A new session (and report) opens before the Reporting panel has cleared anything.
+    nextReport = 'r-2';
+    await service.createAndStartNewSession();
+    await settle();
+    expect(indications().at(-1)).toBe('Cough');
+    expect(JSON.stringify(contextCalls().at(-1)![1].body)).not.toContain('report one');
+
+    // A reason that names some other report changes nothing for this session.
+    const before = contextCalls().length;
+    service.setOrderIndication('Fictional reason of report one', 'r-1');
+    await settle();
+    expect(contextCalls()).toHaveLength(before);
+  });
+
+  it('lets the latest context win when sends overlap, whatever order the replies come in', async () => {
+    let release!: () => void;
+    const first = new Promise<void>(resolve => (release = resolve));
+    let n = 0;
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (url.endsWith('/sessions')) {
+        return { ok: true, json: async () => ({ sessionId: 's-r-1', reportId: 'r-1' }) };
+      }
+      if (url.endsWith('/Assistant/StudyContext') && n++ === 0) {
+        await first;
+      }
+      return { ok: true, status: 204, json: async () => ({}) };
+    });
+    const service = make();
+    await service.createAndStartNewSession();
+    await settle();
+    service.setOrderIndication('Fictional reason A', 'r-1');
+    service.setOrderIndication('Fictional reason B', 'r-1');
+    await settle();
+    expect(contextCalls()).toHaveLength(1); // the first is still in flight; the others wait behind it
+    release();
+    await settle();
+    await settle();
+
+    expect(indications()).toEqual(['Cough', 'Fictional reason B']);
+  });
+
+  it('does not mark the context as sent for good when the newest send fails', async () => {
+    const service = make();
+    await service.createAndStartNewSession();
+    await settle();
+    (global.fetch as jest.Mock).mockImplementation(async () => {
+      throw new TypeError('network down');
+    });
+    service.setOrderIndication('Fictional reason', 'r-1');
+    await settle();
+    (global.fetch as jest.Mock).mockImplementation(async () => ({ ok: true, status: 204, json: async () => ({}) }));
+    service.setOrderIndication('Fictional reason two', 'r-1');
+    await settle();
+    expect(indications().at(-1)).toBe('Fictional reason two');
   });
 });
 

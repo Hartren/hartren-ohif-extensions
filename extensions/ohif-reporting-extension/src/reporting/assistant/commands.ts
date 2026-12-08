@@ -2,7 +2,7 @@ import type ReportingDataService from '../service/ReportingDataService';
 import { MAX_IMAGE_BYTES, dataUrlBytes } from '../imageLimits';
 import type { ViewportCapture } from './captureViewport';
 import { parseKeyImageId } from '../keyImageIdentity';
-import { itemNoun, REPORT_INSTRUCTION_TYPE } from '../itemGroups';
+import { itemNoun, isStudyContextType, REPORT_INSTRUCTION_TYPE } from '../itemGroups';
 import { EXPERT_ANSWERS, INSTRUCTION_ANSWERS } from '../assistantEdits';
 import { createReportingCommands, guarded } from '@hartren/assistant-js';
 
@@ -230,7 +230,7 @@ export async function recordReportInstruction(service: ReportingDataService, ins
 }
 
 /**
- * askReportExpert: the letter on screen is saved, then the server's report expert answers
+ * askReportExpert: the letter on screen is saved, then the server answers the question
  * from it. Not in Silent mode, which never answers aloud. Works on a signed report (a read).
  */
 export async function askExpertForAssistant(
@@ -286,7 +286,8 @@ export interface AssistantCommandOptions {
  */
 export function itemsForAssistant(items: unknown): unknown[] {
   let keyImage = 0;
-  return (Array.isArray(items) ? items : []).map((item: any) =>
+  // The saved study context holds the birth date and is for the server only: the Assistant never reads it here.
+  return (Array.isArray(items) ? items : []).filter((item: any) => !isStudyContextType(item?.itemType)).map((item: any) =>
     item?.itemType === 'Image' ? { itemID: item.itemID, itemType: 'Image', keyImage: ++keyImage } : item
   );
 }

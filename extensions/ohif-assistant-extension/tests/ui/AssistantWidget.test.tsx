@@ -1,7 +1,7 @@
 /**
  * The one Assistant widget in the viewer: the logo shows and toggles the chat's state, the
  * state is remembered per browser, Esc closes, the logo, mic and speaker drag as one, the waiting
- * dot, empty-chat suggestion chips, and the nudge after typing in Report data.
+ * dot and empty-chat suggestion chips.
  */
 import React from 'react';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
@@ -36,7 +36,7 @@ const EVENTS = {
 const DATA_EVENTS = { SESSION_CHANGED: 'session', ITEMS_CHANGED: 'items', LETTER_CHANGED: 'letter' };
 const STATE_EVENTS = { STATE_CHANGED: 'reportingState' };
 
-function setup({ visible = false, compact = false, reportId = 'r1' as string | null, sessionId = 's1' as string | null, status = 'draft', recordingDisabled = false, widgetShown = true, withToolbarButton = false } = {}) {
+function setup({ visible = false, compact = false, reportId = 'r1' as string | null, sessionId = 's1' as string | null, widgetShown = true, withToolbarButton = false } = {}) {
   window.matchMedia = ((query: string) => ({ matches: compact, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
   const handlers: Record<string, (v: any) => void> = {};
   const agentState = { isMuted: true, micState: 'off', isListening: false };
@@ -75,7 +75,7 @@ function setup({ visible = false, compact = false, reportId = 'r1' as string | n
     destroy: jest.fn(),
   };
   let currentReport = reportId;
-  let currentStatus = status;
+  let currentStatus = 'draft';
   const dataHandlers: Record<string, () => void> = {};
   const reportingDataService = {
     EVENTS: DATA_EVENTS,
@@ -94,19 +94,6 @@ function setup({ visible = false, compact = false, reportId = 'r1' as string | n
     },
     getState: () => ({ status: currentStatus }),
   };
-  /** What the data service does for a new report: the id arrives on the first write, with no event. */
-  const setReportIdSilently = (next: string) => {
-    currentReport = next;
-  };
-  const fireItemsChanged = () => act(() => dataHandlers[DATA_EVENTS.ITEMS_CHANGED]?.());
-  const switchReport = (next: string | null) => {
-    currentReport = next;
-    act(() => dataHandlers[DATA_EVENTS.SESSION_CHANGED]?.());
-  };
-  const setStatus = (next: string) => {
-    currentStatus = next;
-    act(() => dataHandlers[STATE_EVENTS.STATE_CHANGED]?.());
-  };
   const commandsManager = {
     runCommand: jest.fn((name: string) => {
       if (name === 'activateAssistant') {
@@ -123,15 +110,12 @@ function setup({ visible = false, compact = false, reportId = 'r1' as string | n
     <Assistant
       servicesManager={{ services: { assistantStateService, ohifAssistantService, reportingDataService, reportingStateService } }}
       commandsManager={commandsManager}
-      nudgeIdleMs={20}
-      nudgeTimeoutMs={200}
-      recordingDisabled={recordingDisabled}
     />,
     { container: document.body.appendChild(document.createElement('div')) },
   );
   const logo = () => screen.getByRole('button', { name: 'Assistant' });
   const widgetEl = () => document.querySelector('#floating-assistant') as HTMLElement;
-  return { ...view, handlers, dataHandlers, setReportIdSilently, fireItemsChanged, switchReport, setStatus, setVisible, setWidgetVisible, assistantStateService, ohifAssistantService, commandsManager, logo, widgetEl, agentState };
+  return { ...view, handlers, dataHandlers, setVisible, setWidgetVisible, assistantStateService, ohifAssistantService, commandsManager, logo, widgetEl, agentState };
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -257,113 +241,15 @@ describe('one Assistant widget in the viewer', () => {
     expect(document.querySelector('.htrn-mic-pill')!.getAttribute('title')).toMatch(/^Dictate to the Assistant/);
   });
 
-  it('typing by hand in Report data nudges once per report; Generate report runs updateReport', async () => {
-    const { commandsManager } = setup({ visible: true });
-    const field = document.querySelector('[aria-label="Finding"]')!;
-    typeIn(field);
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    await act(() => wait(40));
-    expect(screen.getByText('Want me to generate a report or record a finding?')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Generate report' }));
-    expect(commandsManager.runCommand).toHaveBeenCalledWith('updateReport');
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    typeIn(field);
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-  });
-
-  it('Record a finding starts the mic; paste and the chat box never nudge; no session, no nudge', async () => {
-    const first = setup({ visible: true, reportId: 'r2' });
-    typeIn(document.querySelector('[aria-label="Finding"]')!, 'insertFromPaste');
-    typeIn(document.querySelector('[aria-label="Chat"]')!);
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
+  it('typing by hand in Report data and pausing shows no Generate report / Record a finding chips', async () => {
+    setup({ visible: true, reportId: 'r1' });
     typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    fireEvent.click(screen.getByRole('button', { name: 'Record a finding' }));
-    expect(first.ohifAssistantService.startListening).toHaveBeenCalled();
-    cleanup();
-    setup({ visible: true, reportId: null, sessionId: null });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-  });
-
-  it('an ignored nudge times out, and typing on dismisses it', async () => {
-    setup({ visible: true, reportId: 'r5' });
-    const field = document.querySelector('[aria-label="Finding"]')!;
-    typeIn(field);
-    await act(() => wait(40));
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-    await act(() => wait(220));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    cleanup();
-    setup({ visible: true, reportId: 'r6' });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-  });
-
-  it('a signed report never nudges; signing while the nudge is pending or showing drops it', async () => {
-    const signed = setup({ visible: true, reportId: 'r10', status: 'signed' });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    expect(widget.wasNudged('s1|r10')).toBe(false);
-    signed.setStatus('draft');
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    signed.setStatus('signed'); // signed before the pause ends
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    cleanup();
-    const showing = setup({ visible: true, reportId: 'r11' });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-    showing.setStatus('signed');
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-  });
-
-  it('with recording disabled, Record a finding is disabled and does not start the mic', async () => {
-    const { ohifAssistantService } = setup({ visible: true, reportId: 'r12', recordingDisabled: true });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    const record = screen.getByRole('button', { name: 'Record a finding' }) as HTMLButtonElement;
-    expect(record.disabled).toBe(true);
-    fireEvent.click(record);
-    expect(ohifAssistantService.startListening).not.toHaveBeenCalled();
-  });
-
-  it('a report switch while the timer is pending or the nudge shows drops it at once', async () => {
-    const view = setup({ visible: true, reportId: 'r13' });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    view.switchReport('r14');
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    expect(widget.wasNudged('s1|r13')).toBe(false);
-    expect(widget.wasNudged('s1|r14')).toBe(false);
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-    view.switchReport('r15');
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-  });
-
-  it('unmount while the timer is pending: nothing fires afterwards and the listeners go', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const view = setup({ visible: true, reportId: 'r16' });
-      typeIn(document.querySelector('[aria-label="Finding"]')!);
-      view.unmount();
-      await act(() => wait(40));
-      expect(widget.wasNudged('s1|r16')).toBe(false);
-      expect(Object.keys(view.dataHandlers)).toEqual([]);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      errors.mockRestore();
-    }
+    await act(() => wait(1800));
+    expect(document.querySelector('.htrn-aw-nudge')).toBeNull();
+    expect(screen.queryByText(/Want me to generate a report or record a finding/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Generate report' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record a finding' })).toBeNull();
+    expect(localStorage.getItem('hartren.assistant.nudgedReports')).toBeNull();
   });
 
   it('Esc from inside a dialog (role=dialog or aria-modal) leaves the chat open', async () => {
@@ -393,38 +279,6 @@ describe('one Assistant widget in the viewer', () => {
     expect(widgetEl().style.top).toBe('350px');
     expect(JSON.parse(localStorage.getItem('hartren.assistant.widgetPosition') || 'null')).toEqual({ left: 500, top: 350 });
     expect(Object.keys(localStorage).every((key) => key.startsWith(widget.STORAGE_PREFIX))).toBe(true);
-  });
-
-  it('a brand-new report: the first typing nudges though its id comes with no event', async () => {
-    const view = setup({ visible: true, reportId: null });
-    typeIn(document.querySelector('[aria-label="Finding"]')!); // the first write creates the report
-    view.setReportIdSilently('rNew1');
-    await act(() => wait(40));
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-    expect(widget.wasNudged('s1|rNew1')).toBe(true);
-    view.fireItemsChanged(); // a later event that picks up the id is the same report: it stays
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-  });
-
-  it('a brand-new report whose id comes after the pause still nudges; nothing is stored for the blank id', async () => {
-    const view = setup({ visible: true, reportId: null });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    await act(() => wait(40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    view.setReportIdSilently('rNew2');
-    await act(() => wait(widget.NUDGE_KEY_RETRY_MS + 40));
-    expect(screen.getByText(widget.NUDGE_TEXT)).toBeTruthy();
-    expect(widget.wasNudged('s1|')).toBe(false);
-    expect(widget.wasNudged('s1|rNew2')).toBe(true);
-  });
-
-  it('typing in a new report, then opening another report before the id comes: no nudge', async () => {
-    const view = setup({ visible: true, reportId: null });
-    typeIn(document.querySelector('[aria-label="Finding"]')!);
-    view.switchReport('rOther');
-    await act(() => wait(widget.NUDGE_KEY_RETRY_MS + 40));
-    expect(screen.queryByText(widget.NUDGE_TEXT)).toBeNull();
-    expect(widget.wasNudged('s1|rOther')).toBe(false);
   });
 
   it('the move handle has a hint, says each move politely, and Enter or Space do nothing', () => {

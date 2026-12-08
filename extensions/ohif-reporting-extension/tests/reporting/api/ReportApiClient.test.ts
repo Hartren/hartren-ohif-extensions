@@ -48,6 +48,22 @@ describe('ReportApiClient', () => {
       expect(report.items).toEqual([{ itemID: 'a', itemType: 'Finding', itemText: 'x', organ: 'Liver' }]);
     });
 
+    it('never hands the saved study context item to the view (it is for the server only)', async () => {
+      const { client } = makeClient(() =>
+        json({
+          reportID: 'r1',
+          items: [
+            { ItemID: 'a', ItemType: 'Finding', ItemText: 'x' },
+            { ItemID: 's', ItemType: 'StudyContext', ItemText: 'Birth date: 1970-01-01.' },
+            { ItemID: 'p', ItemType: 'PatientInfo', ItemText: 'kept: not the study context' },
+          ],
+        })
+      );
+      const report = await client.getReport('s', 'r1');
+      expect(report.items.map(item => item.itemID)).toEqual(['a', 'p']);
+      expect(JSON.stringify(report)).not.toContain('1970-01-01');
+    });
+
     it('treats a report without items as empty', async () => {
       const { client } = makeClient(() => json({ reportID: 'r1' }));
       expect((await client.getReport('s', 'r1')).items).toEqual([]);
