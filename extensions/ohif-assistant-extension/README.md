@@ -46,7 +46,7 @@ Every key is optional: with none, the viewer connects to `https://api.hartren.co
 | `hartren.clientId` | Which Hartren sign-in client the viewer is | Optional | `'hartren-ohif'` | `'hartren-ohif'` |
 | `hartren.authorizeUrl` | Address of the Hartren sign-in page | Optional | `'https://www.hartren.com/oauth/authorize'` | `'https://www.hartren.com/oauth/authorize'` |
 | `hartrenApiUrl` | API the Assistant sends sessions and chat to | Optional | `hartren.apiUrl`, then `'https://api.hartren.com/api'` | `'https://api.hartren.com/api'` |
-| `accessToken` | **Coming soon with paid plans.** A user's short-lived Hartren token, passed by a viewer with its own sign-in. Setting it turns the sign-in button off | Optional (leave unset) | Not set | `() => myBackend.getHartrenUserToken()` (coming soon) |
+| `accessToken` | A user's short-lived Hartren token, passed by a viewer with its own sign-in. Setting it turns the sign-in button off | Optional (leave unset) | Not set | `() => myBackend.getHartrenUserToken()` |
 
 Advanced, most viewers never set these:
 

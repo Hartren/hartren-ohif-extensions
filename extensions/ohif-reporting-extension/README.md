@@ -8,7 +8,7 @@ Adds **structured reporting** to the OHIF viewer as a **Reporting panel**: a col
 
 The assistant's captured data (findings, impression, history, recommendations ...) is written to the Hartren API as it is dictated and shown live in the **Report data** view. The rendered report (the **Report preview** view) updates only on **Generate / Update report**. An asterisk on the Report preview tab means captured data is newer than the rendered report. The panel opens on **Report data** until the study has a report (a saved one, or right after Generate); after that, on Report preview, unless the radiologist picked a view. The template picker sits above both views. Generate asks before it replaces a report that may hold hand-typed text: after any edit since the last Generate (saving does not clear this), and for a saved report loaded back.
 
-<img src="../../images/reporting-panel/report-data-first.png" alt="The Reporting panel on the public ReMIND-086 brain MRI demo study with the MRI Brain Mass template: template picker, Report data and Report preview tabs, Report data open on the findings, and the footer with Update, Download, Prelim and Sign." width="440">
+<img src="https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/images/reporting-panel/report-data-first.png" alt="The Reporting panel on the public ReMIND-086 brain MRI demo study with the MRI Brain Mass template: template picker, Report data and Report preview tabs, Report data open on the findings, and the footer with Update, Download, Prelim and Sign." width="440">
 
 *Demo study ReMIND-086 (ReMIND, The Cancer Imaging Archive, CC BY 4.0). See [Image credits](../../patient-and-study-information.md#image-credits).*
 
