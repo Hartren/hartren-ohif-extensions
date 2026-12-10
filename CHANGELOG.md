@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A short looping demo GIF of the Reporting panel at the top of "See it in action" in the README.
 - The README shows the viewer overview screenshot under "See it in action", and mentions the free Hartren account allowance.
 - Issue templates for bug reports and feature requests, each with a reminder not to include patient information.
 
