@@ -18,6 +18,10 @@ Hartren is a reporting add-on for OHIF, not a PACS. It drafts reports; a person 
 
 ## See it in action
 
+![Hartren Reporting panel drafting a report in OHIF](https://raw.githubusercontent.com/Hartren/hartren-ohif-extensions/main/docs/images/hartren-reporting-demo.gif)
+
+*Reporting drafts findings, impression and recommendation from the study; the radiologist edits and signs. Public lung CT demo study.*
+
 [![Hartren demo: an AI-drafted radiology report in the OHIF Viewer](https://img.youtube.com/vi/GNnScgCtiz4/hqdefault.jpg)](https://www.youtube.com/watch?v=GNnScgCtiz4)
 
 A chest CT read in the OHIF Viewer: Hartren drafts, the radiologist edits and signs.
