@@ -36,11 +36,9 @@ SOFTWARE.
 
 ## React ChatBotify (v1)
 
-- Used in: the chat UI of the Assistant extension, adapted from React ChatBotify v1:
-  `extensions/ohif-assistant-extension/src/ui/ChatBot*`, `src/ui/ChatButtons`, `src/ui/ChatHistoryLineBreak`,
-  `src/ui/LoadingSpinner`, `src/context/`, and the
-  helpers in `src/utils/` they use (`constants`, `types`, `configParser`, `displayChecker`,
-  `markupParser`, `buttonBuilder`). Its `rcb-` CSS class prefix is kept.
+- Used in: the Assistant extension's chat settings and header styles, adapted from React ChatBotify v1:
+  `extensions/ohif-assistant-extension/src/utils/constants.ts` and `src/utils/types.ts`. Its `rcb-` CSS
+  class prefix is kept. The chat itself is now the shared Assistant chat from the Reporting UI package.
 - Source: https://github.com/tjtanjin/react-chatbotify
 - License: MIT
 

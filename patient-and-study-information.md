@@ -94,7 +94,7 @@ Placeholder values are **not reformatted**: `{{D:PatientBirthDate}}` shows `1980
 
 The Assistant does not read the viewer's screen and has no viewer commands. Apart from what you dictate or type, and the report items it records (including an image you ask it to add to the report), it sends:
 
-**Study context**, once per session: `POST /api/Assistant/StudyContext` with the session and these values of the open study, read from one instance and its series (each value at most 120 characters, at most 6 series descriptions):
+**Study context**, once per session and again when the report's confirmed order changes: `POST /api/StructuredReport/StudyContext` for the session's report (query `session` and `structuredReportId`, body `{ fields }`) with these values of the open study's DICOM header, read from one instance and its series (each value at most 120 characters, at most 6 series descriptions):
 
 | Field | DICOM attribute (first one with a value) |
 | --- | --- |
@@ -107,11 +107,21 @@ The Assistant does not read the viewer's screen and has no viewer commands. Apar
 | `seriesDescriptions` | `SeriesDescription` of the study's series |
 | `bodyPart` | `BodyPartExamined` |
 | `contrast` | `ContrastBolusAgent` |
-| `indication` | `ReasonForTheRequestedProcedure`, `RequestedProcedureDescription`. When the report has a confirmed HL7 order with an exam reason, that reason is sent instead (the only order value the Assistant receives). |
+| `indication` | `ReasonForTheRequestedProcedure`, `RequestedProcedureDescription` |
+| `patientWeight` | `PatientWeight` |
+| `admittingDiagnoses` | `AdmittingDiagnosesDescription` |
+| `patientHistory` | `AdditionalPatientHistory` |
+| `patientComments` | `PatientComments` |
+| `anatomicRegion` | `CodeMeaning` of the first `AnatomicRegionSequence` item |
+| `viewPosition` | `ViewPosition` |
+| `laterality` | `Laterality`, `ImageLaterality` |
+| `protocolName` | `ProtocolName` |
 
-Patient name, patient ID, accession number, institution and physician names are never read for it. The server keeps these values with the report's study context and turns them into one statement the Assistant reads; the birth date is left out of that statement.
+Patient name, patient ID, other patient IDs, accession number, institution and physician names are never read for it. The viewer sends DICOM values only. The server merges them with the report's confirmed HL7 order (the order's exam reason wins over the DICOM indication; other order values only fill blanks), turns them into one statement the Assistant reads (the birth date included: it is patient info), and saves them in the report as Patient info, Indication and Technique items tagged **DICOM** or **Order**. Those items are listed in Report data like any other item: edit one and it becomes yours (the tag goes away and it is not refilled), delete one and it is not added again, and a dictated item of the same kind replaces it. When the Assistant reads the report items, it gets them in full, birth date included.
 
-**Report generated**: after each successful Generate, `POST /api/Assistant/StudyContext` with `{ session, kind: "reportGenerated" }`, so the Assistant knows a report exists. No report text is sent with it.
+**CSV and JSON export**: the header's patient name, patient ID and accession number come from the report's confirmed HL7 order when it has one (several accession numbers are joined with `; `), and from the open study's DICOM header otherwise.
+
+**Report generated**: after each successful Generate, `POST /api/Assistant/Context` with `{ session, kind: "reportGenerated" }`, so the Assistant knows a report exists. No report text is sent with it.
 
 **The session's name**: when a session is created, `PUT /api/sessions/{id}/name` names it `patient name · study description · study date` (for example `LAST, FIRST · CT CHEST W CONTRAST · 2026-03-02`), so you can recognise it later in your session list. This is the one place the patient name is sent by the Assistant.
 

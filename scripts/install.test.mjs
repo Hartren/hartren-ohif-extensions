@@ -485,7 +485,7 @@ test('install.sh runs the same installer', { skip: process.platform === 'win32' 
   assert.match(out, /Would: Copy this repository/);
 });
 
-test('every @ohif package our code imports is a workspace:* peer, so it resolves from the viewer workspace', () => {
+test('every @ohif package our code imports is a bounded OHIF 3.13 peer, resolved from the viewer workspace', () => {
   const dirs = ['extensions/ohif-assistant-extension', 'extensions/ohif-reporting-extension', 'modes/ohif-reporting-mode'];
   for (const dir of dirs) {
     const manifest = JSON.parse(fs.readFileSync(path.join(REPO, dir, 'package.json'), 'utf8'));
@@ -501,10 +501,10 @@ test('every @ohif package our code imports is a workspace:* peer, so it resolves
     };
     walk(path.join(REPO, dir, 'src'));
     for (const pkg of imported) {
-      assert.equal(manifest.peerDependencies?.[pkg], 'workspace:*', `${dir} imports ${pkg}`);
+      assert.equal(manifest.peerDependencies?.[pkg], '>=3.13.0 <3.14.0', `${dir} imports ${pkg}`);
     }
     for (const [pkg, range] of Object.entries(manifest.peerDependencies ?? {})) {
-      if (pkg.startsWith('@ohif/')) assert.equal(range, 'workspace:*', `${dir}: ${pkg} comes from the viewer workspace`);
+      if (pkg.startsWith('@ohif/')) assert.equal(range, '>=3.13.0 <3.14.0', `${dir}: ${pkg} is the supported OHIF 3.13 line`);
     }
   }
 });

@@ -123,6 +123,8 @@ export default {
     const { ohifAssistantService, reportingStateService, toolbarService, viewportGridService } =
       servicesManager.services;
 
+    // The service outlives onModeExit, which unsubscribes it from the order status: subscribe again (idempotent).
+    servicesManager.services.reportingDataService?.subscribeOrders?.();
     // Keep the report data and the panel state in step with the active session, even while the
     // panel is collapsed, and give the assistant its report commands.
     unbindReporting?.();

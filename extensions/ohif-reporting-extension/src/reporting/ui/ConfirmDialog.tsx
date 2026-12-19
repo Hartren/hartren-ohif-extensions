@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 interface Props {
   title: string;
@@ -71,7 +72,7 @@ export default function ConfirmDialog({
     }
   };
 
-  return (
+  const overlay = (
     <div className="rr-dialog-overlay" onMouseDown={event => event.target === event.currentTarget && !busy && onCancel()}>
       <div
         ref={dialogRef}
@@ -99,4 +100,5 @@ export default function ConfirmDialog({
       </div>
     </div>
   );
+  return typeof document !== 'undefined' && document.body ? createPortal(overlay, document.body) : overlay;
 }

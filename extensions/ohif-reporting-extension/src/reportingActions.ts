@@ -12,6 +12,7 @@ import {
   WARN_HAND_EDITS_KEY,
   readSetting,
   shouldRegenerateAfterTurn,
+  writeSetting,
   type TurnResult,
 } from './reporting/assistantEdits';
 import { errorLabel } from './utils/errorLabel';
@@ -171,6 +172,17 @@ export function regenerateAfterAssistantTurns(servicesManager): () => void {
       stopEnd();
     }
   };
+}
+
+/**
+ * The Reporting column's Confirm on the "Generate may overwrite edits" warning: with "Do not show this
+ * again" checked the warning is turned off, then Update report runs.
+ */
+export async function confirmGenerate(servicesManager, dontShowAgain: boolean): Promise<void> {
+  if (dontShowAgain) {
+    writeSetting(WARN_HAND_EDITS_KEY, false);
+  }
+  await updateReport(servicesManager);
 }
 
 /**

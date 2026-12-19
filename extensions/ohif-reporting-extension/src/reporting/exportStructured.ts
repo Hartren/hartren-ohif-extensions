@@ -1,5 +1,5 @@
 import type { EvidenceLink, ReportItem, ReportTemplate } from './types';
-import { isReportInstructionType, isStudyContextType, parseMeasurement, viewType } from './itemGroups';
+import { isReportInstructionType, parseMeasurement, viewType } from './itemGroups';
 import { reportPlainText } from './copyReport';
 import type { StudyHeaderFields } from './studyMetadata';
 
@@ -162,7 +162,7 @@ function structuredOf(item: ReportItem): ExportFinding['structured'] {
 
 /** Builds the structured report for JSON and CSV from the report items, the letter and the study header. */
 export function buildStructuredReportExport(input: StructuredExportInput): StructuredReportExport {
-  const items = input.items.filter(item => item && !isStudyContextType(item.itemType));
+  const items = input.items.filter(Boolean);
   const measurementRows = new Map<string, ReportItem>();
   items.forEach(item => {
     if (viewType(item.itemType) === 'Measurement') {

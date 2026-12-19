@@ -8,8 +8,6 @@ function fakeService(overrides: Record<string, any> = {}) {
     getItems: jest.fn(() => [{ itemID: 'A', itemType: 'Finding', itemText: 'x' }]),
     getSession: jest.fn(() => ({ sessionId: 's1', reportId: 'r1' })),
     isLocked: jest.fn(() => false),
-    startRecording: jest.fn(async () => undefined),
-    stopRecording: jest.fn(async () => undefined),
     ...overrides,
   } as any;
 }
@@ -18,8 +16,6 @@ describe('assistant commands (E1 to E11)', () => {
   it('registers every command the assistant knows by name', () => {
     expect(Object.keys(createAssistantCommands(fakeService())).sort()).toEqual(
       [
-        'EndRecodringSession',
-        'StartRecodringSession',
         'addArticle',
         'askReportExpert',
         'deleteReportItem',
@@ -101,15 +97,19 @@ describe('assistant commands (E1 to E11)', () => {
     expect(answer).not.toMatch(/base64/);
   });
 
-  it('E3c: getReportItems never gives the Assistant the saved study context (it holds the birth date)', async () => {
+  it('E3c: getReportItems lists every item in full, the prefilled study context items with their birth date', async () => {
     const service = fakeService();
     service.getItems.mockReturnValue([
       { itemID: 'F1', itemType: 'Finding', itemText: 'Liver lesion.' },
+      { itemID: 'P1', itemType: 'PatientInfo', itemText: 'Age: 56-year-old. Sex: female. Birth date: 1970-01-01. Weight: 70 kg.', source: 'Dicom' },
       { itemID: 'S1', itemType: 'StudyContext', itemText: 'Birth date: 1970-01-01.' },
     ]);
     const answer = await createAssistantCommands(service).getReportItems.commandFn();
-    expect(JSON.parse(answer)).toEqual([{ itemID: 'F1', itemType: 'Finding', itemText: 'Liver lesion.' }]);
-    expect(answer).not.toMatch(/1970|StudyContext/);
+    expect(JSON.parse(answer)).toEqual([
+      { itemID: 'F1', itemType: 'Finding', itemText: 'Liver lesion.' },
+      { itemID: 'P1', itemType: 'PatientInfo', itemText: 'Age: 56-year-old. Sex: female. Birth date: 1970-01-01. Weight: 70 kg.', source: 'Dicom' },
+      { itemID: 'S1', itemType: 'StudyContext', itemText: 'Birth date: 1970-01-01.' },
+    ]);
   });
 
   it('E4: updateReportItem changes only what it was given', async () => {
@@ -142,19 +142,10 @@ describe('assistant commands (E1 to E11)', () => {
     expect(service.createItem).not.toHaveBeenCalled();
   });
 
-  it('E8: recording starts and stops, and answers in words', async () => {
-    const service = fakeService();
-    const commands = createAssistantCommands(service);
-    expect(await commands.StartRecodringSession.commandFn()).toBe('Recording started.');
-    expect(await commands.EndRecodringSession.commandFn()).toBe('Recording stopped.');
-    expect(service.startRecording).toHaveBeenCalled();
-    expect(service.stopRecording).toHaveBeenCalled();
-  });
-
-  it('E8: a failing stop is reported as text, not thrown', async () => {
-    const service = fakeService({ stopRecording: jest.fn().mockRejectedValue(new ReportApiError('Server error', 500, 'Boom', ['no'])) });
-    const answer = await createAssistantCommands(service).EndRecodringSession.commandFn();
-    expect(answer).toBe('Could not stop recording: Server error');
+  it('E8: there are no recording tools (ambient recording was removed)', () => {
+    const names = Object.keys(createAssistantCommands(fakeService()));
+    expect(names).not.toContain('StartRecodringSession');
+    expect(names).not.toContain('EndRecodringSession');
   });
 
   it('a failing write is reported as text so the assistant can tell the user', async () => {

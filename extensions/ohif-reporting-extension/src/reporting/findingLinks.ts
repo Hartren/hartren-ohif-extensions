@@ -1,4 +1,4 @@
-import { parseMeasurement } from './itemGroups';
+import { measurementLocationText, parseMeasurement } from './itemGroups';
 import type { EvidenceLink, ReportItem } from './types';
 
 /** DICOM UID, same rule the server uses for a report StudyID. */
@@ -105,4 +105,23 @@ export function linkMeasurementChanged(link: EvidenceLink, items: ReportItem[]):
     return false;
   }
   return !sameMeasurementAmount(link.snapshot, now);
+}
+
+const filled = (part: unknown): boolean => part != null && String(part).trim() !== '';
+
+/**
+ * The words on a link chip: the measurement's name, amount and place, e.g. "Length 33.1 mm · series 3, image 38".
+ * They come from the live measurement row, so an edit in the viewer shows on the chip at once. The snapshot taken
+ * when the link was made is used, as a whole, only when the measurement item is gone.
+ */
+export function linkLabel(link: EvidenceLink, items: ReportItem[]): string {
+  const snap = link.snapshot ?? {};
+  const row = items.find(each => each.itemID === link.measurementItemId && each.itemType === 'Measurement');
+  const now = row ? parseMeasurement(String(row.itemText ?? '')) : null;
+  // The saved snapshot is used, as a whole, only when the measurement item is gone.
+  const shown = now
+    ? { name: now.name, amount: [now.value, now.unit].filter(filled).join(' '), place: now.location?.trim() || measurementLocationText(now) }
+    : { name: snap.label, amount: [snap.value, snap.unit].filter(filled).join(' '), place: snap.location };
+  const core = [shown.name, shown.amount].filter(filled).join(' ');
+  return [core || 'Measurement', shown.place].filter(Boolean).join(' · ');
 }

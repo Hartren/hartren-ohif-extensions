@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { RenderFailure } from '../types';
 
 interface Props {
@@ -18,7 +19,7 @@ export default function ErrorDialog({ failure, onClose, onRegenerate }: Props) {
     primaryRef.current?.focus();
   }, []);
 
-  return (
+  const overlay = (
     <div className="rr-dialog-overlay">
       <div
         className="rr-dialog"
@@ -59,4 +60,5 @@ export default function ErrorDialog({ failure, onClose, onRegenerate }: Props) {
       </div>
     </div>
   );
+  return typeof document !== 'undefined' && document.body ? createPortal(overlay, document.body) : overlay;
 }

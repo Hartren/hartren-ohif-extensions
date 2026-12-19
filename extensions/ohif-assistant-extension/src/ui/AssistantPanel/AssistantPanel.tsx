@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import './AssistantPanel.css';
-import ChatBot from '../ChatBot';
+import AssistantChatPanel from '../AssistantChatPanel/AssistantChatPanel';
 import PopupSignInCard from '../PopupSignIn/PopupSignInCard';
 import { usePopupSignIn } from '../PopupSignIn/usePopupSignIn';
 const AssistantPanel = ({
@@ -24,16 +24,7 @@ const AssistantPanel = ({
 
     return (
         <div className='assistant-chatbot'>
-            <ChatBot
-                settings={{
-                    audio: { disabled: false },
-                    chatInput: { botDelay: 1000 },
-                    userBubble: { showAvatar: true },
-                    botBubble: { showAvatar: true },
-                    voice: { disabled: false },
-                }}
-                servicesManager={servicesManager}
-            ></ChatBot>
+            <AssistantChatPanel servicesManager={servicesManager} />
         </div>
     )
 };

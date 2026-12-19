@@ -1,0 +1,19 @@
+/* The shared Assistant chat (log, welcome, composer) inside the viewer's chat panel. */
+.htrn-viewer-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #0f141b; color: #ece8e0; }
+.htrn-viewer-chat-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.htrn-viewer-chat-body[hidden] { display: none; }
+.htrn-viewer-chat .log { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.htrn-viewer-chat .log .ai, .htrn-viewer-chat .log .me { border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
+.htrn-viewer-chat .log .ai { background: #10161e; align-self: flex-start; }
+.htrn-viewer-chat .log .me { background: #243140; align-self: flex-end; }
+.htrn-viewer-chat .log .err { color: #c4a574; font-size: 12px; }
+.htrn-viewer-chat .log .pending { color: #c4a574; font-size: 13px; }
+.htrn-viewer-chat .log .show-earlier { align-self: center; background: none; border: 0; padding: 2px 6px; color: #c4a574; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.htrn-viewer-chat .composer { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; border-top: 1px solid rgba(236, 232, 224, 0.1); }
+.htrn-viewer-chat .composer textarea { width: 100%; min-width: 0; box-sizing: border-box; resize: none; overflow-y: hidden; overflow-wrap: anywhere; background: #10161e; color: #ece8e0; border: 1px solid rgba(236, 232, 224, 0.18); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; line-height: 1.45; }
+.htrn-viewer-chat .composer textarea:focus-visible { outline: 2px solid #c4a574; outline-offset: 2px; }
+.htrn-viewer-chat .composer textarea:disabled { opacity: 0.6; }
+.htrn-viewer-chat .composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.htrn-viewer-chat .iconbtn.upload-audio { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(236, 232, 224, 0.18); color: #c9d0da; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.htrn-viewer-chat .btn.gold { height: 30px; padding: 0 14px; border-radius: 8px; border: 0; background: #c4a574; color: #1c2430; font-weight: 600; cursor: pointer; }
+.htrn-viewer-chat .btn:disabled { opacity: 0.45; cursor: not-allowed; }

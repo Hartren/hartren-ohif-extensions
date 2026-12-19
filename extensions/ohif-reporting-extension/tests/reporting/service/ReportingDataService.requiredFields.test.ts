@@ -54,8 +54,6 @@ function makeApi(overrides: Record<string, any> = {}) {
     })),
     fetchImage: jest.fn(async () => new Blob(['PNG'], { type: 'image/png' })),
     extractText: jest.fn(async () => ({ text: '  Prior CT text  ', truncated: false })),
-    startRecording: jest.fn(async () => undefined),
-    stopRecording: jest.fn(async () => undefined),
     ...overrides,
   };
   return api;

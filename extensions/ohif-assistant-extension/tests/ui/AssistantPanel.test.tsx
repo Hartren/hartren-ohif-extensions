@@ -7,7 +7,7 @@ jest.mock('@ohif/ui', () => ({
   Button: ({ children, ...rest }: any) => <button type="button" {...rest}>{children}</button>,
 }), { virtual: true });
 
-jest.mock('../../src/ui/ChatBot', () => ({
+jest.mock('../../src/ui/AssistantChatPanel/AssistantChatPanel', () => ({
   __esModule: true,
   default: () => <div data-testid="chatbot" />,
 }), { virtual: false });

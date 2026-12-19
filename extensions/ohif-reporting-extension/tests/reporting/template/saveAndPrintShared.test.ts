@@ -7,7 +7,7 @@ import { join } from 'path';
  * (its own copy), whose test pins the same hash. A change to one copy must
  * be made to both, with this pin and that one updated together.
  */
-const SHARED_SAVE_AND_PRINT_SHA256 = '21e9c365dafba90c34b2409cef53dc9db37069ef2f5bd371aa2670ff6f83c5f9';
+const SHARED_SAVE_AND_PRINT_SHA256 = '9237f0ed34fbaf74e032bfd9b33ffb2821e3235fd761276b97e902366e558ff8';
 
 it('saveAndPrint.ts is byte-identical to the standalone report editor copy (pinned hash)', () => {
   const file = readFileSync(join(__dirname, '../../../src/reporting/template/saveAndPrint.ts'));

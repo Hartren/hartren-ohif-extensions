@@ -30,7 +30,10 @@ export class ReportApiError extends Error {
 
   /** Prelim or Sign was refused because required fields are empty: the report is not signed. */
   get isRequiredFieldsEmpty(): boolean {
-    return this.status === 409 && this.code === REQUIRED_FIELDS_EMPTY;
+    return (
+      this.status === 409 &&
+      (this.code === REQUIRED_FIELDS_EMPTY || this.code === 'required_fields_empty' || Array.isArray(this.missingFields))
+    );
   }
 
   static unreachable(): ReportApiError {
@@ -62,8 +65,11 @@ export class ReportApiError extends Error {
     const messages: string[] = body?.errors
       ? (Object.values(body.errors).flat() as string[]).filter(Boolean)
       : [];
-    if (!messages.length && body?.detail) {
+    if (!messages.length && typeof body?.detail === 'string' && body.detail) {
       messages.push(body.detail);
+    }
+    if (!messages.length && typeof body?.error_description === 'string' && body.error_description) {
+      messages.push(body.error_description);
     }
     if (!messages.length && typeof body?.message === 'string' && body.message) {
       messages.push(body.message);
@@ -102,11 +108,16 @@ export class ReportApiError extends Error {
                   ? 'Something went wrong'
                   : 'The report could not be generated';
 
-    const code = typeof body?.error === 'string' ? body.error : undefined;
+    const code =
+      typeof body?.error === 'string' && body.error
+        ? body.error
+        : typeof body?.code === 'string' && body.code
+          ? body.code
+          : undefined;
     const problemJson = /application\/problem\+json/i.test(response.headers?.get?.('content-type') ?? '');
     // Only the labels (template words) of a required-fields refusal are read, capped.
     const missingFields =
-      code === REQUIRED_FIELDS_EMPTY && Array.isArray(body?.missingFields)
+      status === 409 && Array.isArray(body?.missingFields)
         ? body.missingFields.map((label: unknown) => String(label)).slice(0, 50)
         : undefined;
     return new ReportApiError(messages[0], status, body?.title || fallbackTitle, messages, code, problemJson, missingFields);

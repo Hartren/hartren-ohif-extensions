@@ -1,0 +1,6 @@
+/* The FHIRcast status bar from the Reporting UI package (the package's stylesheet is not loaded by the viewer). */
+.rr-fhircast { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--rr-info-bg, #eef4ff); color: var(--rr-info-ink, #1c2430); font-size: 13px; }
+.rr-fhircast--warning { background: var(--rr-warning-bg, #fff4e5); color: var(--rr-warning-ink, #4a2b00); }
+.rr-fhircast button { color: inherit; background: rgba(28, 36, 48, 0.08); border: 1px solid rgba(28, 36, 48, 0.28); border-radius: 4px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.rr-fhircast button:hover { background: rgba(28, 36, 48, 0.14); }
+.rr-fhircast-text { flex: 1; }

@@ -1,5 +1,6 @@
 import {
   DRAFT_GROUPS,
+  itemSourceLabel,
   isReportInstructionType,
   itemNoun,
   otherItems,
@@ -170,5 +171,16 @@ describe('measurements', () => {
     expect(stored.unlinked).toBeUndefined();
     expect(stored.sourceUid).toBe('m1');
     expect(parseMeasurement(JSON.stringify({ name: 'RLL nodule', value: '23.4', unit: 'mm', sourceUid: 'm1', unlinked: true })).unlinked).toBe(true);
+  });
+});
+
+describe('itemSourceLabel', () => {
+  it('tags only the items the server prefilled from the study', () => {
+    expect(itemSourceLabel({ source: 'Dicom' })).toBe('DICOM');
+    expect(itemSourceLabel({ source: 'order' })).toBe('Order');
+    expect(itemSourceLabel({ source: 'User' })).toBeNull();
+    expect(itemSourceLabel({ source: 'Dictation' })).toBeNull();
+    expect(itemSourceLabel({})).toBeNull();
+    expect(itemSourceLabel(null)).toBeNull();
   });
 });

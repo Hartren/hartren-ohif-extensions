@@ -7,7 +7,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import OHIFAssistantService from '../../src/services/OHIFAssistantService/OHIFAssistantService';
-import ChatBot from '../../src/ui/ChatBot/ChatBot';
+import AssistantChatPanel from '../../src/ui/AssistantChatPanel/AssistantChatPanel';
 import { created, control } from '../__mocks__/assistant';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,6 +30,8 @@ function stateBus() {
     USER_MESSAGE: 'event::AssistantStateService:usermessage',
     SESSION_HISTORY_LOADED: 'event::AssistantStateService:sessionHistoryLoaded',
     ACTIVE_SESSION_CHANGED: 'event::AssistantStateService:activeSessionChanged',
+    TURN_ENDED: 'event::AssistantStateService:turnended',
+    USER_MESSAGE_REVISED: 'event::AssistantStateService:usermessagerevised',
     ASSISTANT_STATE_CHANGED: 'event::AssistantStateService:assistantstatechanged',
     ASSISTANT_VOICE_STATE_CHANGED: 'event::AssistantStateService:assistantvoicestatechanged',
     STATE_CHANGED: 'event::AssistantStateService:stateChanged',
@@ -38,6 +40,7 @@ function stateBus() {
     EVENTS,
     subscribe: on,
     publishAiMessage: (message: string) => emit(EVENTS.AI_RESPONDED, message),
+    publishTurnEnded: (turn: any) => emit(EVENTS.TURN_ENDED, turn),
     publishUserMessage: (message: string) => emit(EVENTS.USER_MESSAGE, message),
     publishActiveSessionChanged: (sessionId: string | null, messages: Array<{ role: string; content: string }>) =>
       emit(EVENTS.ACTIVE_SESSION_CHANGED, { sessionId, messages }),
@@ -86,10 +89,7 @@ async function mountChat() {
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <ChatBot
-        servicesManager={servicesManager}
-        settings={{ botBubble: { simStream: true, streamSpeed: STREAM_MS }, userBubble: { simStream: false }, chatInput: { botDelay: 500 } }}
-      />
+      <AssistantChatPanel servicesManager={servicesManager} typeOutStepMs={STREAM_MS} />
     );
   });
 
@@ -98,7 +98,7 @@ async function mountChat() {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0));
       });
-      if (container.textContent?.includes('No messages yet') && container.querySelector('.rcb-send-button')) {
+      if (container.querySelector('.htrn-aw-welcome') && container.querySelector('button[type="submit"]')) {
         return;
       }
     }
@@ -119,10 +119,10 @@ const wait = (ms: number) =>
     await new Promise(r => setTimeout(r, ms));
   });
 const botBubbles = (c: HTMLElement) =>
-  Array.from(c.querySelectorAll('.rcb-bot-message')).map(n => n.textContent ?? '');
+  Array.from(c.querySelectorAll('.log .ai, .log .err')).map(n => n.textContent ?? '');
 const order = (c: HTMLElement) =>
-  Array.from(c.querySelectorAll('.rcb-user-message, .rcb-bot-message')).map(n =>
-    n.className.includes('user') ? `U:${n.textContent}` : `B:${n.textContent}`
+  Array.from(c.querySelectorAll('.log .me, .log .ai, .log .err')).map(n =>
+    n.className === 'me' ? `U:${n.textContent}` : `B:${n.textContent}`
   );
 
 describe('typed-out replies that overlap', () => {
@@ -133,23 +133,29 @@ describe('typed-out replies that overlap', () => {
       agent.emitResult({ result: R1 });
       state.publishUserMessage('airways patent', 2);
     });
-    // About a third of the first reply is on screen when the second one arrives.
-    await wait(STREAM_MS * 58);
-    expect(botBubbles(container)[0].length).toBeLessThan(R1.length);
+    // The user's line arrived while the first reply was typing: the reply is shown in full first,
+    // so the new line is never typed over.
+    expect(botBubbles(container)[0]).toBe(R1);
+    expect(order(container)).toEqual([`B:${R1}`, 'U:airways patent']);
+    await act(async () => {
+      agent.emitResult({ result: R1 });
+    });
+    await wait(STREAM_MS * 10);
+    expect(botBubbles(container)[1].length).toBeLessThan(R1.length);
     await act(async () => {
       agent.emitResult({ result: R2 });
     });
-    // The first reply is shown in full straight away, and never written into the new bubble.
-    expect(botBubbles(container)[0]).toBe(R1);
+    // The reply still typing is shown in full straight away, and never written into the new bubble.
+    expect(botBubbles(container)[1]).toBe(R1);
     for (let i = 0; i < 6; i++) {
       await wait(STREAM_MS * 4);
       const now = botBubbles(container);
-      expect(now[0]).toBe(R1);
-      expect(R2.startsWith(now[1] ?? '')).toBe(true);
+      expect(now[1]).toBe(R1);
+      expect(R2.startsWith(now[2] ?? '')).toBe(true);
     }
     await wait(STREAM_MS * (R1.length + 20));
-    expect(botBubbles(container)).toEqual([R1, R2]);
-    expect(order(container)).toEqual([`B:${R1}`, 'U:airways patent', `B:${R2}`]);
+    expect(botBubbles(container)).toEqual([R1, R1, R2]);
+    expect(order(container)).toEqual([`B:${R1}`, 'U:airways patent', `B:${R1}`, `B:${R2}`]);
     await act(async () => root.unmount());
   });
 

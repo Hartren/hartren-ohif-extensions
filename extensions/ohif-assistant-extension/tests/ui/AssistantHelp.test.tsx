@@ -5,7 +5,7 @@
 import React from 'react';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
-import ChatBot from '../../src/ui/ChatBot/ChatBot';
+import AssistantChatPanel from '../../src/ui/AssistantChatPanel/AssistantChatPanel';
 import {
   ASSISTANT_HELP_INTRO,
   ASSISTANT_HELP_COMMANDS,
@@ -42,12 +42,7 @@ function makeServices() {
 }
 
 async function renderChat() {
-  render(
-    <ChatBot
-      servicesManager={{ services: makeServices() }}
-      settings={{ isOpen: true, botBubble: { simStream: false } } as any}
-    />
-  );
+  render(<AssistantChatPanel servicesManager={{ services: makeServices() }} typeOutReplies={false} />);
   return screen.findByRole('button', { name: 'Assistant help' });
 }
 

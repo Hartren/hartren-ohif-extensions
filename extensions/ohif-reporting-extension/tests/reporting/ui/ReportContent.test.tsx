@@ -48,8 +48,6 @@ function fakeApi(overrides: Record<string, any> = {}) {
     })),
     fetchImage: jest.fn(async () => new Blob(['PNG'], { type: 'image/png' })),
     extractText: jest.fn(async () => ({ text: 'Prior text', truncated: false })),
-    startRecording: jest.fn(),
-    stopRecording: jest.fn(),
     ...overrides,
   } as unknown as ReportApiClient & Record<string, jest.Mock>;
 }
@@ -924,6 +922,25 @@ describe('Report data view', () => {
       // In the jump list, with its count.
       const nav = screen.getByRole('navigation', { name: 'Report sections' });
       expect(within(nav).getByRole('button', { name: /^Other/ }).textContent).toContain('2');
+    });
+
+    it('tags the items prefilled from the study with their source, and they can be edited and deleted', async () => {
+      await mount(
+        fakeApi({
+          getReport: savedReport([
+            { itemID: 'P1', itemType: 'PatientInfo', itemText: 'Age: 54-year-old.', source: 'Dicom' },
+            { itemID: 'C1', itemType: 'ClinicalInfo', itemText: 'Indication: Synthetic reason.', source: 'Order' },
+            { itemID: 'C2', itemType: 'ClinicalInfo', itemText: 'Dictated reason.', source: 'Dictation' },
+          ]),
+        }),
+        { view: 'data' }
+      );
+      const row = (id: string) => document.querySelector(`[data-item-id="${id}"]`) as HTMLElement;
+      expect(row('P1').querySelector('.rr-source-tag')!.textContent).toBe('DICOM');
+      expect(row('C1').querySelector('.rr-source-tag')!.textContent).toBe('Order');
+      expect(row('C2').querySelector('.rr-source-tag')).toBeNull();
+      expect(within(row('P1')).getByRole('button', { name: 'Edit item' })).toBeTruthy();
+      expect(within(row('C1')).getByRole('button', { name: 'Delete item' })).toBeTruthy();
     });
 
     it('has no Other section or chip while every item has a section of its own', async () => {
@@ -2261,9 +2278,11 @@ describe('per-section Copy on the report', () => {
       ]),
     });
 
-  it('shows no section Copy before there is a report', async () => {
+  it('any state: before Generate, the template sections with text get a section Copy; empty ones do not', async () => {
     await mount();
-    expect(screen.queryAllByTestId(/^copy-section-/)).toHaveLength(0);
+    const labels = screen.queryAllByTestId(/^copy-section-/).map(b => b.getAttribute('aria-label'));
+    // The template's History section has its "Reader" label; the empty generative sections have no text yet.
+    expect(labels).toEqual(['Copy History', 'Copy Findings', 'Copy Technique']);
   });
 
   it('puts a Copy button beside each section title, over the paper and never in the report', async () => {

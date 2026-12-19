@@ -13,10 +13,12 @@ import {
   itemKey,
   itemNoun,
   OTHER_GROUP,
+  itemSourceLabel,
   otherItems,
   otherTypes,
   measurementContextLine,
   parseMeasurement,
+  isHubMeasurement,
   REPORT_INSTRUCTION_TYPE,
 } from '../itemGroups';
 import type { CurrentImageSource, ViewportImageAvailability } from '../currentImage';
@@ -26,7 +28,7 @@ import { REPORTING_EVENTS } from '../service/events';
 import { organForFinding } from '../template/findingOrgan';
 import type ReportingDataService from '../service/ReportingDataService';
 import type { EvidenceLink, EvidenceLinkChange, ReportItem } from '../types';
-import { canLinkMeasurement, linkMeasurementChanged } from '../findingLinks';
+import { canLinkMeasurement, linkLabel, linkMeasurementChanged } from '../findingLinks';
 import ConfirmDialog from './ConfirmDialog';
 import { REPORT_ITEM_DRAG_TYPE } from './RichEditor';
 import { SHOW_JUMP_BAR } from './features';
@@ -274,13 +276,6 @@ function DeleteImagePreview({ service, item, position }: { service: ReportingDat
 
 // ---- finding links -------------------------------------------------------------------
 
-function linkLabel(link: EvidenceLink): string {
-  const snap = link.snapshot ?? {};
-  const amount = [snap.value, snap.unit].filter(part => part && String(part).trim() !== '').join(' ');
-  const core = [snap.label, amount].filter(part => part && String(part).trim() !== '').join(' ');
-  return [core || 'Measurement', snap.location].filter(Boolean).join(' · ');
-}
-
 function linkNotes(link: EvidenceLink, items: ReportItem[]): string {
   return [
     link.edited ? 'edited' : null,
@@ -356,7 +351,7 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
   return (
     <span className="rr-links" data-testid="finding-links">
       {links.map(link => {
-        const label = linkLabel(link);
+        const label = linkLabel(link, allItems);
         const notes = linkNotes(link, allItems);
         if (link.state === 'suggested') {
           return (
@@ -461,6 +456,7 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
   const remove = () =>
     requestRemove({ item, noun: itemNoun(item.itemType), preview: item.itemText, failure: 'Failed to delete item.' });
 
+  const sourceLabel = itemSourceLabel(item);
   const classes = ['rr-item', cited ? 'rr-item--cited' : '', dirty ? 'rr-item--hot' : ''].filter(Boolean).join(' ');
   return (
     <li className={classes} data-item-id={item.itemID} data-item-type={item.itemType}>
@@ -501,6 +497,11 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
         <>
           <div className="rr-item-main">
             {item.itemType === 'Finding' && item.organ ? <span className="rr-tag">{item.organ}</span> : null}
+            {sourceLabel ? (
+              <span className="rr-tag rr-source-tag" title={sourceLabel === 'DICOM' ? "From the images' DICOM header" : 'From the confirmed HL7 order'}>
+                {sourceLabel}
+              </span>
+            ) : null}
             <ExpandableText text={item.itemText} />
             {item.itemType === 'Finding' ? <FindingLinks item={item} locked={locked} service={service} onError={onError} requestRemove={requestRemove} /> : null}
             {cited && <span className="rpt-sr-only">Used in the last report update</span>}
@@ -793,6 +794,13 @@ function MeasurementRow({ item, dirty, locked, service, onError, requestRemove }
       {context && (
         <p className="rr-meas-context" title={context} data-testid="measurement-context">
           {context}
+        </p>
+      )}
+      {isHubMeasurement(item) && (
+        <p className="rr-meas-origin">
+          <span className="rr-tag rr-source-tag" title="Shared by another app over FHIRcast">
+            From PACS
+          </span>
         </p>
       )}
     </li>

@@ -159,6 +159,81 @@ describe('finding chips', () => {
     expect(p.service.changeFindingLinks).toHaveBeenCalledWith('F1', [{ measurementItemId: 'M3' }]);
   });
 
+  it('shows the live measurement on a suggested and on a confirmed link, not the amount saved when it was linked', () => {
+    const live = (value: string): ReportItem => ({
+      itemID: 'M1',
+      itemType: 'Measurement',
+      itemText: JSON.stringify({ name: 'Length', value, unit: 'mm', location: 'series 3, image 38', studyUid: '1.2.3' }),
+    });
+    const snapshot = { label: 'Length', value: '33.1', unit: 'mm', location: 'series 3, image 38' };
+    const finding = (state: 'suggested' | 'linked'): ReportItem => ({
+      itemID: 'F1',
+      itemType: 'Finding',
+      itemText: 'a nodule in the right upper lobe',
+      links: [{ linkId: 'L1', measurementItemId: 'M1', state, snapshot }],
+    });
+
+    // Suggested: the measurement is edited in the viewer after the chip appeared.
+    const suggested = props(finding('suggested'), [live('33.1')]);
+    const { rerender } = render(<FindingLinks {...(suggested as any)} />);
+    expect(screen.getByText(/Suggested: Length 33\.1 mm · series 3, image 38/)).toBeTruthy();
+    const edited = props(finding('suggested'), [live('41.5')]);
+    rerender(<FindingLinks {...(edited as any)} />);
+    expect(screen.getByText(/Suggested: Length 41\.5 mm · series 3, image 38/)).toBeTruthy();
+    expect(screen.queryByText(/33\.1/)).toBeNull();
+    expect(screen.getByLabelText('Accept link to Length 41.5 mm · series 3, image 38')).toBeTruthy();
+
+    // Confirmed: the same edit shows on the linked label, and the finding's own text is not touched.
+    const linked = props(finding('linked'), [live('41.5')]);
+    const second = render(<FindingLinks {...(linked as any)} />);
+    expect(second.getAllByLabelText('Show Length 41.5 mm · series 3, image 38 in the viewer').length).toBe(1);
+    expect(linked.item.itemText).toBe('a nodule in the right upper lobe');
+    expect(linked.service.changeFindingLinks).not.toHaveBeenCalled();
+  });
+
+  it('shows no unit when the live measurement has a value but no unit, even if the snapshot had one', () => {
+    const p = props(
+      {
+        itemID: 'F1',
+        itemType: 'Finding',
+        itemText: 'x',
+        links: [{ linkId: 'L1', measurementItemId: 'M1', state: 'suggested', snapshot: { label: 'Length', value: '33.1', unit: 'mm', location: 'series 3, image 38' } }],
+      },
+      [{ itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"41.5","unit":"","location":"series 3, image 38","studyUid":"1.2.3"}' }]
+    );
+    render(<FindingLinks {...(p as any)} />);
+    expect(screen.getByText(/Suggested: Length 41\.5 · series 3, image 38/)).toBeTruthy();
+    expect(screen.queryByText(/\bmm\b/)).toBeNull();
+  });
+
+  it('shows no saved amount when the live measurement value was cleared, so a cleared value never sits next to the old saved amount', () => {
+    const snapshot = { label: 'Length', value: '33.1', unit: 'mm', location: 'series 3, image 38' };
+    const cleared: ReportItem = { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"","unit":"","location":"series 3, image 38","studyUid":"1.2.3"}' };
+    const finding = (state: 'suggested' | 'linked'): ReportItem => ({
+      itemID: 'F1',
+      itemType: 'Finding',
+      itemText: 'x',
+      links: [{ linkId: 'L1', measurementItemId: 'M1', state, snapshot }],
+    });
+    const { container } = render(<FindingLinks {...(props(finding('suggested'), [cleared]) as any)} />);
+    expect(screen.getByText(/Suggested: Length · series 3, image 38/)).toBeTruthy();
+    expect(container.textContent).not.toMatch(/33\.1/);
+    const linked = render(<FindingLinks {...(props(finding('linked'), [cleared]) as any)} />);
+    expect(linked.getAllByLabelText('Show Length · series 3, image 38 in the viewer').length).toBe(1);
+    expect(linked.container.textContent).not.toMatch(/33\.1/);
+  });
+
+  it('falls back to the saved snapshot when the linked measurement is no longer in the report', () => {
+    const p = props({
+      itemID: 'F1',
+      itemType: 'Finding',
+      itemText: 'x',
+      links: [{ linkId: 'L1', measurementItemId: 'M9', state: 'linked', measurementRemoved: true, snapshot: { label: 'Length', value: '33.1', unit: 'mm', location: 'series 3, image 38' } }],
+    });
+    render(<FindingLinks {...(p as any)} />);
+    expect(screen.getByLabelText('Show Length 33.1 mm · series 3, image 38 in the viewer')).toBeTruthy();
+  });
+
   it('lets an unlinked finding be linked by hand, and Sign says suggestions stay suggestions', async () => {
     const p = props({ itemID: 'F1', itemType: 'Finding', itemText: 'x' }, [
       { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Length","value":"8.2","unit":"mm","location":"series 3, image 142","studyUid":"1.2.3"}' },

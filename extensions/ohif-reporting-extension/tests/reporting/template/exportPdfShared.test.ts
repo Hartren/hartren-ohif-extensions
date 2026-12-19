@@ -8,7 +8,7 @@ import { join } from 'path';
  * made to both, with this pin and that one updated together, so the viewer and the standalone report editor
  * always produce the same PDF.
  */
-const SHARED_EXPORT_PDF_SHA256 = '9d49e7e87b29ac0f4876741a84032cc0f09b9c022704970d7839ac0af87b5038';
+const SHARED_EXPORT_PDF_SHA256 = '32ed5e5c4137a988d6e75e45f9c9f93354919831b2894133e3e91100d5f60e64';
 
 it('exportPdf.ts is byte-identical to the standalone report editor copy (pinned hash)', () => {
   const file = readFileSync(join(__dirname, '../../../src/reporting/template/exportPdf.ts'));

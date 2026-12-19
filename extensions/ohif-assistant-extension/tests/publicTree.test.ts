@@ -74,6 +74,8 @@ const INTERNAL_WORDS = new Set([
 const REPO_NAME = 'hartren-ohif-extensions';
 /** Public website pages the code links to, kept out of the word scan: users see these addresses in the browser. */
 const PUBLIC_PAGES = ['www.hartren.com/user/reportcreator'];
+/** Package names the code installs and imports, kept out of the word scan: they are in every install. */
+const PACKAGE_NAMES = ['@hartren/reporting-ui'];
 
 const HOSTS_AND_SECRETS = [
   /azurewebsites\.net|azurefd\.net|blob\.core\.windows\.net|vault\.azure\.net|documents\.azure\.com/,
@@ -93,7 +95,7 @@ const DOC_CLAIMS = [
 
 /** The words of a line (lower-cased), and runs of two and three words joined with "-". */
 function candidates(line: string): string[] {
-  const allowed = [REPO_NAME, ...PUBLIC_PAGES].reduce(
+  const allowed = [REPO_NAME, ...PUBLIC_PAGES, ...PACKAGE_NAMES].reduce(
     (text, name) => text.split(name).join(' '),
     line.toLowerCase()
   );

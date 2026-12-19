@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react';
 
-import ChatBot from '../../src/ui/ChatBot/ChatBot';
+import AssistantChatPanel from '../../src/ui/AssistantChatPanel/AssistantChatPanel';
 import { NOT_AUDIO_MESSAGE } from '../../src/utils/audioFile';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,18 +37,13 @@ function makeServices() {
 
 async function renderChat() {
   const services = makeServices();
-  render(
-    <ChatBot
-      servicesManager={{ services }}
-      settings={{ isOpen: true, botBubble: { simStream: false } } as any}
-    />
-  );
-  await screen.findByRole('button', { name: 'Upload audio' });
+  render(<AssistantChatPanel servicesManager={{ services }} typeOutReplies={false} />);
+  await waitFor(() => expect(document.querySelector('.upload-audio input[type="file"]')).not.toBeNull());
   return services;
 }
 
 async function pick(file: File) {
-  const input = screen.getByTestId('audio-upload-input') as HTMLInputElement;
+  const input = document.querySelector('.upload-audio input[type="file"]') as HTMLInputElement;
   await act(async () => {
     fireEvent.change(input, { target: { files: [file] } });
   });
@@ -69,18 +64,13 @@ describe('chat Upload audio control', () => {
     expect(ohifAssistantService.transcribeAudio).not.toHaveBeenCalled();
   });
 
-  it('an audio pick still attaches and uploads for transcription on send', async () => {
+  it('an audio pick is transcribed and its text is sent as a turn', async () => {
     const { ohifAssistantService } = await renderChat();
     const wav = new File(['RIFF'], 'dictation.wav', { type: 'audio/wav' });
     await pick(wav);
-    await screen.findByText('dictation.wav');
-    expect(screen.queryByText(NOT_AUDIO_MESSAGE)).toBeNull();
-    const send = document.querySelector('.rcb-send-button') as HTMLElement;
-    expect(send).not.toBeNull();
-    await act(async () => {
-      fireEvent.mouseDown(send);
-      fireEvent.click(send);
-    });
     await waitFor(() => expect(ohifAssistantService.transcribeAudio).toHaveBeenCalledWith(wav));
+    await waitFor(() => expect(ohifAssistantService.addMessage).toHaveBeenCalledWith('liver normal'));
+    expect(screen.queryByText(NOT_AUDIO_MESSAGE)).toBeNull();
+    expect(screen.getByText('liver normal')).toBeTruthy();
   });
 });

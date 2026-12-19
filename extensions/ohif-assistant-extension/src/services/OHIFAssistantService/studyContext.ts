@@ -1,12 +1,12 @@
 /**
- * Study context for the Assistant: a few clinical DICOM header values of
- * the open study, sent once per session to POST /api/Assistant/StudyContext. The server builds
- * the one statement the Assistant reads from them.
+ * Study context intake: general DICOM header values of the open study, sent once per session (and
+ * again when the report's confirmed order changes) to POST /api/StructuredReport/StudyContext for the session's report. The server merges them with the
+ * report's confirmed HL7 order, builds the one statement the Assistant reads, and saves typed PatientInfo, ClinicalInfo
+ * and Technique items in the report.
  *
- * Only the fields below are read and sent. Patient name, patient ID / MRN, accession number,
- * institution and physician names are never read here. The patient's birth date and the study date are read
- * (DICOM PatientBirthDate and StudyDate): the server saves them in the report's study context,
- * and builds the Assistant's own statement without the birth date.
+ * Only the fields below are read and sent, all from the DICOM header: the order is merged on the server, never here.
+ * Patient name, patient ID / MRN, other patient IDs, accession number, institution and physician names are never read
+ * here. The birth date is read for the report's PatientInfo item and the Assistant's statement: it is patient info.
  */
 export interface StudyContextFields {
   patientAge?: string;
@@ -19,6 +19,14 @@ export interface StudyContextFields {
   bodyPart?: string;
   contrast?: string;
   indication?: string;
+  patientWeight?: string;
+  admittingDiagnoses?: string;
+  patientHistory?: string;
+  patientComments?: string;
+  anatomicRegion?: string;
+  viewPosition?: string;
+  laterality?: string;
+  protocolName?: string;
 }
 
 /** The whitelist: request field → DICOM keyword(s) read, first non-empty wins. */
@@ -32,6 +40,14 @@ const SINGLE_FIELDS: ReadonlyArray<readonly [Exclude<keyof StudyContextFields, '
   ['bodyPart', ['BodyPartExamined']],
   ['contrast', ['ContrastBolusAgent']],
   ['indication', ['ReasonForTheRequestedProcedure', 'RequestedProcedureDescription']],
+  ['patientWeight', ['PatientWeight']],
+  ['admittingDiagnoses', ['AdmittingDiagnosesDescription']],
+  ['patientHistory', ['AdditionalPatientHistory']],
+  ['patientComments', ['PatientComments']],
+  ['anatomicRegion', ['AnatomicRegionSequence']],
+  ['viewPosition', ['ViewPosition']],
+  ['laterality', ['Laterality', 'ImageLaterality']],
+  ['protocolName', ['ProtocolName']],
 ];
 
 /** Same limits as the server, so nothing long is sent. */
@@ -39,6 +55,9 @@ const MAX_VALUE_CHARS = 120;
 const MAX_SERIES = 6;
 
 function textOf(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
   const raw = Array.isArray(value) ? value.filter(part => typeof part === 'string').join('\\') : value;
   if (typeof raw !== 'string') {
     return '';
@@ -50,7 +69,13 @@ function read(record: unknown, keyword: string): string {
   if (!record || typeof record !== 'object') {
     return '';
   }
-  return textOf((record as Record<string, unknown>)[keyword]);
+  const value = (record as Record<string, unknown>)[keyword];
+  if (keyword.endsWith('Sequence')) {
+    // A code sequence (AnatomicRegionSequence): the first item's CodeMeaning, never its code values.
+    const first = Array.isArray(value) ? value[0] : value;
+    return first && typeof first === 'object' ? textOf((first as Record<string, unknown>).CodeMeaning) : '';
+  }
+  return textOf(value);
 }
 
 /**
@@ -70,16 +95,4 @@ export function studyContextFieldsOf(instance: unknown, seriesDescriptions: unkn
     fields.seriesDescriptions = series;
   }
   return Object.keys(fields).length ? fields : null;
-}
-
-/**
- * The fields with the confirmed HL7 order's exam reason as the indication, the only order
- * value that may reach the Assistant. Without a reason the study's own DICOM indication is kept.
- */
-export function withOrderIndication(fields: StudyContextFields | null, reason: string | null): StudyContextFields | null {
-  const indication = textOf(reason);
-  if (!indication) {
-    return fields;
-  }
-  return { ...(fields ?? {}), indication };
 }

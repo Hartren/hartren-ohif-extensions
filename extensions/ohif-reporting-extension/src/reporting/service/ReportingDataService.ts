@@ -17,7 +17,7 @@ import {
 } from '../letter';
 import { readPriorReportText } from '../priorReport';
 import type { PriorFileLike } from '../priorReport';
-import { studyHeaderOf, studyLineOf } from '../studyMetadata';
+import { studyHeaderOf, studyLineOf, withOrderHeader } from '../studyMetadata';
 import {
   buildStructuredReportExport,
   hasStructuredContent,
@@ -25,6 +25,7 @@ import {
   structuredReportJson,
 } from '../exportStructured';
 import { buildExportHtml, downloadHtml, downloadPdf, embedImages, exportFileName, printHtml, saveBlob } from '../template/exportHtml';
+import { downloadBlob } from '../downloadFile';
 import { jumpToField, requiredFieldCheck, requiredFieldMessage } from '../template/omitEmptyOptional';
 import { reportClipboardHtml, reportPlainText, writeReportToClipboard } from '../copyReport';
 import { renderPdf } from '../template/exportPdf';
@@ -112,6 +113,7 @@ interface LetterCopy {
   preliminary: boolean;
   /** The sign-in it was written under (see forgetKeptLetters): a copy from before a sign-out is never sent. */
   account: number;
+  handEdited: boolean;
 }
 
 /**
@@ -372,6 +374,12 @@ export default class ReportingDataService extends PubSubService {
   // the letter
   private letterStatus: LetterStatus | null = null;
   private letterUpdatedAt: string | null = null;
+  /**
+   * The report's order header (patient name, MRN, accession) as the server saved it when an order was confirmed, for the
+   * CSV and JSON export only. Kept from the last report read, and read again when the order status settles, so the export
+   * itself never waits on the network (a phone only opens the saved file from the tap itself).
+   */
+  private orderHeader: Report['header'] = null;
   /** A letter loaded from the server, waiting for the editor and the template it was written in. */
   private restored: { html: string; templateId: string | null } | null = null;
   private edited = false;
@@ -460,6 +468,39 @@ export default class ReportingDataService extends PubSubService {
       getStudyMetadata: deps.getStudyMetadata,
       onExamReason: deps.onOrderExamReason,
     });
+    // A confirmed order writes the report header on the server: read it again once the order status settles.
+    this.subscribeOrders();
+  }
+
+  /**
+   * Subscribes to the order status for the order-header refresh. Idempotent: a second call while subscribed does nothing.
+   * The service is registered once and outlives onModeExit, which calls destroy(); mode enter calls this again.
+   */
+  subscribeOrders(): void {
+    if (this.unsubscribeOrders) {
+      return;
+    }
+    this.unsubscribeOrders = this.orders.subscribe(state => {
+      if (state.kind === 'ready' && !state.confirming) {
+        void this.refreshOrderHeader(state.reportId);
+      }
+    });
+  }
+
+  /** Reads the report's order header again. Best effort: a failed read keeps the last one. */
+  private async refreshOrderHeader(reportId: string): Promise<void> {
+    const session = this.session;
+    if (!session || this.reportId !== reportId || typeof this.api.getReport !== 'function') {
+      return;
+    }
+    try {
+      const report = await this.api.getReport(session.sessionId, reportId);
+      if (this.session?.sessionId === session.sessionId && this.reportId === reportId) {
+        this.orderHeader = report?.header ?? null;
+      }
+    } catch {
+      // Keep the last header; the export falls back to the DICOM values for anything missing.
+    }
   }
 
   /** The open report's HL7 order status. The panel asks it to check when a report opens. */
@@ -536,6 +577,7 @@ export default class ReportingDataService extends PubSubService {
     this.dirty = new Map();
     this.letterStatus = null;
     this.letterUpdatedAt = null;
+    this.orderHeader = null;
     this.restored = null;
     this.edited = false;
     this.handEdited = false;
@@ -609,6 +651,7 @@ export default class ReportingDataService extends PubSubService {
         }
 
         this.items = report.items;
+        this.orderHeader = report.header ?? null;
         this.adoptReportStudy(report);
         this.stale.reset();
         this.dirty = new Map();
@@ -641,6 +684,10 @@ export default class ReportingDataService extends PubSubService {
           // The open letter carries these edits now: they save as the open letter, not as a left one.
           this.forgetLeft(adopted.reportId as string, adopted);
           this.latestLeft.delete(adopted.reportId as string);
+          // The server copy does not include the unsaved edits: keep whether they were hand edits.
+          if (typeof adopted.handEdited === 'boolean') {
+            this.handEdited = adopted.handEdited;
+          }
           this.letterRevision += 1; // unsaved until the server has it
         }
         this.emitStale('loaded');
@@ -1144,6 +1191,8 @@ export default class ReportingDataService extends PubSubService {
       revision: this.letterRevision,
       preliminary: this.letterStatus === 'Preliminary',
       account: this.sessionAccount,
+      // Whether the letter has hand edits since the last Generate, as it is when the copy is taken.
+      handEdited: this.handEdited,
     };
   }
 
@@ -1224,6 +1273,7 @@ export default class ReportingDataService extends PubSubService {
       const saved = await this.api.saveLetter(copy.session.sessionId, reportId, copy.preliminary ? 'Prelim' : 'SaveDraft', {
         letterHtml: copy.letterHtml,
         templateId: copy.templateId,
+        handEdited: copy.handEdited,
       });
       if (copy.account === this.accountEpoch) {
         this.knownLetterTimes.set(reportId, saved?.letterUpdatedAt ?? null);
@@ -1740,6 +1790,7 @@ export default class ReportingDataService extends PubSubService {
       const report = await this.api.saveLetter(session.sessionId, reportId, action, {
         letterHtml,
         templateId: copy.templateId,
+        handEdited: copy.handEdited,
       });
       if (copy.account === this.accountEpoch) {
         // This tab's own save: a kept letter of this report is not mistaken for one written elsewhere.
@@ -1842,7 +1893,7 @@ export default class ReportingDataService extends PubSubService {
     const html = typeof report.letterHtml === 'string' ? report.letterHtml : '';
     this.restored = html.trim() !== '' ? { html, templateId: report.templateId ?? null } : null;
     this.edited = false;
-    this.handEdited = this.restored !== null;
+    this.handEdited = typeof report.handEdited === 'boolean' ? report.handEdited : this.restored !== null;
     this.previewEdited = false;
   }
 
@@ -2061,7 +2112,7 @@ export default class ReportingDataService extends PubSubService {
   }
 
   createItem(
-    input: { itemType: string; itemText: string; organ?: string; imageId?: string },
+    input: { itemType: string; itemText: string; organ?: string; imageId?: string; source?: string; toolName?: string },
     options: { fromAssistant?: boolean; preview?: Blob } = {}
   ): Promise<ReportItem> {
     return this.writeItem('create', async (session, reportId, epoch) => {
@@ -2163,8 +2214,16 @@ export default class ReportingDataService extends PubSubService {
     this.reportStudy = reportStudyOf(report?.studyID);
   }
 
-  /** Drops a pending link refresh and the viewer jump. Call from onModeExit. */
+  /** Unsubscribes from the order status (set in the constructor). */
+  private unsubscribeOrders: (() => void) | null = null;
+
+  /**
+   * Drops a pending link refresh, the order status subscription and the viewer jump. Call from onModeExit.
+   * The order status subscription is restored by subscribeOrders() on the next mode enter.
+   */
   destroy(): void {
+    this.unsubscribeOrders?.();
+    this.unsubscribeOrders = null;
     this.cancelLinkRefresh();
     this.measurementNavigator = null;
   }
@@ -2265,6 +2324,7 @@ export default class ReportingDataService extends PubSubService {
       }
     }
     this.items = report.items;
+    this.orderHeader = report.header ?? null;
     this.adoptReportStudy(report);
     this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
     this.refreshKeyImages();
@@ -2733,9 +2793,14 @@ export default class ReportingDataService extends PubSubService {
 
   /**
    * Saves the structured report as a JSON or CSV file, built in the browser from the report items, the
-   * letter (as PDF, HTML and Copy export it) and the open study's header. `false` means there is nothing
+   * letter (as PDF, HTML and Copy export it) and the open study's header, with the confirmed order's patient name, MRN
+   * and accession from the report's order header when it has one. `false` means there is nothing
    * to export: no letter and no findings, impression, recommendations or measurements. `'not-saved'` means
-   * the user dismissed the phone Save button.
+   * the user dismissed the phone Save button (JSON only).
+   *
+   * JSON is saved by the shared `saveBlob`, unchanged: on iOS it opens in a new tab, which shows the JSON
+   * as text. CSV uses `downloadBlob`, a plain `<a download>` in this page, because on iOS a `text/csv` blob
+   * opened in a new tab stays blank with its loading bar stuck (see downloadFile.ts).
    */
   async exportStructured(format: 'json' | 'csv'): Promise<boolean | 'not-saved'> {
     const letterHtml = this.editor && this.editor.hasContent() ? buildExportHtml(this.editor.getHtml()) : null;
@@ -2748,40 +2813,21 @@ export default class ReportingDataService extends PubSubService {
       letterStatus: this.letterStatus,
       letterUpdatedAt: this.letterUpdatedAt,
       template: this.selected,
-      header: studyHeaderOf(this.getStudyMetadata?.()?.instance),
+      header: withOrderHeader(studyHeaderOf(this.getStudyMetadata?.()?.instance), this.orderHeader),
       now,
     });
     if (!hasStructuredContent(data)) {
       return false;
     }
-    const blob =
-      format === 'json'
-        ? new Blob([structuredReportJson(data)], { type: 'application/json;charset=utf-8' })
-        : new Blob([structuredReportCsv(data)], { type: 'text/csv;charset=utf-8' });
-    const outcome = await saveBlob(blob, exportFileName(now, format));
-    return outcome === 'shared' || outcome === 'downloaded' ? true : 'not-saved';
-  }
-
-  // ---- recorder ---------------------------------------------------------------------------
-
-  async startRecording(): Promise<void> {
-    const session = this.requireSession();
-    const reportId = await this.ensureReportId();
-    await this.api.startRecording(session.sessionId, reportId);
-  }
-
-  /** Stops the recorder and loads the items it wrote. */
-  async stopRecording(): Promise<void> {
-    const session = this.requireSession();
-    const reportId = await this.ensureReportId();
-    try {
-      await this.api.stopRecording(session.sessionId, reportId);
-    } catch (error) {
-      // The recorder writes items, so the server refuses it once the report is signed.
-      this.noteConflict(error);
-      throw error;
+    if (format === 'csv') {
+      downloadBlob(new Blob([structuredReportCsv(data)], { type: 'text/csv;charset=utf-8' }), exportFileName(now, 'csv'));
+      return true;
     }
-    await this.reloadItems();
+    const outcome = await saveBlob(
+      new Blob([structuredReportJson(data)], { type: 'application/json;charset=utf-8' }),
+      exportFileName(now, 'json')
+    );
+    return outcome === 'shared' || outcome === 'downloaded' ? true : 'not-saved';
   }
 
   // ---- internals --------------------------------------------------------------------------

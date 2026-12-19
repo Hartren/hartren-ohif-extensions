@@ -1,0 +1,165 @@
+name: Publish npm packages
+
+# Builds the three Hartren OHIF packages and publishes them to the public npm registry
+# (https://registry.npmjs.org/, --access public):
+#   @hartren/ohif-assistant-extension, @hartren/ohif-reporting-extension, @hartren/ohif-reporting-mode
+#
+# Manual only: Actions > Publish npm packages > Run workflow on main, with the version from the
+# three package.json files (plain X.Y.Z, published with dist-tag latest).
+#
+# Publishing only happens when the workflow runs in Hartren/hartren-ohif-extensions. In any other
+# repository the run still builds, tests and checks the tarballs, then skips the publish step.
+#
+# Auth: npm Trusted Publishing (OIDC, needs id-token: write and npm >= 11.5.1) once a trusted
+# publisher is configured on npmjs.com for each package; npm tries OIDC first and otherwise uses
+# NODE_AUTH_TOKEN from the NPM_TOKEN secret. The very first publish of a new package must use the
+# token: a trusted publisher can only be added after the package exists on npm.
+# Provenance is generated when the publish runs through OIDC.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish: X.Y.Z. Must equal the version in all three package.json files'
+        required: true
+
+permissions:
+  contents: read
+  id-token: write # npm Trusted Publishing (OIDC) and provenance
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version }}
+      PUBLISH_REPOSITORY: Hartren/hartren-ohif-extensions
+    steps:
+      - name: Branch and version
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ] || ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Refused: ${VERSION} on ${GITHUB_REF}. Run from main with a plain X.Y.Z version."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: ci/package-lock.json
+      - name: npm >= 11.5.1 (Trusted Publishing), pinned
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.2
+          npm --version
+      - name: Version matches all three package.json files
+        run: |
+          set -euo pipefail
+          for dir in extensions/ohif-assistant-extension extensions/ohif-reporting-extension modes/ohif-reporting-mode; do
+            version="$(node -p "require('./${dir}/package.json').version")"
+            if [ "$version" != "$VERSION" ]; then
+              echo "::error::Input ${VERSION} does not match ${dir}/package.json version ${version}"
+              exit 1
+            fi
+          done
+      - name: Registry for @hartren is npmjs
+        run: |
+          set -euo pipefail
+          reg="$(npm config get @hartren:registry)"
+          [ "$reg" = "undefined" ] && reg="$(npm config get registry)"
+          echo "@hartren registry: $reg"
+          if [ "$reg" != "https://registry.npmjs.org/" ]; then
+            echo "::error::@hartren resolves to $reg, expected https://registry.npmjs.org/"
+            exit 1
+          fi
+      - name: No committed build output
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -qE '(^|/)dist/'; then
+            echo "::error::dist/ is tracked in git; the packages must be built from source here"
+            exit 1
+          fi
+      - run: npm ci --prefix ci --no-audit --no-fund
+      - run: npm run typecheck --prefix ci
+      - run: npm run test:assistant --prefix ci
+      - run: npm run test:reporting --prefix ci
+      - run: node --test scripts/install.test.mjs
+      - name: Build all three packages from source (clean dist)
+        run: npm run build --prefix ci
+      - name: Check the packed tarballs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pack"
+          for dir in extensions/ohif-assistant-extension extensions/ohif-reporting-extension modes/ohif-reporting-mode; do
+            name="$(node -p "require('./${dir}/package.json').name")"
+            main="$(node -p "require('./${dir}/package.json').main")"
+            (cd "$dir" && npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP/pack") > pack.json
+            tarball="$(node -p "require('./pack.json')[0].filename")"
+            tar -tzf "$RUNNER_TEMP/pack/$tarball" | sort > pack-files.txt
+            if ! grep -qx "package/${main}" pack-files.txt; then
+              echo "::error::${name}: package/${main} is missing from the tarball"
+              exit 1
+            fi
+            if grep -q '\.map$' pack-files.txt; then
+              echo "::error::${name}: the tarball contains source maps"
+              exit 1
+            fi
+            echo "${name}: $(wc -l < pack-files.txt) files, main present, no source maps"
+            echo "TARBALL_${dir//[\/-]/_}=$tarball" >> "$GITHUB_ENV"
+          done
+      - name: Decide whether this repository may publish
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" = "$PUBLISH_REPOSITORY" ]; then
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+            echo "Publishing from ${GITHUB_REPOSITORY}."
+          else
+            echo "PUBLISH=false" >> "$GITHUB_ENV"
+            echo "::notice::${GITHUB_REPOSITORY} is not ${PUBLISH_REPOSITORY}; build and checks only, nothing is published."
+          fi
+      - name: Publish to npmjs
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pack"
+          for tarball in "$TARBALL_extensions_ohif_assistant_extension" "$TARBALL_extensions_ohif_reporting_extension" "$TARBALL_modes_ohif_reporting_mode"; do
+            name="$(tar -xzOf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')"
+            if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${name}@${VERSION} is already published; skipping."
+              continue
+            fi
+            if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+              # Token publish (needed for a package's first publish): npm does not add provenance.
+              npm publish "./$tarball" --access public --ignore-scripts --tag latest
+            else
+              # Trusted Publishing (OIDC): add provenance.
+              npm publish "./$tarball" --access public --ignore-scripts --tag latest --provenance
+            fi
+          done
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Check the published versions
+        if: env.PUBLISH == 'true'
+        run: |
+          set -uo pipefail
+          for name in @hartren/ohif-assistant-extension @hartren/ohif-reporting-extension @hartren/ohif-reporting-mode; do
+            found=""
+            for _ in $(seq 1 60); do
+              found="$(npm view "${name}@${VERSION}" version 2>/dev/null || true)"
+              [ "$found" = "$VERSION" ] && break
+              sleep 15
+            done
+            latest="$(npm view "$name" dist-tags.latest 2>/dev/null || true)"
+            echo "${name}: version ${found:-<not listed>}, latest ${latest:-<unreadable>}"
+            if [ "$found" != "$VERSION" ]; then
+              echo "::error::${name}@${VERSION} is not listed on the registry"
+              exit 1
+            fi
+          done

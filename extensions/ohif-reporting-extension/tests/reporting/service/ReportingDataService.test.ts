@@ -42,8 +42,6 @@ function makeApi(overrides: Record<string, any> = {}) {
     updateItem: jest.fn(async (_s: string, _r: string, item: any) => ({ ...item })),
     deleteItem: jest.fn(async () => undefined),
     render: jest.fn(async () => [] as GenerateReportResult[]),
-    startRecording: jest.fn(async () => undefined),
-    stopRecording: jest.fn(async () => undefined),
     saveLetter: jest.fn(async (_s: string, _r: string, action: string, letter: any) => ({
       reportID: 'r1',
       items: [],
@@ -1065,21 +1063,5 @@ describe('ReportingDataService', () => {
       expect(printHtml).toHaveBeenCalledTimes(1);
     });
 
-    it('E8: start and stop recording call the server; stopping loads what the recorder wrote', async () => {
-      const grown = [...fixtureItems, { itemID: 'REC', itemType: 'Finding', itemText: 'spoken', organ: '' }];
-      const getReport = jest.fn().mockResolvedValueOnce({ reportID: 'r1', items: fixtureItems }).mockResolvedValue({ reportID: 'r1', items: grown });
-      const { service, api } = await ready({ api: makeApi({ getReport }) });
-      await service.startRecording();
-      await service.stopRecording();
-      expect(api.startRecording).toHaveBeenCalledWith('s1', 'r1');
-      expect(api.stopRecording).toHaveBeenCalledWith('s1', 'r1');
-      expect(service.getItems().map(item => item.itemID)).toContain('REC');
-    });
-
-    it('E8: a failing stop is thrown (the assistant command turns it into text)', async () => {
-      const api = makeApi({ stopRecording: jest.fn().mockRejectedValue(new ReportApiError('x', 500, 'Boom', ['no'])) });
-      const { service } = await ready({ api });
-      await expect(service.stopRecording()).rejects.toBeInstanceOf(ReportApiError);
-    });
   });
 });

@@ -2,16 +2,16 @@ import type ReportingDataService from '../service/ReportingDataService';
 import { MAX_IMAGE_BYTES, dataUrlBytes } from '../imageLimits';
 import type { ViewportCapture } from './captureViewport';
 import { parseKeyImageId } from '../keyImageIdentity';
-import { itemNoun, isStudyContextType, REPORT_INSTRUCTION_TYPE } from '../itemGroups';
+import { itemNoun, REPORT_INSTRUCTION_TYPE } from '../itemGroups';
 import { EXPERT_ANSWERS, INSTRUCTION_ANSWERS } from '../assistantEdits';
-import { createReportingCommands, guarded } from '@hartren/assistant-js';
+import { ARTICLE_ANSWER, asText } from '@hartren/reporting';
 
 /**
  * The commands the chat and voice assistant call to write report data.
  *
- * Shared recording, item, and style-instruction commands come from
- * createReportingCommands. This file keeps the viewer's includeImageInReport
- * override, which captures the active viewport into Key images.
+ * The item tools (record, update, sign) are defined here with the names and answers the Assistant client's
+ * former shared reporting commands used. This file also keeps the viewer's includeImageInReport, which
+ * captures the active viewport into Key images.
  *
  * Each command returns a string, because that is what the assistant reads back. A failure is
  * returned as text (it does not throw), so the assistant can tell the user instead of stalling.
@@ -286,10 +286,73 @@ export interface AssistantCommandOptions {
  */
 export function itemsForAssistant(items: unknown): unknown[] {
   let keyImage = 0;
-  // The saved study context holds the birth date and is for the server only: the Assistant never reads it here.
-  return (Array.isArray(items) ? items : []).filter((item: any) => !isStudyContextType(item?.itemType)).map((item: any) =>
+  // Every item is listed in full, including the study context items the server prefilled and their birth date, so the
+  // Assistant can change or delete them without dropping anything.
+  return (Array.isArray(items) ? items : []).map((item: any) =>
     item?.itemType === 'Image' ? { itemID: item.itemID, itemType: 'Image', keyImage: ++keyImage } : item
   );
+}
+
+/** What signReport answers when the host has no Sign confirmation to open. */
+export const SIGN_REPORT_UNAVAILABLE = 'Signing from the Assistant is not available here. Use the Sign button.';
+
+/** Runs a command and answers its result as text, or the failure sentence. Never throws. */
+export async function guarded(action: () => Promise<unknown>, failure: string): Promise<string> {
+  try {
+    const result = await action();
+    return typeof result === 'string' ? result : JSON.stringify(result);
+  } catch (error) {
+    return failure + ': ' + (error instanceof Error ? error.message : 'unknown error');
+  }
+}
+
+type ToolArgs = Record<string, unknown>;
+
+/**
+ * The item tools every Reporting host offers: record a finding, item, impression or recommendation, update an
+ * item, add an article (not supported) and sign (opens the Sign confirmation, never signs). Same names and
+ * answers as before the Assistant client moved its reporting commands out. No recording-session tools.
+ */
+function itemCommands(service: ReportingDataService, openSignConfirmation?: () => string | Promise<string>) {
+  const record = (itemType: string, text: unknown, failure: string, organ?: string) =>
+    guarded(() => service.createItem({ itemType, itemText: asText(text), organ }, { fromAssistant: true }), failure);
+  return {
+    recordFinding: {
+      commandFn: ({ finding, organ = null }: ToolArgs = {}) =>
+        record('Finding', finding, 'Could not record the finding', typeof organ === 'string' ? organ : ''),
+    },
+    recordReportItem: {
+      commandFn: ({ itemText, itemType }: ToolArgs = {}) =>
+        record(typeof itemType === 'string' && itemType ? itemType : 'ReportItem', itemText, 'Could not record the report item'),
+    },
+    updateReportItem: {
+      commandFn: ({ itemID, itemText, itemType }: ToolArgs = {}) =>
+        guarded(
+          () =>
+            service.updateItem(String(itemID ?? ''), {
+              ...(itemText !== undefined ? { itemText: asText(itemText) } : {}),
+              ...(typeof itemType === 'string' && itemType ? { itemType } : {}),
+            }),
+          'Could not update the report item'
+        ),
+    },
+    recordImpression: {
+      commandFn: ({ impression }: ToolArgs = {}) => record('Impression', impression, 'Could not record the impression'),
+    },
+    recordRecommendation: {
+      commandFn: ({ recommendation }: ToolArgs = {}) => record('Recommendation', recommendation, 'Could not record the recommendation'),
+    },
+    addArticle: {
+      commandFn: async () => ARTICLE_ANSWER,
+    },
+    signReport: {
+      commandFn: () =>
+        guarded(async () => {
+          if (!openSignConfirmation) return SIGN_REPORT_UNAVAILABLE;
+          return asText(await openSignConfirmation()) || SIGN_REPORT_UNAVAILABLE;
+        }, 'Could not open the Sign confirmation'),
+    },
+  };
 }
 
 export function createAssistantCommands(service: ReportingDataService, options: AssistantCommandOptions = {}) {
@@ -297,14 +360,7 @@ export function createAssistantCommands(service: ReportingDataService, options: 
     commandFn: ({ instructions }: { instructions?: unknown } = {}) => recordReportInstruction(service, instructions),
   };
   return {
-    ...createReportingCommands({
-      createItem: (item, opts) => service.createItem(item, opts),
-      getItems: async () => service.getItems(),
-      updateItem: (itemID, changes) => service.updateItem(itemID, changes),
-      startRecording: () => service.startRecording(),
-      stopRecording: () => service.stopRecording(),
-      ...(options.openSignConfirmation ? { openSignConfirmation: options.openSignConfirmation } : {}),
-    }),
+    ...itemCommands(service, options.openSignConfirmation),
     getReportItems: {
       commandFn: () => guarded(async () => itemsForAssistant(service.getItems()), 'Could not read the report items'),
     },

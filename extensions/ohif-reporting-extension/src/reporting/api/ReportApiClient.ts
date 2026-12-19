@@ -10,7 +10,6 @@ import { parseOrderQuery, parseOrderSettings } from '../orders/orderQuery';
 import type { OrderQueryResult, OrderSettings } from '../orders/orderQuery';
 import { ReportApiError } from './ReportApiError';
 import { isSavedTemplateResponse, savedTemplateOwner, templateRequestId } from '../template/templateOwner';
-import { isStudyContextType } from '../itemGroups';
 
 export interface ReportApiClientOptions {
   /** Base URL of the API, e.g. `https://host/api`. Read on every call so a config change is picked up. */
@@ -78,7 +77,7 @@ export class ReportApiClient {
     session: string,
     reportId: string,
     action: LetterAction,
-    letter: { letterHtml: string; templateId?: string }
+    letter: { letterHtml: string; templateId?: string; handEdited?: boolean }
   ): Promise<Report> {
     const response = await this.send(`/StructuredReport/${action}?${query({ session })}`, {
       method: 'POST',
@@ -86,6 +85,7 @@ export class ReportApiClient {
         structuredReportId: reportId,
         letterHtml: letter.letterHtml,
         ...(letter.templateId ? { templateId: letter.templateId } : {}),
+        ...(typeof letter.handEdited === 'boolean' ? { handEdited: letter.handEdited } : {}),
       }),
     });
     return this.toReport(await this.readJson(response));
@@ -163,7 +163,7 @@ export class ReportApiClient {
   async createItem(
     session: string,
     reportId: string,
-    item: { itemType: string; itemText: string; organ?: string; imageId?: string }
+    item: { itemType: string; itemText: string; organ?: string; imageId?: string; source?: string; toolName?: string }
   ): Promise<ReportItem> {
     const { organ, imageId, ...rest } = item;
     const body: Record<string, unknown> = { ...rest };
@@ -250,7 +250,7 @@ export class ReportApiClient {
 
   // ---- generate -----------------------------------------------------------------------------
 
-  /** `ProcessTemplateByData`: the whole template in, one suggestion per AI field out. */
+  /** `POST /StructuredReport/Generate`: the whole template in, one suggestion per AI field out. */
   async render(
     session: string,
     reportId: string,
@@ -258,8 +258,12 @@ export class ReportApiClient {
     signal?: AbortSignal
   ): Promise<GenerateReportResult[]> {
     const response = await this.send(
-      `/StructuredReport/ProcessTemplateByData?${query({ session, structuredReportId: reportId })}`,
-      { method: 'POST', body: JSON.stringify(template), signal },
+      `/StructuredReport/Generate?${query({ session, structuredReportId: reportId })}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reportItemsIds: [], template, analysisMode: 'Full' }),
+        signal,
+      },
       this.renderTimeoutMs
     );
     const data = await this.readJson(response);
@@ -267,20 +271,6 @@ export class ReportApiClient {
       throw this.unexpected('The server answered with an unexpected format.');
     }
     return data as GenerateReportResult[];
-  }
-
-  // ---- recorder -----------------------------------------------------------------------------
-
-  async startRecording(session: string, reportId: string): Promise<void> {
-    await this.send(`/StructuredReportRecorder/StartRecording/?${query({ session, structuredReportId: reportId })}`, {
-      method: 'GET',
-    });
-  }
-
-  async stopRecording(session: string, reportId: string): Promise<void> {
-    await this.send(`/StructuredReportRecorder/StopRecording/?${query({ session, structuredReportId: reportId })}`, {
-      method: 'GET',
-    });
   }
 
   // ---- HL7 orders (/api/orders) -------------------------------------------------------------
@@ -431,8 +421,8 @@ export class ReportApiClient {
 
   private toReport(raw: any): Report {
     const report = camelizeKeys<Report>(raw) ?? ({} as Report);
-    // The saved study context is for the server only: never part of the items the view works with.
-    report.items = (Array.isArray(report.items) ? report.items : []).filter(item => !isStudyContextType(item?.itemType));
+    // The study context is ordinary typed items (PatientInfo, ClinicalInfo, Technique with a source): every item is listed.
+    report.items = Array.isArray(report.items) ? report.items.filter(item => item && typeof item === 'object') : [];
     return report;
   }
 }

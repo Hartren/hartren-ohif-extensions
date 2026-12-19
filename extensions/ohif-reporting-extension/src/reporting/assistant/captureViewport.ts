@@ -19,6 +19,15 @@ export type ViewportCapture =
   /** No active viewport, a viewport still loading (no actors), no canvas, or an empty picture. */
   | { kind: 'none' };
 
+/**
+ * How the picture is encoded. Without options it is a JPEG at the canvas size, as before. maxSize caps
+ * the longer side in pixels (the picture is scaled down, never up).
+ */
+export interface CaptureEncoding {
+  readonly format?: 'image/png' | 'image/jpeg';
+  readonly maxSize?: number;
+}
+
 /** Whether the active viewport has a still picture the Add current image button can capture. */
 export type ViewportImageAvailability = 'image' | 'playing' | 'none';
 
@@ -108,19 +117,40 @@ export function activeViewportImageAvailability(servicesManager: any): ViewportI
   return state.kind === 'ready' ? 'image' : state.kind;
 }
 
-async function captureState(state: ActiveViewportState): Promise<ViewportCapture> {
+async function captureState(state: ActiveViewportState, encoding: CaptureEncoding = {}): Promise<ViewportCapture> {
   if (state.kind !== 'ready') {
     return { kind: state.kind };
   }
-  const annotated = await withAnnotations(state.canvas, state.viewport.element);
+  const annotated = await withAnnotations(state.canvas, state.viewport.element, encoding);
   if (annotated) {
     return { kind: 'image', dataUrl: annotated };
   }
-  return asCapture(state.canvas.toDataURL('image/jpeg', JPEG_QUALITY));
+  return asCapture(encode(state.canvas, encoding));
 }
 
-export async function captureActiveViewport(servicesManager: any): Promise<ViewportCapture> {
-  return captureState(activeViewportState(servicesManager));
+export async function captureActiveViewport(servicesManager: any, encoding?: CaptureEncoding): Promise<ViewportCapture> {
+  return captureState(activeViewportState(servicesManager), encoding);
+}
+
+/** The canvas as a data URL in the asked format, scaled down to maxSize; null when it cannot be scaled. */
+function encode(canvas: HTMLCanvasElement, { format = 'image/jpeg', maxSize }: CaptureEncoding): string | null {
+  const longer = Math.max(canvas.width, canvas.height);
+  let source = canvas;
+  // A maxSize that is not a usable number (NaN, Infinity, below 1) is ignored: the picture keeps its size.
+  const limit = maxSize !== undefined && Number.isFinite(maxSize) && maxSize >= 1 ? maxSize : undefined;
+  if (limit !== undefined && longer > limit) {
+    const scale = limit / longer;
+    const scaled = canvas.ownerDocument.createElement('canvas');
+    scaled.width = Math.max(1, Math.round(canvas.width * scale));
+    scaled.height = Math.max(1, Math.round(canvas.height * scale));
+    const context = scaled.getContext('2d');
+    if (!context) {
+      return null;
+    }
+    context.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+    source = scaled;
+  }
+  return format === 'image/png' ? source.toDataURL('image/png') : source.toDataURL('image/jpeg', JPEG_QUALITY);
 }
 
 /** Captures one viewport the same way as the "add image" command. */
@@ -132,14 +162,18 @@ function asCapture(dataUrl: unknown): ViewportCapture {
   return typeof dataUrl === 'string' && DATA_URL.test(dataUrl) ? { kind: 'image', dataUrl } : { kind: 'none' };
 }
 
-/** The canvas with its annotations as a JPEG data URL, or null to fall back to the plain canvas. */
-async function withAnnotations(canvas: HTMLCanvasElement, element: Element | undefined): Promise<string | null> {
+/** The canvas with its annotations as a data URL (JPEG unless asked otherwise), or null to fall back to the plain canvas. */
+async function withAnnotations(
+  canvas: HTMLCanvasElement,
+  element: Element | undefined,
+  encoding: CaptureEncoding
+): Promise<string | null> {
   try {
     const copy = await canvasWithAnnotations(canvas, element);
     if (!copy) {
       return null;
     }
-    const capture = asCapture(copy.toDataURL('image/jpeg', JPEG_QUALITY));
+    const capture = asCapture(encode(copy, encoding));
     return capture.kind === 'image' ? capture.dataUrl : null;
   } catch {
     return null;

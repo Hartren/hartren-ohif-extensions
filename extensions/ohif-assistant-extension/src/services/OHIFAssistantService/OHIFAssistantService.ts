@@ -17,7 +17,7 @@ import {
 import { resolveHartrenApiUrl } from '../../utils/hartrenApiUrl';
 import { installPopupSignIn } from '../../utils/popupSignIn';
 import { reviseUserBubble, userMessageOf } from '../../utils/reviseUserBubble';
-import { studyContextFieldsOf, withOrderIndication } from './studyContext';
+import { studyContextFieldsOf, type StudyContextFields } from './studyContext';
 
 declare global {
     interface Window {
@@ -451,6 +451,60 @@ export default class OHIFAssistantService {
         return true;
     }
 
+    /** The raw end of a turn for the chat panel's session, with whose turn it answers. */
+    private _publishTurnEnded(
+        payload: { result?: string; toolCalls?: number; failed?: boolean } | undefined,
+        owner: { study: string; sessionId: string | null } | null,
+        hadExecutionError: boolean,
+        answered: ReadonlyArray<{ study: string; sessionId: string | null }> = [],
+    ): void {
+        this._lastReplyOwner = owner ? { ...owner } : { study: '', sessionId: null };
+        let forOpenChat = true;
+        try {
+            forOpenChat = this.isReplyForOpenChat();
+        } finally {
+            this._lastReplyOwner = null;
+        }
+        try {
+            this._assistantStateService?.publishTurnEnded?.({
+                result: typeof payload?.result === 'string' ? payload.result : '',
+                toolCalls: payload?.toolCalls ?? 0,
+                failed: !!payload?.failed,
+                hadExecutionError,
+                forOpenChat,
+                ...(forOpenChat ? {} : { endsOpenChatTurn: this._endsOpenChatTurn(answered) }),
+            });
+        } catch (err) {
+            console.warn('[OHIFAssistantService] a turn-end subscriber failed:', errorLabel(err));
+        }
+    }
+
+    /**
+     * A reply not shown in the open chat still ended the open chat's wait when it answered a turn sent
+     * from the open chat in the open chat's own session: text typed there joined the previous study's
+     * turn, and assistant-js answers both in this one reply. A reply that answered only the previous
+     * study's turns, or turns of another session, leaves the open chat's own turn waiting.
+     */
+    private _endsOpenChatTurn(answered: ReadonlyArray<TurnOwner>): boolean {
+        const current = this._chatOwner();
+        return answered.some(
+            turn =>
+                this._ownsOpenChat(turn) &&
+                answered.some(other => other.study !== current.study && !!other.sessionId && other.sessionId !== turn.sessionId),
+        );
+    }
+
+    /** No reply will come for the turns in flight: the chat stops waiting (typing dots, input lock). */
+    private _publishTurnAbandoned(): void {
+        try {
+            this._assistantStateService?.publishTurnEnded?.({
+                result: '', toolCalls: 0, failed: false, hadExecutionError: false, forOpenChat: true, abandoned: true,
+            });
+        } catch {
+            // state service may already be gone
+        }
+    }
+
     /** Publishes a reply, remembering whose turn it answers (see isReplyForOpenChat). */
     private _publishReply(text: string, owner: { study: string; sessionId: string | null } | null): void {
         this._lastReplyOwner = owner ? { ...owner } : { study: '', sessionId: null };
@@ -466,7 +520,9 @@ export default class OHIFAssistantService {
         payload: { result?: string; toolCalls?: number; failed?: boolean } | undefined,
         owner: TurnOwner | null,
         hadExecutionError: boolean,
+        answered: ReadonlyArray<TurnOwner> = [],
     ): void {
+        this._publishTurnEnded(payload, owner, hadExecutionError, answered);
         if (payload?.failed) {
             this._publishReply(ASSISTANT_TURN_FAILED, owner);
             return;
@@ -713,9 +769,11 @@ export default class OHIFAssistantService {
                 const hadExecutionError = this._hadExecutionError;
                 this._hadExecutionError = false;
                 // Whose turn this answers: it may come after another study or session was opened.
+                // Which turns this reply answers, before they are taken.
+                const answered = payload?.failed ? this._pendingTurns.slice(0, 1) : this._pendingTurns.slice();
                 const owner = this._takeReplyOwner(!!payload?.failed);
                 try {
-                    this._publishTurnResult(payload, owner, hadExecutionError);
+                    this._publishTurnResult(payload, owner, hadExecutionError, answered);
                 } finally {
                     // Reporting regenerates once per turn that changed Report data.
                     this._notifyTurnEnd({
@@ -1158,6 +1216,7 @@ export default class OHIFAssistantService {
             } catch {
                 // state service may already be gone
             }
+            this._publishTurnAbandoned();
             return;
         }
         if (!this._assistantAgent) {
@@ -1318,6 +1377,7 @@ export default class OHIFAssistantService {
         } catch {
             // state service may already be gone
         }
+        this._publishTurnAbandoned();
     }
 
     /**
@@ -1689,10 +1749,9 @@ export default class OHIFAssistantService {
     private _studyContextChain: Promise<unknown> = Promise.resolve();
 
     /**
-     * The exam reason of the order(s) a report answers (null: none). It replaces the DICOM indication in the Study
-     * context, and only in a session of that same report: it is kept with its report, so another report's session never
-     * gets it, whichever of the two changes first. A session that already has the context gets it again, with the new
-     * reason. Best effort.
+     * The exam reason of the order(s) a report answers (null: none) changed. The server reads the report's confirmed orders
+     * itself and lets the order's reason win over the DICOM indication, so this only sends the Study context again
+     * for a session of that same report, for the server to refresh the statement and the order items. Best effort.
      */
     public setOrderIndication(reason: string | null, reportId: string | null): void {
         const text = reason && reason.trim() ? reason : null;
@@ -1709,11 +1768,6 @@ export default class OHIFAssistantService {
         }
         this._orderIndication = { reportId, reason: text };
         this._resendStudyContextForReport(reportId);
-    }
-
-    /** The reason for this session's report, or null (another report's reason is never returned). */
-    private _orderIndicationOfSession(): string | null {
-        return this._orderIndication && this._reportId === this._orderIndication.reportId ? this._orderIndication.reason : null;
     }
 
     private _resendStudyContextForReport(reportId: string | null): void {
@@ -1737,11 +1791,9 @@ export default class OHIFAssistantService {
         if (this._studyContextSent.has(sessionId)) {
             return false;
         }
+        // DICOM values only: the server merges the report's confirmed order, so a new order reason is a resend trigger.
         const fieldsNow = () =>
-            withOrderIndication(
-                studyContextFieldsOf(this._getStudyInstance(studyInstanceUID), this._getSeriesDescriptions(studyInstanceUID)),
-                this._orderIndicationOfSession()
-            );
+            studyContextFieldsOf(this._getStudyInstance(studyInstanceUID), this._getSeriesDescriptions(studyInstanceUID));
         if (!fieldsNow()) {
             return false;
         }
@@ -1763,17 +1815,23 @@ export default class OHIFAssistantService {
                 }
                 return false;
             }
+            // The study context belongs to the report: it goes to the Report API for the session's report.
+            const reportId = this._reportId;
+            if (!reportId || this._sessionId !== sessionId) {
+                if (latest()) {
+                    this._studyContextSent.delete(sessionId);
+                }
+                return false;
+            }
             try {
-                const res = await this._authorizedFetch(`${this._getApiBase()}/Assistant/StudyContext`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session: sessionId, fields }),
-                });
+                const res = await this._setStudyContext(sessionId, reportId, fields);
                 if (!res.ok) {
                     if (latest()) {
                         this._studyContextSent.delete(sessionId);
                     }
                     console.warn(`[OHIFAssistantService] sending the study context failed: ${res.status}`);
+                } else {
+                    this._reloadReportItems();
                 }
                 return res.ok;
             } catch (err) {
@@ -1789,9 +1847,31 @@ export default class OHIFAssistantService {
         return result;
     }
 
+    /** The server saved the study context items; the Reporting panel reads the report again so they show now, not at Generate or reload. Best effort. */
+    private _reloadReportItems(): void {
+        try {
+            void Promise.resolve(this._servicesManager.services.reportingDataService?.reloadItems?.()).catch(() => undefined);
+        } catch {
+            // The items are saved; the panel shows them at the next load.
+        }
+    }
+
     /**
-     * Tells the Assistant a report was generated, through the same StudyContext call
-     * with kind "reportGenerated". The server adds a fixed context line, once per session. Best effort.
+     * The Report API study context call, in the shape of the SDK core's reports.setStudyContext(reportId, fields):
+     * POST /StructuredReport/StudyContext?session&structuredReportId with { fields }.
+     */
+    private _setStudyContext(sessionId: string, reportId: string, fields: StudyContextFields): Promise<Response> {
+        const query = new URLSearchParams({ session: sessionId, structuredReportId: reportId });
+        return this._authorizedFetch(`${this._getApiBase()}/StructuredReport/StudyContext?${query.toString()}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields }),
+        });
+    }
+
+    /**
+     * Tells the Assistant a report was generated: POST /Assistant/Context with kind "reportGenerated".
+     * The server adds a fixed context line, once per session. Best effort.
      */
     public async sendReportGeneratedContext(): Promise<boolean> {
         const sessionId = this.getSessionId();
@@ -1799,7 +1879,7 @@ export default class OHIFAssistantService {
             return false;
         }
         try {
-            const res = await this._authorizedFetch(`${this._getApiBase()}/Assistant/StudyContext`, {
+            const res = await this._authorizedFetch(`${this._getApiBase()}/Assistant/Context`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ session: sessionId, kind: 'reportGenerated' }),
