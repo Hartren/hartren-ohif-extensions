@@ -30,6 +30,8 @@ function stateBus() {
     USER_MESSAGE: 'event::AssistantStateService:usermessage',
     SESSION_HISTORY_LOADED: 'event::AssistantStateService:sessionHistoryLoaded',
     ACTIVE_SESSION_CHANGED: 'event::AssistantStateService:activeSessionChanged',
+    TURN_ENDED: 'event::AssistantStateService:turnended',
+    USER_MESSAGE_REVISED: 'event::AssistantStateService:usermessagerevised',
     ASSISTANT_STATE_CHANGED: 'event::AssistantStateService:assistantstatechanged',
     ASSISTANT_VOICE_STATE_CHANGED: 'event::AssistantStateService:assistantvoicestatechanged',
     STATE_CHANGED: 'event::AssistantStateService:stateChanged',
@@ -39,6 +41,7 @@ function stateBus() {
     EVENTS,
     subscribe: on,
     publishAiMessage: (message: string) => emit(EVENTS.AI_RESPONDED, message),
+    publishTurnEnded: (turn: any) => emit(EVENTS.TURN_ENDED, turn),
     publishUserMessage: (message: string) => emit(EVENTS.USER_MESSAGE, message),
     publishActiveSessionChanged: (sessionId: string | null, messages: Array<{ role: string; content: string }>) =>
       emit(EVENTS.ACTIVE_SESSION_CHANGED, { sessionId, messages }),
@@ -132,7 +135,7 @@ async function openChat(servicesManager: any, alongside: React.ReactNode = null)
   });
   for (let i = 0; i < 40; i++) {
     await settle(1);
-    if (container.querySelector('.rcb-chat-input-textarea') && !container.querySelector('.rcb-session-skeleton, [class*="skeleton"]')) {
+    if (container.querySelector('.composer textarea') && !container.querySelector('.rcb-session-skeleton, [class*="skeleton"]')) {
       break;
     }
   }
@@ -145,7 +148,7 @@ async function openChat(servicesManager: any, alongside: React.ReactNode = null)
 }
 
 const input = (container: HTMLElement) =>
-  container.querySelector('.rcb-chat-input-textarea') as HTMLTextAreaElement;
+  container.querySelector('.composer textarea') as HTMLTextAreaElement;
 
 async function typeInto(container: HTMLElement, text: string) {
   const area = input(container);
@@ -157,15 +160,15 @@ async function typeInto(container: HTMLElement, text: string) {
 }
 
 const userBubbles = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll('.rcb-user-message')).map(node => node.textContent ?? '');
+  Array.from(container.querySelectorAll('.log .me')).map(node => node.textContent ?? '');
 const botText = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll('.rcb-bot-message')).map(node => node.textContent ?? '').join(' ');
+  Array.from(container.querySelectorAll('.log .ai, .log .err')).map(node => node.textContent ?? '').join(' ');
 
 async function send(container: HTMLElement, text: string) {
   await typeInto(container, text);
   await act(async () => {
-    (container.querySelector('.rcb-send-button') as HTMLElement)
-      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    (container.querySelector('button[type="submit"]') as HTMLElement)
+      .click();
   });
   // botDelay (1000 ms in the panel) before the message goes to the agent.
   await act(async () => {
@@ -194,7 +197,7 @@ describe('Assistant chat keeps its text across close, Generate and reopen', () =
   it('keeps a sent message and its reply after close + Generate + reopen', async () => {
     const { servicesManager, service } = makeServices();
     const first = await openChat(servicesManager);
-    expect(first.container.textContent).toContain('No messages yet');
+    expect(first.container.textContent).toContain("Hi, I'm your Assistant");
 
     await send(first.container, 'MRI brain: 1.2 cm enhancing lesion, left frontal lobe');
     await reply('Added it.');
@@ -204,7 +207,7 @@ describe('Assistant chat keeps its text across close, Generate and reopen', () =
     await generate(service);
 
     const again = await openChat(servicesManager);
-    expect(again.container.textContent).not.toContain('No messages yet');
+    expect(again.container.textContent).not.toContain("Hi, I'm your Assistant");
     expect(userBubbles(again.container)).toEqual(['MRI brain: 1.2 cm enhancing lesion, left frontal lobe']);
     expect(botText(again.container)).toContain('Added it.');
     await again.close();
@@ -292,7 +295,7 @@ describe('Assistant chat keeps its text across close, Generate and reopen', () =
     setUrl('?StudyInstanceUIDs=9.9.9.ct');
     const other = await openChat(servicesManager);
     expect(userBubbles(other.container)).toEqual([]);
-    expect(other.container.textContent).toContain('No messages yet');
+    expect(other.container.textContent).toContain("Hi, I'm your Assistant");
     expect(input(other.container).value).toBe('');
     await other.close();
   });
@@ -354,15 +357,15 @@ describe('Assistant chat: review fixes', () => {
       const shown = botText(first.container);
       expect(shown.length).toBeGreaterThan(0);
       expect(shown).not.toContain(full);
-      const typingTimers = intervals.live.size;
-      expect(typingTimers).toBeGreaterThan(0);
       await first.close();
-      // The typing timer stops with the chat.
-      expect(intervals.live.size).toBe(0);
+      // The typing stops with the chat: nothing is typed into the closed chat afterwards.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+      });
 
       const again = await openChat(servicesManager);
       expect(userBubbles(again.container)).toEqual(['any acute findings?']);
-      const restored = Array.from(again.container.querySelectorAll('.rcb-bot-message')).map(n => n.textContent);
+      const restored = Array.from(again.container.querySelectorAll('.log .ai, .log .err')).map(n => n.textContent);
       expect(restored).toEqual([full]);
       await again.close();
     } finally {
@@ -531,7 +534,7 @@ describe('Assistant chat: review fixes', () => {
     };
     const opening = await openChat(servicesManager, <DeliverDuringOpen />);
     const count = (container: HTMLElement) =>
-      Array.from(container.querySelectorAll('.rcb-bot-message')).filter(n => n.textContent === 'It measures 9 mm.').length;
+      Array.from(container.querySelectorAll('.log .ai, .log .err')).filter(n => n.textContent === 'It measures 9 mm.').length;
     expect(count(opening.container)).toBe(1);
     await opening.close();
 

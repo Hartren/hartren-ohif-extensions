@@ -1,9 +1,32 @@
 import { PubSubService } from '@ohif/core';
 
+/** One finished Assistant turn (see EVENTS.TURN_ENDED). */
+export interface AssistantTurnEnded {
+    result: string;
+    toolCalls: number;
+    failed: boolean;
+    /** A tool or engage error was reported during the turn. */
+    hadExecutionError: boolean;
+    /** False when the turn belongs to another study or session than the one on screen. */
+    forOpenChat: boolean;
+    /**
+     * When the turn is not for the open chat: true when it still answered a turn sent from the open
+     * chat (text typed there joined the previous study's turn), so the open chat stops waiting.
+     */
+    endsOpenChatTurn?: boolean;
+    /** No reply will come (the agent was torn down, or the send was dropped). */
+    abandoned?: boolean;
+}
+
 export default class AssistantStateService extends PubSubService {
     static EVENTS = {
         STATE_CHANGED: 'event::AssistantStateService:stateChanged',
         AI_RESPONDED: 'event::AssistantStateService:airesponded',
+        /**
+         * The end of one Assistant turn, as the agent reported it: { result, toolCalls, failed,
+         * hadExecutionError, forOpenChat, abandoned? }. The chat panel's session applies the reply rules.
+         */
+        TURN_ENDED: 'event::AssistantStateService:turnended',
         USER_MESSAGE: 'event::AssistantStateService:usermessage',
         /** { previous, text }: a resent turn (clearLast) replaces the bubble of the turn it re-sends. */
         USER_MESSAGE_REVISED: 'event::AssistantStateService:usermessagerevised',
@@ -48,6 +71,11 @@ export default class AssistantStateService extends PubSubService {
     public publishAiMessage(message) {
         this._broadcastEvent(AssistantStateService.EVENTS.AI_RESPONDED, message);
     }
+    /** A turn ended: its reply, or that no reply will come. The chat panel feeds it into the chat session. */
+    public publishTurnEnded(turn: AssistantTurnEnded) {
+        this._broadcastEvent(AssistantStateService.EVENTS.TURN_ENDED, turn);
+    }
+
     /**
      * A user bubble, same string the chat panel appends for typed text. A spoken turn also
      * passes its turn id, and the payload is then `{ text, turnId }` (see userMessageOf).

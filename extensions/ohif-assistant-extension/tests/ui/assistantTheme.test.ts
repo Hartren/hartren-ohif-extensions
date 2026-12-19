@@ -57,7 +57,7 @@ describe('assistant theme stylesheets', () => {
 describe('assistant copy', () => {
   const MODE = path.resolve(__dirname, '../../../../modes/ohif-reporting-mode/src/index.tsx');
   it('labels people see say Assistant, not Agent (other names: the public tree check)', () => {
-    for (const rel of ['ui/ChatBot/ChatBotContainer.tsx', 'ui/ChatBotBody/ChatEmptyState.tsx']) {
+    for (const rel of ['ui/AssistantChatPanel/AssistantChatPanel.tsx']) {
       expect(read(rel)).not.toMatch(/Viewer Assistant/);
     }
     const mode = fs.readFileSync(MODE, 'utf8');

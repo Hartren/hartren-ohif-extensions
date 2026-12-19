@@ -1,7 +1,6 @@
 {
   "name": "@hartren/ohif-assistant-extension",
   "version": "0.2.0",
-  "private": true,
   "description": "Assistant extension for the OHIF viewer: dictation, typed messages, audio upload and spoken replies for radiology reporting.",
   "author": "Hartren LLC",
   "license": "MIT",
@@ -30,12 +29,12 @@
   },
   "peerDependencies": {
     "@cornerstonejs/core": "^5.0.0",
-    "@ohif/core": "workspace:*",
-    "@ohif/extension-cornerstone": "workspace:*",
-    "@ohif/extension-default": "workspace:*",
-    "@ohif/i18n": "workspace:*",
-    "@ohif/ui": "workspace:*",
-    "@ohif/ui-next": "workspace:*",
+    "@ohif/core": ">=3.13.0 <3.14.0",
+    "@ohif/extension-cornerstone": ">=3.13.0 <3.14.0",
+    "@ohif/extension-default": ">=3.13.0 <3.14.0",
+    "@ohif/i18n": ">=3.13.0 <3.14.0",
+    "@ohif/ui": ">=3.13.0 <3.14.0",
+    "@ohif/ui-next": ">=3.13.0 <3.14.0",
     "prop-types": "^15.6.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -45,11 +44,16 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.20.13",
-    "@hartren/assistant-js": "3.0.1",
+    "@hartren/assistant-js": "^4.0.0",
     "@hartren/auth": "0.3.1",
-    "buffer": "^6.0.3"
+    "buffer": "^6.0.3",
+    "@hartren/reporting-ui": "^0.1.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.3"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   }
 }

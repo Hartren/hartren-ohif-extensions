@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-jest.mock('../../src/ui/ChatBot', () => ({
+jest.mock('../../src/ui/AssistantChatPanel/AssistantChatPanel', () => ({
   __esModule: true,
   default: () => <div data-testid="chatbot" />,
 }));

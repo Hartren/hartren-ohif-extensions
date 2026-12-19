@@ -15,10 +15,9 @@
  *
  * No network access and no logging: the report never leaves the browser.
  *
- * The same file is in the standalone report editor and the viewer's Reporting extension, so both
- * produce the same PDF. The two copies must stay
- * byte-identical: a test in each repo pins this file's SHA-256, so change both copies and both pins
- * together (scripts: `sha256sum exportPdf.ts`).
+ * Shared with @hartren/ohif-reporting-extension so both produce identical PDFs.
+ * Keep both copies byte-identical and update their SHA-256 test pins together
+ * (`sha256sum exportPdf.ts`).
  */
 
 /** A4 in PDF points (1/72 inch). */

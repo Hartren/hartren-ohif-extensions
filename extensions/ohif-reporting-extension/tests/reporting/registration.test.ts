@@ -33,7 +33,7 @@ jest.mock('../../src/reporting/api/ReportApiClient', () => {
 });
 
 import { reportingDataServiceRegistration } from '../../src/reporting/registration';
-import { resolveHartrenApiUrl } from '../../../ohif-assistant-extension/src/utils/hartrenApiUrl';
+import { resolveHartrenApiUrl } from '../../src/utils/hartrenApiUrl';
 
 async function firstRequestWith(config: any): Promise<string> {
   (window as any).config = config;

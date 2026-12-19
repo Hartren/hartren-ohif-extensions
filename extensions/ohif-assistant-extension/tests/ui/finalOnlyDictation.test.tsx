@@ -8,7 +8,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import OHIFAssistantService from '../../src/services/OHIFAssistantService/OHIFAssistantService';
-import ChatBot from '../../src/ui/ChatBot/ChatBot';
+import AssistantChatPanel from '../../src/ui/AssistantChatPanel/AssistantChatPanel';
 import { created, control } from '../__mocks__/assistant';
 import { userMessageOf } from '../../src/utils/reviseUserBubble';
 
@@ -35,6 +35,7 @@ function stateBus() {
     INTERIM_DRAFT: 'event::AssistantStateService:interimdraft',
     SESSION_HISTORY_LOADED: 'event::AssistantStateService:sessionHistoryLoaded',
     ACTIVE_SESSION_CHANGED: 'event::AssistantStateService:activeSessionChanged',
+    TURN_ENDED: 'event::AssistantStateService:turnended',
     ASSISTANT_STATE_CHANGED: 'event::AssistantStateService:assistantstatechanged',
     ASSISTANT_VOICE_STATE_CHANGED: 'event::AssistantStateService:assistantvoicestatechanged',
     STATE_CHANGED: 'event::AssistantStateService:stateChanged',
@@ -43,6 +44,7 @@ function stateBus() {
     EVENTS,
     subscribe: on,
     publishAiMessage: (message: string) => emit(EVENTS.AI_RESPONDED, message),
+    publishTurnEnded: (turn: any) => emit(EVENTS.TURN_ENDED, turn),
     // The same payloads as AssistantStateService: a spoken turn's bubble carries its turn id.
     publishUserMessage: (message: string, turnId?: number) =>
       emit(EVENTS.USER_MESSAGE, typeof turnId === 'number' ? { text: message, turnId } : message),
@@ -101,10 +103,7 @@ async function mountChat() {
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <ChatBot
-        servicesManager={servicesManager}
-        settings={{ botBubble: { simStream: false }, userBubble: { simStream: false }, chatInput: { botDelay: 500 } }}
-      />
+      <AssistantChatPanel servicesManager={servicesManager} typeOutReplies={false} />
     );
   });
 
@@ -113,7 +112,7 @@ async function mountChat() {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0));
       });
-      if (container.textContent?.includes('No messages yet') && container.querySelector('.rcb-send-button')) {
+      if (container.querySelector('.htrn-aw-welcome') && container.querySelector('button[type="submit"]')) {
         return;
       }
     }
@@ -124,7 +123,7 @@ async function mountChat() {
 }
 
 function userBubbles(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll('.rcb-user-message')).map(node => node.textContent ?? '');
+  return Array.from(container.querySelectorAll('.log .me')).map(node => node.textContent ?? '');
 }
 
 function noDraftShown(container: HTMLElement): void {
@@ -155,7 +154,7 @@ describe('Dictation shows and records final results only', () => {
     noDraftShown(container);
     expect(bus.drafts.filter(Boolean)).toEqual([]);
     expect(container.textContent).not.toContain('small left');
-    expect(container.textContent).toContain('No messages yet');
+    expect(container.textContent).toContain("Hi, I'm your Assistant");
     expect(userBubbles(container)).toEqual([]);
     expect(userMessages).toEqual([]);
     expect(addMessage).not.toHaveBeenCalled();
@@ -274,14 +273,14 @@ describe('One user bubble per turn sent (onUserTurn)', () => {
       agent.emitRecognition({ transcript: 'no effusion', timestamp: 100 });
       agent.emitUserTurn({ text: 'no effusion' });
     });
-    // A later bubble with the same words that is not this turn's (typed, or an uploaded recording).
-    await act(async () => bus.publishUserMessage('no effusion'));
-    expect(userBubbles(container)).toEqual(['no effusion', 'no effusion']);
+    // A later bubble that is not this turn's (an older client's final piece).
+    await act(async () => bus.publishUserMessage('and no edema'));
+    expect(userBubbles(container)).toEqual(['no effusion', 'and no edema']);
     await act(async () => {
       agent.emitRecognition({ transcript: 'or pneumothorax', timestamp: 2000 });
       agent.emitUserTurn({ text: 'no effusion or pneumothorax', clearLast: true });
     });
-    expect(userBubbles(container)).toEqual(['no effusion or pneumothorax', 'no effusion']);
+    expect(userBubbles(container)).toEqual(['no effusion or pneumothorax', 'and no edema']);
     await act(async () => root.unmount());
   });
 

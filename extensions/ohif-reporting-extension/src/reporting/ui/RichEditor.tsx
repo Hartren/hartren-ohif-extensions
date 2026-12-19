@@ -228,7 +228,8 @@ export default function RichEditor({ service }: Props) {
   const stopResizeRef = useRef<(() => void) | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   // A Copy button on each section of the letter, drawn over the paper, never in it, so the saved,
-  // printed, downloaded and copied report has no buttons. Shown once there is a report, signed or not.
+  // printed, downloaded and copied report has no buttons. Shown in any report state (before Generate,
+  // draft, preliminary or signed) for sections that have text to copy. A new letter re-places them.
   const hasLetter = service.getLetterState().hasLetter;
   const [sectionCopies, setSectionCopiesState] = useState<SectionCopyButton[]>([]);
   const setSectionCopies = (next: SectionCopyButton[]) =>
@@ -518,7 +519,7 @@ export default function RichEditor({ service }: Props) {
   const layoutSectionCopies = () => {
     const paper = documentRef.current;
     const wrap = paperWrapRef.current;
-    setSectionCopies(paper && wrap && hasLetter ? sectionCopyButtons(paper, wrap) : []);
+    setSectionCopies(paper && wrap ? sectionCopyButtons(paper, wrap) : []);
   };
   const layoutCopiesRef = useRef(layoutSectionCopies);
   layoutCopiesRef.current = layoutSectionCopies;

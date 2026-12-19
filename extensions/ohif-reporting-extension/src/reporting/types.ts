@@ -1,7 +1,7 @@
 /**
  * Shapes shared by the reporting code. They mirror what the Hartren API sends and expects:
  * report items (`StructuredReportItem`), templates (`StructuredReportTemplate`) and the suggestions
- * returned by `ProcessTemplateByData`.
+ * returned by `POST /StructuredReport/Generate`.
  */
 
 /** A finding's link to a synced measurement, as the server stores it. */
@@ -49,6 +49,11 @@ export interface ReportItem {
   imageId?: string;
   /** Findings only. */
   links?: EvidenceLink[] | null;
+  /**
+   * Where the item came from: `Dicom` or `Order` when the server prefilled it from the study,
+   * `Dictation`, `User` (typed or edited by the radiologist), `Template`, or empty for older items. Set by the server.
+   */
+  source?: string | null;
   [extra: string]: unknown;
 }
 
@@ -110,11 +115,25 @@ export interface Report {
   templateId?: string;
   /** The saved letter, as the server stored (and sanitised) it. Empty until a letter was saved. */
   letterHtml?: string;
+  /** True when the saved report body has hand edits since the last Generate. */
+  handEdited?: boolean;
   /** `Draft`, `Preliminary` or `Signed`. Empty until a letter was saved. */
   letterStatus?: string;
   /** UTC time of the last letter save. */
   letterUpdatedAt?: string;
+  /**
+   * Report header from the confirmed HL7 order, for single-report export only: never a report item.
+   * Absent when the report has no confirmed order.
+   */
+  header?: ReportHeader | null;
   [extra: string]: unknown;
+}
+
+/** The report's header values from its confirmed HL7 order. Several accession numbers are joined with "; ". */
+export interface ReportHeader {
+  patientName?: string | null;
+  patientId?: string | null;
+  accessionNumber?: string | null;
 }
 
 export type StaleReason = 'data' | 'rendered' | 'template' | 'loaded' | 'reset';

@@ -38,7 +38,8 @@ module.exports = {
       },
     ],
   },
-  transformIgnorePatterns: [],
+  // The Reporting UI package is a prebuilt bundle: load it as is.
+  transformIgnorePatterns: ['/node_modules/@hartren/reporting-ui/'],
   moduleNameMapper: {
     // Mock the private client so tests never load it.
     '^@hartren/assistant-js$': '<rootDir>/tests/__mocks__/assistant.ts',

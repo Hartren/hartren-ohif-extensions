@@ -109,3 +109,22 @@ export function studyHeaderOf(instance: unknown): StudyHeaderFields {
     modality: textOf(record.Modality),
   };
 }
+
+/**
+ * The export header with the report's order header applied: the confirmed HL7 order's patient name,
+ * MRN and accession number(s) win over the open study's DICOM values when the server has them; a blank one keeps the
+ * DICOM value. The order header is saved on the report only for export and is never a report item.
+ */
+export function withOrderHeader(
+  dicom: StudyHeaderFields,
+  order: { patientName?: string | null; patientId?: string | null; accessionNumber?: string | null } | null | undefined
+): StudyHeaderFields {
+  const pick = (value: unknown, fallback: string | null): string | null =>
+    typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  return {
+    ...dicom,
+    patientName: pick(order?.patientName ? formatPersonName(String(order.patientName)) : null, dicom.patientName),
+    patientId: pick(order?.patientId, dicom.patientId),
+    accessionNumber: pick(order?.accessionNumber, dicom.accessionNumber),
+  };
+}

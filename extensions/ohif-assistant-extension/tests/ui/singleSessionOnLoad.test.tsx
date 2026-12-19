@@ -35,6 +35,8 @@ function stateBus() {
     USER_MESSAGE: 'event::AssistantStateService:usermessage',
     SESSION_HISTORY_LOADED: 'event::AssistantStateService:sessionHistoryLoaded',
     ACTIVE_SESSION_CHANGED: 'event::AssistantStateService:activeSessionChanged',
+    TURN_ENDED: 'event::AssistantStateService:turnended',
+    USER_MESSAGE_REVISED: 'event::AssistantStateService:usermessagerevised',
     ASSISTANT_STATE_CHANGED: 'event::AssistantStateService:assistantstatechanged',
     ASSISTANT_VOICE_STATE_CHANGED: 'event::AssistantStateService:assistantvoicestatechanged',
     STATE_CHANGED: 'event::AssistantStateService:stateChanged',
@@ -44,6 +46,7 @@ function stateBus() {
     EVENTS,
     subscribe: on,
     publishAiMessage: (message: string) => emit(EVENTS.AI_RESPONDED, message),
+    publishTurnEnded: (turn: any) => emit(EVENTS.TURN_ENDED, turn),
     publishUserMessage: (message: string) => emit(EVENTS.USER_MESSAGE, message),
     publishActiveSessionChanged: (sessionId: string | null, messages: Array<{ role: string; content: string }>) =>
       emit(EVENTS.ACTIVE_SESSION_CHANGED, { sessionId, messages }),

@@ -37,20 +37,36 @@ describe('studyContextFieldsOf', () => {
   });
 });
 
-// The confirmed order's exam reason is the indication the Assistant reads.
-describe('withOrderIndication', () => {
-  const { withOrderIndication } = jest.requireActual('../../src/services/OHIFAssistantService/studyContext');
-
-  it('replaces the DICOM indication with the order exam reason, cleaned and capped', () => {
-    const fields = { modality: 'CT', indication: 'DICOM reason' };
-    expect(withOrderIndication(fields, ' Fictional\ncough  evaluation ')).toEqual({ modality: 'CT', indication: 'Fictional cough evaluation' });
-    expect(withOrderIndication(null, 'x'.repeat(500))?.indication).toHaveLength(120);
+// The extra general header values, read from the DICOM header only.
+describe('studyContextFieldsOf, general header values', () => {
+  it('reads weight, history, comments, diagnoses, region, view, laterality and protocol', () => {
+    const fields = studyContextFieldsOf({
+      PatientWeight: 70,
+      AdmittingDiagnosesDescription: 'Fictional diagnosis',
+      AdditionalPatientHistory: 'Fictional history',
+      PatientComments: 'Fictional comment',
+      AnatomicRegionSequence: [{ CodeValue: 'T-D3000', CodingSchemeDesignator: 'SRT', CodeMeaning: 'Chest' }],
+      ViewPosition: 'PA',
+      ImageLaterality: 'R',
+      ProtocolName: 'Chest routine',
+      OtherPatientIDs: 'SIM-OTHER-1',
+      InstitutionName: 'Synthetic Hospital',
+      ReferringPhysicianName: 'WHO^DR',
+    });
+    expect(fields).toEqual({
+      patientWeight: '70',
+      admittingDiagnoses: 'Fictional diagnosis',
+      patientHistory: 'Fictional history',
+      patientComments: 'Fictional comment',
+      anatomicRegion: 'Chest',
+      viewPosition: 'PA',
+      laterality: 'R',
+      protocolName: 'Chest routine',
+    });
+    expect(JSON.stringify(fields)).not.toMatch(/T-D3000|SIM-OTHER|Synthetic|WHO/);
   });
 
-  it('keeps the DICOM indication when there is no exam reason', () => {
-    const fields = { modality: 'CT', indication: 'DICOM reason' };
-    expect(withOrderIndication(fields, null)).toBe(fields);
-    expect(withOrderIndication(fields, '   ')).toBe(fields);
-    expect(withOrderIndication(null, null)).toBeNull();
+  it('prefers the series Laterality over ImageLaterality, and ignores an empty region sequence', () => {
+    expect(studyContextFieldsOf({ Laterality: 'L', ImageLaterality: 'R', AnatomicRegionSequence: [] })).toEqual({ laterality: 'L' });
   });
 });

@@ -331,7 +331,7 @@ describe('OHIFAssistantService sends the study context once per session', () => 
     delete services.displaySetService;
   });
 
-  const contextCalls = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith('/Assistant/StudyContext'));
+  const contextCalls = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).includes('/StructuredReport/StudyContext?'));
 
   it('posts the whitelisted header values (with the birth date and study date) with the new session, and never the name, MRN or other identifiers', async () => {
     services.displaySetService = { getActiveDisplaySets: () => [set('Axial 1mm'), set('Coronal'), set('Axial 1mm'), set('Other study', '9.9')] };
@@ -339,10 +339,9 @@ describe('OHIFAssistantService sends the study context once per session', () => 
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(contextCalls()).toHaveLength(1);
     const [url, init] = contextCalls()[0];
-    expect(url).toBe('https://api.example/api/Assistant/StudyContext');
+    expect(url).toBe('https://api.example/api/StructuredReport/StudyContext?session=s-1&structuredReportId=r-1');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({
-      session: 's-1',
       fields: {
         patientAge: '054Y',
         patientSex: 'F',
@@ -359,6 +358,45 @@ describe('OHIFAssistantService sends the study context once per session', () => 
     expect(init.body).not.toMatch(/DOE|JANE|MRN-0001|ACC-9|Synthetic Hospital|WHO\^DR/);
   });
 
+  it('has the Reporting panel read the report again after the study context is saved, and not when the save fails', async () => {
+    services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
+    const reloadItems = jest.fn().mockResolvedValue(undefined);
+    services.reportingDataService = { reloadItems };
+    try {
+      await make().createAndStartNewSession();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(contextCalls()).toHaveLength(1);
+      expect(reloadItems).toHaveBeenCalledTimes(1);
+
+      reloadItems.mockClear();
+      (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+        url.endsWith('/sessions') ? { ok: true, json: async () => ({ sessionId: 's-2', reportId: 'r-2' }) } : { ok: false, status: 500, json: async () => ({}) }
+      );
+      await make().createAndStartNewSession();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(contextCalls().length).toBeGreaterThan(1);
+      expect(reloadItems).not.toHaveBeenCalled();
+    } finally {
+      delete services.reportingDataService;
+    }
+  });
+
+  it('still sends when the Reporting panel cannot reload (the call throws)', async () => {
+    services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
+    services.reportingDataService = {
+      reloadItems: () => {
+        throw new Error('not ready');
+      },
+    };
+    try {
+      await expect(make().createAndStartNewSession()).resolves.not.toThrow();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(contextCalls()).toHaveLength(1);
+    } finally {
+      delete services.reportingDataService;
+    }
+  });
+
   it('sends it once for a session, also when the session is selected again', async () => {
     services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
     const service = make();
@@ -369,7 +407,61 @@ describe('OHIFAssistantService sends the study context once per session', () => 
     await service.selectSession('s-7', 'r-7');
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(contextCalls()).toHaveLength(1);
-    expect(JSON.parse(contextCalls()[0][1].body).session).toBe('s-7');
+    expect(new URL(contextCalls()[0][0]).searchParams.get('session')).toBe('s-7');
+    expect(new URL(contextCalls()[0][0]).searchParams.get('structuredReportId')).toBe('r-7');
+  });
+
+  it('sends nothing while the session has no report, since the study context belongs to the report', async () => {
+    services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/sessions') ? { ok: true, json: async () => ({ sessionId: 's-9' }) } : { ok: true, status: 204, json: async () => ({}) }
+    );
+    await make().createAndStartNewSession();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(contextCalls()).toHaveLength(0);
+  });
+
+  it('sends it once the report id arrives later in the same session', async () => {
+    services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/sessions')
+        ? { ok: true, json: async () => ({ sessionId: 's-9' }) }
+        : String(url).includes('/messages') || String(url).includes('/sessions/')
+          ? { ok: true, json: async () => [] }
+          : { ok: true, status: 204, json: async () => ({}) }
+    );
+    const service = make();
+    await service.createAndStartNewSession();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(contextCalls()).toHaveLength(0);
+
+    await service.selectSession('s-9', 'r-9');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(contextCalls()).toHaveLength(1);
+    const url = new URL(contextCalls()[0][0]);
+    expect([url.searchParams.get('session'), url.searchParams.get('structuredReportId')]).toEqual(['s-9', 'r-9']);
+
+    await service.selectSession('s-9', 'r-9');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(contextCalls()).toHaveLength(1);
+  });
+
+  it('sends to the report that arrives while the first send is still waiting', async () => {
+    services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/sessions')
+        ? { ok: true, json: async () => ({ sessionId: 's-10' }) }
+        : String(url).includes('/messages') || String(url).includes('/sessions/')
+          ? { ok: true, json: async () => [] }
+          : { ok: true, status: 204, json: async () => ({}) }
+    );
+    const service = make();
+    await service.createAndStartNewSession();
+    await service.selectSession('s-10', 'r-10');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(contextCalls()).toHaveLength(1);
+    expect(new URL(contextCalls()[0][0]).searchParams.get('structuredReportId')).toBe('r-10');
   });
 
   it('lists the series of the only loaded study when its UID differs from the URL one', async () => {
@@ -388,7 +480,7 @@ describe('OHIFAssistantService sends the study context once per session', () => 
 
     services.displaySetService = { getActiveDisplaySets: () => [set('Axial')] };
     (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
-      if (String(url).endsWith('/StudyContext')) {
+      if (String(url).includes('/StudyContext')) {
         throw new TypeError('network down');
       }
       return url.endsWith('/sessions') ? { ok: true, json: async () => ({ sessionId: 's-2', reportId: 'r-2' }) } : { ok: true, json: async () => ({}) };
@@ -419,11 +511,11 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
     delete services.displaySetService;
   });
 
-  const contextCalls = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith('/Assistant/StudyContext'));
+  const contextCalls = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).includes('/StructuredReport/StudyContext?'));
   const indications = () => contextCalls().map(([, init]) => JSON.parse(init.body).fields.indication);
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-  it('sends the reason again to the session of that report, in place of the DICOM indication', async () => {
+  it('sends the DICOM context again to the session of that report when its order reason changes; the server merges the order', async () => {
     const service = make();
     await service.createAndStartNewSession();
     await settle();
@@ -431,7 +523,7 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
 
     service.setOrderIndication('Fictional abdominal pain', 'r-1');
     await settle();
-    expect(indications()).toEqual(['Cough', 'Fictional abdominal pain']);
+    expect(indications()).toEqual(['Cough', 'Cough']);
 
     service.setOrderIndication('Fictional abdominal pain', 'r-1');
     await settle();
@@ -439,7 +531,8 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
 
     service.setOrderIndication(null, 'r-1');
     await settle();
-    expect(indications()).toEqual(['Cough', 'Fictional abdominal pain', 'Cough']);
+    expect(indications()).toEqual(['Cough', 'Cough', 'Cough']);
+    expect(contextCalls().map(([, init]) => String(init.body)).join()).not.toContain('abdominal');
   });
 
   it('never gives one report\'s reason to another report\'s session', async () => {
@@ -448,7 +541,7 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
     await settle();
     service.setOrderIndication('Fictional reason of report one', 'r-1');
     await settle();
-    expect(indications().at(-1)).toBe('Fictional reason of report one');
+    expect(contextCalls()).toHaveLength(2);
 
     // A new session (and report) opens before the Reporting panel has cleared anything.
     nextReport = 'r-2';
@@ -472,7 +565,7 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
       if (url.endsWith('/sessions')) {
         return { ok: true, json: async () => ({ sessionId: 's-r-1', reportId: 'r-1' }) };
       }
-      if (url.endsWith('/Assistant/StudyContext') && n++ === 0) {
+      if (url.includes('/StructuredReport/StudyContext') && n++ === 0) {
         await first;
       }
       return { ok: true, status: 204, json: async () => ({}) };
@@ -488,7 +581,7 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
     await settle();
     await settle();
 
-    expect(indications()).toEqual(['Cough', 'Fictional reason B']);
+    expect(indications()).toEqual(['Cough', 'Cough']); // A was dropped: B's send carries the newest values
   });
 
   it('does not mark the context as sent for good when the newest send fails', async () => {
@@ -501,9 +594,11 @@ describe('OHIFAssistantService puts the confirmed order\'s exam reason in the st
     service.setOrderIndication('Fictional reason', 'r-1');
     await settle();
     (global.fetch as jest.Mock).mockImplementation(async () => ({ ok: true, status: 204, json: async () => ({}) }));
+    const before = contextCalls().length;
     service.setOrderIndication('Fictional reason two', 'r-1');
     await settle();
-    expect(indications().at(-1)).toBe('Fictional reason two');
+    expect(contextCalls().length).toBe(before + 1);
+    expect(indications().at(-1)).toBe('Cough');
   });
 });
 
@@ -1449,7 +1544,7 @@ describe('OHIFAssistantService session after destroy', () => {
 });
 
 // The end of each turn goes to Reporting (Auto-generate), and a generated report is
-// told to the Assistant through the same StudyContext call.
+// told to the Assistant through POST /Assistant/Context.
 describe('turn end and the report-generated context', () => {
   beforeEach(() => {
     sessionStorage.setItem('_radt', 't');
@@ -1507,9 +1602,11 @@ describe('turn end and the report-generated context', () => {
     await svc.createAndStartNewSession();
     (global.fetch as jest.Mock).mockClear();
     await expect(svc.sendReportGeneratedContext()).resolves.toBe(true);
-    const calls = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith('/Assistant/StudyContext'));
+    const calls = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith('/Assistant/Context'));
     expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('https://api.example/api/Assistant/Context');
     expect(JSON.parse(calls[0][1].body)).toEqual({ session: 's-1', kind: 'reportGenerated' });
+    expect((global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).includes('StudyContext'))).toHaveLength(0);
   });
 
   it('is false, and throws nothing, without a session or when the call fails', async () => {

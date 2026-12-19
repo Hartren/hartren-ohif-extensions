@@ -5,6 +5,7 @@ import { getPopupViewerAuth } from '../../../ohif-assistant-extension/src/utils/
 import { popupSignInView, waitsForPopupSignIn } from './popupSignInView';
 import { useReportingState } from '../hooks/useReportingState';
 import {
+  confirmGenerate,
   exportReport,
   issuePrelim,
   notifyReporting,
@@ -31,6 +32,7 @@ import { formatLetterTime } from '../reporting/ui/ReportView';
 import OrderStatusCard from '../reporting/orders/OrderStatusCard';
 import '../reporting/ui/reporting.css';
 import './ReportingColumn.css';
+import FhircastStatus from './FhircastStatus';
 import { REPORT_PREVIEW_LABEL } from '../reporting/ui/labels';
 import { AUTO_GENERATE_KEY, WARN_HAND_EDITS_KEY, readSetting, writeSetting } from '../reporting/assistantEdits';
 import { REPORTING_EVENTS } from '../reporting/service/events';
@@ -400,7 +402,6 @@ export default function ReportingColumn({ servicesManager }) {
     writeSetting(AUTO_GENERATE_KEY, value);
     setAutoGenerateState(value);
   };
-  const setWarnHandEdits = (value: boolean) => writeSetting(WARN_HAND_EDITS_KEY, value);
   // Auto-generate sits on the Report preview heading line, so it takes no row of its own.
   const autoGenerateOption = sessionReady ? (
     <label className="rpt-auto-generate">
@@ -413,13 +414,13 @@ export default function ReportingColumn({ servicesManager }) {
       <span>{AUTO_GENERATE_LABEL}</span>
     </label>
   ) : null;
-  // "Do not show this again" on the hand-edit warning: checked by default, applied when Generate is confirmed.
-  const dontShowAgainRef = useRef(true);
+  // "Do not show this again" on the hand-edit warning: unchecked by default, applied when Generate is confirmed.
+  const dontShowAgainRef = useRef(false);
 
   // An Assistant turn wants a regenerate over hand edits: the same warning first.
   useEffect(() => {
     const { unsubscribe } = reportingDataService.subscribe(REPORTING_EVENTS.GENERATE_CONFIRM_REQUESTED, () => {
-      dontShowAgainRef.current = true;
+      dontShowAgainRef.current = false;
       setDialog(current => current ?? 'generate');
     });
     return unsubscribe;
@@ -430,7 +431,7 @@ export default function ReportingColumn({ servicesManager }) {
     // hand-typed text (edited since the last Generate, saved or not, or a saved letter loaded back),
     // unless the radiologist turned the warning off.
     if (state.hasRendered && state.handEdited && readSetting(WARN_HAND_EDITS_KEY, true)) {
-      dontShowAgainRef.current = true;
+      dontShowAgainRef.current = false;
       setDialog('generate');
       return;
     }
@@ -517,11 +518,8 @@ export default function ReportingColumn({ servicesManager }) {
         setDialog(null);
         await runNewReport();
       } else if (action === 'generate') {
-        if (dontShowAgainRef.current) {
-          setWarnHandEdits(false);
-        }
         setDialog(null);
-        await updateReport(servicesManager);
+        await confirmGenerate(servicesManager, dontShowAgainRef.current);
       } else if (action === 'prelim') {
         await issuePrelim(servicesManager);
         setDialog(null);
@@ -621,6 +619,9 @@ export default function ReportingColumn({ servicesManager }) {
               </button>
             </div>
           </header>
+
+          {/* FHIRcast: which hub Reporting follows. Nothing while following is off. */}
+          <FhircastStatus servicesManager={servicesManager} />
 
           {/* The order card sits above Template, so it shows on both views. */}
           {sessionId && <OrderStatusCard service={reportingDataService} />}
@@ -844,7 +845,7 @@ export default function ReportingColumn({ servicesManager }) {
                     <input
                       type="checkbox"
                       data-testid="dont-show-again"
-                      defaultChecked
+                      defaultChecked={false}
                       onChange={event => {
                         dontShowAgainRef.current = event.target.checked;
                       }}

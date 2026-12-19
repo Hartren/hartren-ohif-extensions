@@ -6,7 +6,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import OHIFAssistantService from '../../src/services/OHIFAssistantService/OHIFAssistantService';
-import ChatBot from '../../src/ui/ChatBot/ChatBot';
+import AssistantChatPanel from '../../src/ui/AssistantChatPanel/AssistantChatPanel';
 import { created, control } from '../__mocks__/assistant';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +28,8 @@ function stateBus() {
     USER_MESSAGE: 'event::AssistantStateService:usermessage',
     SESSION_HISTORY_LOADED: 'event::AssistantStateService:sessionHistoryLoaded',
     ACTIVE_SESSION_CHANGED: 'event::AssistantStateService:activeSessionChanged',
+    TURN_ENDED: 'event::AssistantStateService:turnended',
+    USER_MESSAGE_REVISED: 'event::AssistantStateService:usermessagerevised',
     ASSISTANT_STATE_CHANGED: 'event::AssistantStateService:assistantstatechanged',
     ASSISTANT_VOICE_STATE_CHANGED: 'event::AssistantStateService:assistantvoicestatechanged',
     STATE_CHANGED: 'event::AssistantStateService:stateChanged',
@@ -36,6 +38,7 @@ function stateBus() {
     EVENTS,
     subscribe: on,
     publishAiMessage: (message: string) => emit(EVENTS.AI_RESPONDED, message),
+    publishTurnEnded: (turn: any) => emit(EVENTS.TURN_ENDED, turn),
     publishUserMessage: (message: string) => emit(EVENTS.USER_MESSAGE, message),
     publishActiveSessionChanged: (sessionId: string | null, messages: Array<{ role: string; content: string }>) =>
       emit(EVENTS.ACTIVE_SESSION_CHANGED, { sessionId, messages }),
@@ -84,10 +87,7 @@ async function mountChat() {
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <ChatBot
-        servicesManager={servicesManager}
-        settings={{ botBubble: { simStream: false }, userBubble: { simStream: false }, chatInput: { botDelay: 500 } }}
-      />
+      <AssistantChatPanel servicesManager={servicesManager} typeOutReplies={false} />
     );
   });
 
@@ -96,7 +96,7 @@ async function mountChat() {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0));
       });
-      if (container.textContent?.includes('No messages yet') && container.querySelector('.rcb-send-button')) {
+      if (container.querySelector('.htrn-aw-welcome') && container.querySelector('button[type="submit"]')) {
         return;
       }
     }
@@ -107,7 +107,7 @@ async function mountChat() {
 }
 
 function userBubbles(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll('.rcb-user-message')).map(node => node.textContent ?? '');
+  return Array.from(container.querySelectorAll('.log .me')).map(node => node.textContent ?? '');
 }
 
 describe('Assistant chat spoken turns', () => {
@@ -122,7 +122,7 @@ describe('Assistant chat spoken turns', () => {
       agent.emitRecognition({ transcript: 'compare the prior study', timestamp: t + 1 });
     });
     expect(userBubbles(container)).toEqual(['compare the prior study']);
-    expect(container.querySelector('.rcb-bot-message')).toBeNull();
+    expect(container.querySelector('.log .ai, .log .err')).toBeNull();
 
     jest.useFakeTimers();
     try {
@@ -135,8 +135,8 @@ describe('Assistant chat spoken turns', () => {
     }
     expect(userBubbles(container)).toEqual(['compare the prior study']);
     expect(container.textContent).toContain('No change on the prior.');
-    const bubbles = Array.from(container.querySelectorAll('.rcb-user-message, .rcb-bot-message'));
-    expect(bubbles[0].className).toContain('rcb-user-message');
+    const bubbles = Array.from(container.querySelectorAll('.log .me, .log .ai, .log .err'));
+    expect(bubbles[0].className).toBe('me');
     await act(async () => root.unmount());
   });
 
@@ -173,13 +173,16 @@ describe('Assistant chat spoken turns', () => {
   it('still shows one bubble for a typed message', async () => {
     const { container, root, agent } = await mountChat();
     const addMessage = jest.spyOn(agent, 'addMessage');
-    const input = container.querySelector('.rcb-chat-input-textarea') as HTMLTextAreaElement;
-    const send = container.querySelector('.rcb-send-button') as HTMLElement;
+    const input = container.querySelector('.composer textarea') as HTMLTextAreaElement;
+    const send = container.querySelector('button[type="submit"]') as HTMLElement;
     jest.useFakeTimers();
     try {
       await act(async () => {
-        input.value = 'compare the prior study';
-        send.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'compare the prior study');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        send.click();
       });
       expect(userBubbles(container)).toEqual(['compare the prior study']);
 

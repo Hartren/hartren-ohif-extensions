@@ -79,8 +79,6 @@ function fakeApi(
     }),
     fetchImage: jest.fn(async () => new Blob(['PNG'], { type: 'image/png' })),
     extractText: jest.fn(),
-    startRecording: jest.fn(),
-    stopRecording: jest.fn(),
   };
   return api as ReportApiClient & { render: jest.Mock; saveLetter: jest.Mock; server: StoredLetter };
 }

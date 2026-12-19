@@ -1,0 +1,37 @@
+{
+  "name": "hartren-ohif-extensions-ci",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Test tools for the extensions' pull request checks. The extensions themselves build with the OHIF viewer's install.",
+  "scripts": {
+    "test:assistant": "jest -c ../extensions/ohif-assistant-extension/tests/jest.config.js",
+    "test:reporting": "jest -c ../extensions/ohif-reporting-extension/tests/jest.config.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node ../scripts/build/build-packages.mjs"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.19",
+    "@babel/preset-env": "^7.29.17",
+    "@babel/preset-react": "^7.29.17",
+    "@babel/preset-typescript": "^7.29.17",
+    "@hartren/assistant-js": "^4.0.0",
+    "@hartren/reporting": "^0.1.0",
+    "@hartren/reporting-ui": "^0.1.0",
+    "@svgr/core": "^8.1.0",
+    "@svgr/plugin-jsx": "^8.1.0",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^14.3.1",
+    "babel-jest": "^29.7.0",
+    "css-loader": "^7.1.2",
+    "esbuild": "^0.25.0",
+    "esbuild-loader": "^4.3.0",
+    "identity-obj-proxy": "^3.0.0",
+    "jest": "^29.7.0",
+    "jest-environment-jsdom": "^29.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "style-loader": "^4.0.0",
+    "typescript": "^5.6.3",
+    "webpack": "^5.97.1"
+  }
+}

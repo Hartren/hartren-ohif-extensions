@@ -49,15 +49,25 @@ export function viewType(type: string | undefined | null): string {
 }
 
 /**
- * The server saves the study context (age, sex, birth date, study date, indication...) in the report's data as one item
- * of this type, for use on the server. It is not dictated data: the view never lists it, nothing here counts it or sends it
- * to the Assistant, and Generate never reads it.
+ * Older reports can hold one older study context item of this type. Now the server saves
+ * the study context as ordinary PatientInfo, ClinicalInfo and Technique items with a source (see `itemSourceLabel`), so the
+ * view lists, edits and deletes them like any other item; an older StudyContext item is listed under Other.
  */
 export const STUDY_CONTEXT_TYPE = 'StudyContext';
 
-/** True for the saved study context item. */
+/** True for the older saved study context item. */
 export function isStudyContextType(type: string | undefined | null): boolean {
   return String(type ?? '').trim().toLowerCase() === 'studycontext';
+}
+
+/**
+ * The tag shown on an item the server prefilled from the study: `DICOM` for the images' header,
+ * `Order` for the confirmed HL7 order. Null for dictated or typed items, and for one the radiologist edited (it becomes
+ * theirs).
+ */
+export function itemSourceLabel(item: Pick<ReportItem, 'source'> | null | undefined): string | null {
+  const source = String(item?.source ?? '').trim().toLowerCase();
+  return source === 'dicom' ? 'DICOM' : source === 'order' ? 'Order' : null;
 }
 
 /** Inputs to the draft. They have their own controls in the view and do not print on their own. */
@@ -208,6 +218,19 @@ function identityValue(key: (typeof IDENTITY_KEYS)[number], raw: unknown): unkno
  * typed by hand) is shown as the name until it is edited. Rows written before the viewer sync
  * (`{ name, value, unit }` only) parse as they always did.
  */
+/** True for a Measurement another app shared over FHIRcast (its hidden syncOrigin is "hub"). Shown as From PACS. */
+export function isHubMeasurement(item: { itemType?: unknown; itemText?: unknown }): boolean {
+  if (item.itemType !== 'Measurement' || typeof item.itemText !== 'string') {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(item.itemText);
+    return !!parsed && typeof parsed === 'object' && parsed.syncOrigin === 'hub';
+  } catch {
+    return false;
+  }
+}
+
 export function parseMeasurement(text: string): Measurement {
   try {
     const parsed = JSON.parse(text);

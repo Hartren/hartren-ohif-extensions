@@ -138,7 +138,8 @@ describe('the Reporting column wiring', () => {
   it('shows the hand-edit warning only while it is on, with "Do not show this again" checked by default', () => {
     expect(column).toMatch(/state\.hasRendered && state\.handEdited && readSetting\(WARN_HAND_EDITS_KEY, true\)/);
     expect(column).toMatch(/data-testid="dont-show-again"\s+defaultChecked/);
-    expect(column).toMatch(/if \(dontShowAgainRef\.current\) \{\s+setWarnHandEdits\(false\);/);
+    expect(column).toMatch(/action === 'generate'\) \{\s+setDialog\(null\);\s+await confirmGenerate\(servicesManager, dontShowAgainRef\.current\);/);
+    expect(actions).toMatch(/export async function confirmGenerate[\s\S]{0,140}if \(dontShowAgain\) \{\s+writeSetting\(WARN_HAND_EDITS_KEY, false\);/);
   });
 
   it('has the Auto-generate option on the preview, and opens the warning for an Assistant turn', () => {

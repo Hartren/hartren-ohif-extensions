@@ -48,20 +48,23 @@ describe('ReportApiClient', () => {
       expect(report.items).toEqual([{ itemID: 'a', itemType: 'Finding', itemText: 'x', organ: 'Liver' }]);
     });
 
-    it('never hands the saved study context item to the view (it is for the server only)', async () => {
+    it('hands every item to the view, the prefilled study context items with their source, and the order header', async () => {
       const { client } = makeClient(() =>
         json({
           reportID: 'r1',
+          header: { patientName: 'SIM, PATIENT', patientId: 'SIM-0001', accessionNumber: 'SIMACC1' },
           items: [
-            { ItemID: 'a', ItemType: 'Finding', ItemText: 'x' },
-            { ItemID: 's', ItemType: 'StudyContext', ItemText: 'Birth date: 1970-01-01.' },
-            { ItemID: 'p', ItemType: 'PatientInfo', ItemText: 'kept: not the study context' },
+            { ItemID: 'a', ItemType: 'Finding', ItemText: 'x', Source: null },
+            { ItemID: 's', ItemType: 'StudyContext', ItemText: 'Older context.' },
+            { ItemID: 'p', ItemType: 'PatientInfo', ItemText: 'Age: 54-year-old.', Source: 'Dicom' },
+            { ItemID: 't', ItemType: 'Technique', ItemText: 'Modality: CT.', Source: 'Order' },
           ],
         })
       );
       const report = await client.getReport('s', 'r1');
-      expect(report.items.map(item => item.itemID)).toEqual(['a', 'p']);
-      expect(JSON.stringify(report)).not.toContain('1970-01-01');
+      expect(report.items.map(item => item.itemID)).toEqual(['a', 's', 'p', 't']);
+      expect(report.items.map(item => item.source ?? null)).toEqual([null, null, 'Dicom', 'Order']);
+      expect(report.header).toEqual({ patientName: 'SIM, PATIENT', patientId: 'SIM-0001', accessionNumber: 'SIMACC1' });
     });
 
     it('treats a report without items as empty', async () => {
@@ -125,8 +128,8 @@ describe('ReportApiClient', () => {
       const results = [{ xpath: "//*[@id='brain']", value: '<p>x</p>', itemIds: ['a'], contentType: null }];
       const { client, calls } = makeClient(() => json(results));
       await expect(client.render('s', 'r', template)).resolves.toEqual(results);
-      expect(calls[0].url).toContain('/StructuredReport/ProcessTemplateByData?session=s&structuredReportId=r');
-      expect(JSON.parse(String(calls[0].init.body))).toEqual(template);
+      expect(calls[0].url).toContain('/StructuredReport/Generate?session=s&structuredReportId=r');
+      expect(JSON.parse(String(calls[0].init.body))).toEqual({ reportItemsIds: [], template, analysisMode: 'Full' });
     });
 
     it('A9: a 401 is retried once with a fresh token, then succeeds', async () => {
@@ -158,6 +161,44 @@ describe('ReportApiClient', () => {
         title,
         messages: [message],
       });
+    });
+
+    it('parses RFC 9457 application/problem+json (code, title, detail)', async () => {
+      const { client } = makeClient(
+        () =>
+          new Response(
+            JSON.stringify({
+              type: 'about:blank',
+              title: 'Report limit reached for your plan',
+              status: 403,
+              detail: 'Your current plan allows 15 reports this billing period.',
+              code: 'report_limit_reached',
+            }),
+            { status: 403, headers: { 'Content-Type': 'application/problem+json' } }
+          )
+      );
+      await expect(client.render('s', 'r', template)).rejects.toMatchObject({
+        status: 403,
+        code: 'report_limit_reached',
+        title: 'Report limit reached for your plan',
+        messages: ['Your current plan allows 15 reports this billing period.'],
+        problemJson: true,
+      });
+    });
+
+    it('a 409 problem+json with missingFields is required-fields-empty, not a signed report', async () => {
+      const { client } = makeClient(
+        () =>
+          new Response(
+            JSON.stringify({ type: 'about:blank', title: 'Conflict', status: 409, detail: 'Fill the required fields.', code: 'conflict', missingFields: ['Impression'] }),
+            { status: 409, headers: { 'Content-Type': 'application/problem+json' } }
+          )
+      );
+      const error = await client.render('s', 'r', template).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ReportApiError);
+      expect((error as ReportApiError).isRequiredFieldsEmpty).toBe(true);
+      expect((error as ReportApiError).isConflict).toBe(false);
+      expect((error as ReportApiError).missingFields).toEqual(['Impression']);
     });
 
     it('uses the server title and error messages when it sends them', async () => {
@@ -290,17 +331,6 @@ describe('ReportApiClient', () => {
         status: 400,
         messages: ['A draft cannot be set as a default. Publish it first.'],
       });
-    });
-  });
-
-  describe('recorder', () => {
-    it('starts and stops the recorder with GET', async () => {
-      const { client, calls } = makeClient(() => new Response('ok', { status: 200 }));
-      await client.startRecording('s', 'r');
-      await client.stopRecording('s', 'r');
-      expect(calls[0].url).toContain('/StructuredReportRecorder/StartRecording/');
-      expect(calls[1].url).toContain('/StructuredReportRecorder/StopRecording/');
-      expect(calls[0].init.method).toBe('GET');
     });
   });
 

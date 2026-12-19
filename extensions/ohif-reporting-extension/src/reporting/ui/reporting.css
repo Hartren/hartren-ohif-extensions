@@ -927,16 +927,34 @@
   }
 }
 
-/* ---- Dialogs: cream cards on a dimmed panel ---- */
+/* ---- Dialogs: cream cards above the viewer and floating Assistant bar (z-index: 9999) ---- */
+/* Portaled to document.body, outside .rpt-column: the column's theme tokens are repeated here so the
+   dialog and its buttons look the same as when they sat inside the column. */
 .rr-dialog-overlay {
-  position: absolute;
+  --rpt-ink: #1c2430;
+  --rpt-line: rgba(236, 232, 224, 0.12);
+  --rpt-line-strong: rgba(236, 232, 224, 0.2);
+  --rpt-text: #f4efe6;
+  --rpt-muted: #9aa3b0;
+  --rpt-gold: #c4a574;
+  --rpt-gold-dim: #8c7350;
+  --rpt-paper: #f7f4ee;
+  --rpt-paper-ink: #1c2430;
+  --rpt-data: #171e28;
+  position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 10050;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
   background: rgba(8, 10, 14, 0.62);
+  font-family: Roboto, Inter, 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+
+.rr-dialog-overlay button {
+  font: inherit;
+  white-space: nowrap;
 }
 
 .rr-dialog {
@@ -1677,6 +1695,19 @@
 
 .rr-meas--new {
   margin-top: 4px;
+}
+
+/* A measurement another app shared over FHIRcast: the From PACS tag under its row. */
+.rr-meas-origin {
+  grid-column: 1 / -1;
+  margin: -2px 0 0;
+}
+
+/* A Report data row another app selected over FHIRcast (DiagnosticReport-select), for a few seconds. */
+.rr-item--selected {
+  outline: 2px solid var(--rpt-gold, #c4a574);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 /* Where a measurement from the viewer was taken. Read-only. */

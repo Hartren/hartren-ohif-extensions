@@ -57,7 +57,7 @@ flowchart TD
   UI --> VIEWS["Report data view | Report preview view<br/>both stay mounted"]
   CAP["Assistant records an item"] --> STALE["Stale event -> asterisk on Reporting chip"]
   STALE --> GEN["Generate / Update report (button or voice)"]
-  GEN --> RENDER["One ProcessTemplateByData call, asterisk clears"]
+  GEN --> RENDER["One POST /StructuredReport/Generate call, asterisk clears"]
 ```
 
 - It opens the same way on every load and entry path, and nothing is remembered across a reload: docked (fully open) beside the image on a larger screen, the rail on a phone, where every panel starts closed. The Studies panel starts closed. Modes older versions stored in sessionStorage (`reporting:state:*`) are removed on load.
@@ -125,7 +125,7 @@ Things to know when changing it:
 
 ### Assistant commands
 
-Registered once on the Assistant client: `recordFinding`, `recordReportItem`, `getReportItems`, `updateReportItem`, `recordImpression`, `recordRecommendation`, `includeImageInReport`, `deleteReportItem`, `recordReportInstruction` (with `recordStyleInstuction` and `recordContentUpdateInstruction` kept as aliases for the older prompt), `askReportExpert`, `signReport` (opens the Sign confirmation, never signs), `StartRecodringSession` and `EndRecodringSession` (the spelling the Hartren API uses). `addArticle` stays registered but answers that it is not supported. The names must match the Hartren API's tool definitions.
+Registered once on the Assistant client: `recordFinding`, `recordReportItem`, `getReportItems`, `updateReportItem`, `recordImpression`, `recordRecommendation`, `includeImageInReport`, `deleteReportItem`, `recordReportInstruction` (with `recordStyleInstuction` and `recordContentUpdateInstruction` kept as aliases for the older prompt), `askReportExpert`, and `signReport` (opens the Sign confirmation, never signs). `addArticle` stays registered but answers that it is not supported. The names must match the Hartren API's tool definitions.
 
 `getReportItems` returns the report items; key images come back as `{itemID, itemType: "Image", keyImage: n}` (n is the order among Key images, 1 = first) with no image data, so "delete key image 2" names the second one. The delete goes through the same on-screen question.
 
@@ -135,7 +135,7 @@ Registered once on the Assistant client: `recordFinding`, `recordReportItem`, `g
 
 - `recordReportInstruction` (`{ instructions }`) stores what the radiologist wants Generate to do with report text no item holds ("make the impression shorter", "always bold the organ names") as one `ReportInstruction` item, listed under **Report instructions** in Report data. It stays saved and every Generate follows it; nothing is deleted after a Generate. Older `Instruction` and `ContentInstruction` items show in the same group and never print. No open report or a signed report records nothing.
 - `askReportExpert` (`{ question }`) saves the report on screen, then `POST /StructuredReport/AskReportExpert` returns a short answer about the report, which the Assistant gives back. It reads only the report text and changes nothing, so it also works on a signed report. In Silent mode it answers that the tool works only in normal or minimal mode.
-- After each successful Generate the viewer posts `{ session, kind: "reportGenerated" }` to `/Assistant/StudyContext`, so the Assistant knows a report exists. The server adds a fixed line; no report text is sent.
+- After each successful Generate the viewer posts `{ session, kind: "reportGenerated" }` to `/Assistant/Context`, so the Assistant knows a report exists. The server adds a fixed line; no report text is sent.
 - **Auto-generate** (on by default) and **Warn before overwriting hand edits** (on by default) are checkboxes under the report preview, saved in this browser (`hartren.reporting.autoGenerate`, `hartren.reporting.warnHandEdits`, the same keys as the standalone report editor). With Auto-generate on, an Assistant turn that ran tools and itself changed Report data (the data revision differs between the turn's start, a typed send or a spoken line, and its end) is followed by one Update report. Not after a failed turn, a turn of another study or session, a question only (even when the report was already out of date from earlier edits), on a signed report or while generating.
 - The "Generate may overwrite edits" warning has **Do not show this again**, checked by default. Confirming with it ticked turns the warning off; the preview option brings it back. An Assistant regenerate over hand edits shows the same warning while it is on.
 

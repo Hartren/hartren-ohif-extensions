@@ -113,6 +113,7 @@ describe('ReportingDataService: the letter saves itself', () => {
       expect(api.saveLetter).toHaveBeenCalledWith('s1', 'r1', 'SaveDraft', {
         letterHtml: '<section><p>Generated report text.</p></section>',
         templateId: 'user/brain',
+        handEdited: false,
       });
       expect(service.getLetterState()).toMatchObject({ saved: true, unsaved: false, autosave: 'saved' });
     });
@@ -368,6 +369,7 @@ describe('ReportingDataService: the letter saves itself', () => {
       expect(api.saveLetter).toHaveBeenCalledWith('s1', 'r1', 'SaveDraft', {
         letterHtml: '<section><p>Belongs to r1.</p></section>',
         templateId: 'user/brain',
+        handEdited: true,
       });
       await wait(DELAY * 3);
       expect(api.saveLetter).toHaveBeenCalledTimes(1);

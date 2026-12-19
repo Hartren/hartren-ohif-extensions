@@ -2,7 +2,7 @@ import { ReportApiClient } from './api/ReportApiClient';
 import ReportingDataService from './service/ReportingDataService';
 import { getActiveStudyMetadata } from './studyMetadata';
 import { templateHintFor } from './template/templateHint';
-import { resolveHartrenReportApiUrl } from '../../../ohif-assistant-extension/src/utils/hartrenApiUrl';
+import { resolveHartrenReportApiUrl } from '../utils/hartrenApiUrl';
 
 /**
  * Registers `reportingDataService`. The token and the session come from the Assistant extension's

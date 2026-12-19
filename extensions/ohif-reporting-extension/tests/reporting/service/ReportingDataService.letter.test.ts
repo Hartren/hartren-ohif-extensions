@@ -54,8 +54,6 @@ function makeApi(overrides: Record<string, any> = {}) {
     })),
     fetchImage: jest.fn(async () => new Blob(['PNG'], { type: 'image/png' })),
     extractText: jest.fn(async () => ({ text: '  Prior CT text  ', truncated: false })),
-    startRecording: jest.fn(async () => undefined),
-    stopRecording: jest.fn(async () => undefined),
     ...overrides,
   };
   return api;
@@ -270,6 +268,7 @@ describe('ReportingDataService: the letter', () => {
       expect(api.saveLetter).toHaveBeenLastCalledWith('s1', 'r1', 'SaveDraft', {
         letterHtml: '<section><p>Generated report text.</p></section>',
         templateId: 'user/brain',
+        handEdited: false,
       });
       expect(editor.setHtml).not.toHaveBeenCalled();
       expect(service.getLetterState()).toMatchObject({ status: 'Draft', saved: true, updatedAt: '2026-10-14T10:00:00Z' });

@@ -38,7 +38,8 @@ module.exports = {
       },
     ],
   },
-  transformIgnorePatterns: [],
+  // The Reporting UI package is a prebuilt bundle: load it as is.
+  transformIgnorePatterns: ['/node_modules/@hartren/reporting-ui/'],
   moduleNameMapper: {
     // The real @ohif/core pulls in the whole viewer core; the tests only need its PubSubService.
     '^@ohif/core$': '<rootDir>/tests/__mocks__/ohifCore.ts',

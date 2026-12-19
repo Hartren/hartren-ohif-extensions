@@ -10,8 +10,6 @@ function fakeService(overrides: Record<string, any> = {}) {
     getSession: jest.fn(() => ({ sessionId: 's1', reportId: 'r1' })),
     isLocked: jest.fn(() => false),
     askReportExpert: jest.fn(async () => 'The impression mentions a 4 mm nodule.'),
-    startRecording: jest.fn(),
-    stopRecording: jest.fn(),
     ...overrides,
   } as any;
 }

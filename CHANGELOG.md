@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+### Fixed
+
+- `OhifStudyNavigator` keeps a relative viewer address without a leading slash (`viewer?...`) relative when it drops a stale `?StudyInstanceUIDs=` query value, and treats any URL scheme as absolute.
+- `OhifViewerAdapter.showImage` ignores an instance that is not in the matching series instead of showing the series' first image, and ignores a rejected scroll from the viewport.
+
+### Added
+
+- **Show what another app selects.** `OhifViewerAdapter.showImage` (capability `showImage`) shows an image in the active viewport: it scrolls the viewport when it already shows the series, or loads the series at that image (the frame, for a multi-frame instance); an image the viewer does not have is ignored. `startOhifSelectionBridge` follows FHIRcast selections from the Reporting SDK (`DiagnosticReport-select`): a measurement made in this viewer is focused, anything else is shown by its image, and the matching Report data rows go to an optional highlight callback.
+- **Follow a FHIRcast hub in the viewer.** `OhifStudyNavigator` opens the study a launch context source names (for example a FHIRcast hub through the Reporting SDK): `?StudyInstanceUIDs=` for a known study, the accession launch for an accession-only one; it skips the study already open and leaves the viewer as it is on a close. When only the address fragment changes the page is reloaded so the viewer re-routes to the new study, and a stale `?StudyInstanceUIDs=` query value is dropped when it navigates by fragment.
+- **OHIF viewer adapter for the Reporting SDK.** `OhifViewerAdapter` gives the SDK the open study (identifiers only), the current image, the study's measurements, focus on a measurement and a capture of the active viewport, and reads the launch context from the viewer address (`StudyInstanceUIDs`, `accession`, `template`). It passes the SDK's adapter conformance kit, which runs in this repo's tests. `captureImage` honors the `format` (PNG or JPEG) and `maxSize` (longer side, scaled down only) options.
+- **Pull request checks.** A GitHub Actions workflow runs on pull requests into `dev` and `release/**`: both extensions' jest suites and a strict typecheck of the SDK adapter's contract files, from a small test install in `ci/`.
+- **npm packages.** `@hartren/ohif-assistant-extension`, `@hartren/ohif-reporting-extension` and `@hartren/ohif-reporting-mode` are built as prebuilt UMD bundles (`dist/umd/<name>/index.umd.js`) by `npm ci --prefix ci && npm run build --prefix ci`, so they can be installed from the npm registry. The extension styles are bundled into `index.umd.js` and added to the page when it loads.
+
+### Changed
+
+- The study context is sent to the report: `POST /api/StructuredReport/StudyContext` with the session and report, the same call as the SDK's `reports.setStudyContext`. Nothing is sent while a session has no report. The values sent are unchanged.
+- The report-generated note goes to `POST /api/Assistant/Context`.
+- A session's study context is sent once its report id arrives (a session that opened without a report gets it when the report is bound).
+
+### Fixed
+
+- A measurement link on a finding no longer shows the saved amount when the live measurement's value was cleared.
+- A measurement link on a finding (suggested or confirmed) now shows the live measurement, so editing the measurement in the viewer updates the link's label. The finding's text is not changed.
+
+## Q2 release - 2026-12-10
+
+
+### Added
+
+- **Study information as report items.** The patient's age, sex, birth date and weight, the reason for the study and history, and the technique (modality, study date, study and series descriptions, body part, region, view, laterality, contrast, protocol) are filled in Report data from the study's DICOM header and the confirmed HL7 order. Each one shows a **DICOM** or **Order** tag, and can be edited or deleted like any other item. See [What the Assistant sends](patient-and-study-information.md#what-the-assistant-sends).
+- The CSV and JSON export take the patient name, patient ID and accession number from the confirmed HL7 order when the report has one.
+
+### Changed
+
+- The Assistant reads the study information in full, birth date included.
+- The viewer sends only DICOM values for the study context; the order is merged by the server. More general DICOM values are sent: weight, admitting diagnoses, additional history, patient comments, anatomic region, view position, laterality and protocol name.
+- CSV download is a plain download on phones; JSON keeps the share sheet. The section Copy buttons work in every report state.
+
+## Documentation updates - 2026-12-10
+
 ### Added
 
 - A short looping demo GIF of the Reporting panel at the top of "See it in action" in the README.
