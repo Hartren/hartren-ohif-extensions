@@ -6,7 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+### Added
+
+- **DICOM SR import.** Dropping a TID 1500 measurement report or a TID 2000 text report DICOM SR (.dcm) in Report data adds its measurements as findings, or its text as a prior report. TID 1500 and TID 2000 structured reports already in the study are detected and offered the same way.
+- **DICOM SR export.** A report can be downloaded as a DICOM SR (.dcm).
+- **Finding-measurement links in the draft and exports.** Measurement links on findings are kept in the generated draft, a link whose measurement value was edited is flagged, and the links are carried into the exports.
+- **HTML prior reports.** Prior report uploads accept HTML files (.html, .htm), with HTML-specific messages when a file cannot be read.
+
+### Changed
+
+- Uses `@hartren/reporting-ui` 0.1.3 and `@hartren/assistant-js` 4.0.0-sdk.2.
+
 ### Fixed
+
+- The Reporting panel no longer shows "Order status is unavailable." with a Try again button when the signed-in token is not allowed to use orders (HTTP 403). The order status stays hidden, as it does when orders are off for the tenant.
+- Generated report measurement links match the right measurement more reliably, including values with decimals, and a mismatch between a link and its measurement is detected correctly.
 
 - `OhifStudyNavigator` keeps a relative viewer address without a leading slash (`viewer?...`) relative when it drops a stale `?StudyInstanceUIDs=` query value, and treats any URL scheme as absolute.
 - `OhifViewerAdapter.showImage` ignores an instance that is not in the matching series instead of showing the series' first image, and ignores a rejected scroll from the viewport.

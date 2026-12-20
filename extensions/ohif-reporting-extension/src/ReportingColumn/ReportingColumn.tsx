@@ -26,6 +26,8 @@ import { ReportingMark, ExpandIcon, DockIcon, NewReportIcon, OpenChevronIcon } f
 import { blockEnterWhileCreating, useReportItemBusy } from './useReportItemBusy';
 import { currentImageSourceFromServices } from '../reporting/currentImage';
 import ReportContent from '../reporting/ui/ReportContent';
+import { detectOhifDicomSrDisplaySets, type DetectedDicomSr } from '../reporting/dicomSr';
+import { getActiveStudyMetadata } from '../reporting/studyMetadata';
 import ConfirmDialog from '../reporting/ui/ConfirmDialog';
 import TemplateDropdown from '../reporting/ui/TemplateDropdown';
 import { formatLetterTime } from '../reporting/ui/ReportView';
@@ -61,6 +63,7 @@ export const DOWNLOADS = [
   { kind: 'copy', label: 'Copy', Icon: CopyIcon },
   { kind: 'json', label: 'JSON', Icon: FileDownIcon },
   { kind: 'csv', label: 'CSV', Icon: FileDownIcon },
+  { kind: 'dicom-sr', label: 'DICOM SR', Icon: FileDownIcon },
 ] as const;
 
 export type DownloadKind = (typeof DOWNLOADS)[number]['kind'];
@@ -314,6 +317,35 @@ export default function ReportingColumn({ servicesManager }) {
 
   // One data service serves every session; the binding in reportingActions points it at the active one.
   const [sessionId, setSessionId] = useState<string | null>(() => ohifAssistantService.getSessionId());
+  const [detectedDicomSrs, setDetectedDicomSrs] = useState<DetectedDicomSr[]>(() =>
+    detectOhifDicomSrDisplaySets(servicesManager, getActiveStudyMetadata(servicesManager)?.studyInstanceUID)
+  );
+
+  useEffect(() => {
+    const refresh = () => {
+      const currentUid = getActiveStudyMetadata(servicesManager)?.studyInstanceUID;
+      setDetectedDicomSrs(detectOhifDicomSrDisplaySets(servicesManager, currentUid));
+    };
+    refresh();
+    const displaySetService = servicesManager?.services?.displaySetService ?? servicesManager?.services?.DisplaySetService;
+    const viewportGridService = servicesManager?.services?.viewportGridService;
+    const subs: Array<{ unsubscribe?: () => void }> = [];
+    for (const evt of [
+      displaySetService?.EVENTS?.DISPLAY_SETS_ADDED,
+      displaySetService?.EVENTS?.DISPLAY_SETS_CHANGED,
+      displaySetService?.EVENTS?.DISPLAY_SETS_REMOVED,
+    ]) {
+      if (evt && typeof displaySetService?.subscribe === 'function') {
+        subs.push(displaySetService.subscribe(evt, refresh));
+      }
+    }
+    if (viewportGridService?.EVENTS?.ACTIVE_VIEWPORT_ID_CHANGED && typeof viewportGridService?.subscribe === 'function') {
+      subs.push(viewportGridService.subscribe(viewportGridService.EVENTS.ACTIVE_VIEWPORT_ID_CHANGED, refresh));
+    }
+    return () => {
+      for (const s of subs) s?.unsubscribe?.();
+    };
+  }, [servicesManager, sessionId]);
   const [sessionError, setSessionError] = useState<string | null>(() => ohifAssistantService.getSessionError?.() ?? null);
   // Report data items are saved with a backend call: show it, and refuse a second Enter while one runs.
   const { isCreating, isBusy } = useReportItemBusy(reportingDataService);
@@ -692,7 +724,7 @@ export default function ReportingColumn({ servicesManager }) {
             {sessionId ? (
               // Both views are always mounted; expanded CSS lays them out side by side, so the
               // chip selection (state.view) is left alone and comes back when docked again.
-              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={isExpanded} currentImage={currentImage} />
+              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={isExpanded} currentImage={currentImage} detectedDicomSrs={detectedDicomSrs} />
             ) : prompt ? (
               <div className="rpt-starting rpt-signin" role="status" aria-live="polite" data-cy="reporting-signin">
                 <span className="rpt-starting-mark rpt-signin-mark">

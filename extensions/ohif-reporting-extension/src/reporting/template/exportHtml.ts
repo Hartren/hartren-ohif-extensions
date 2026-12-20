@@ -1,3 +1,4 @@
+import { markMismatchesForExport } from '../letterFindingLinks';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
 import { sanitizeHtml } from '../editor/sanitizeHtml';
 import { stripHiddenLetterNodes } from '../letter';
@@ -135,6 +136,8 @@ export function buildExportHtml(editorHtml: string): string {
       element.removeAttribute('class');
     }
   });
+  // Finding links stay in the exported report; a flagged link says so in words.
+  markMismatchesForExport(doc);
 
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }

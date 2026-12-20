@@ -22,6 +22,9 @@ describe('prior reports', () => {
     expect(priorReportKind(fakeFile('prior', 'application/pdf', ''))).toBe('pdf');
     expect(priorReportKind(fakeFile('prior.txt', '', ''))).toBe('txt');
     expect(priorReportKind(fakeFile('prior', 'text/plain', ''))).toBe('txt');
+    expect(priorReportKind(fakeFile('prior.html', '', ''))).toBe('html');
+    expect(priorReportKind(fakeFile('prior.HTM', '', ''))).toBe('html');
+    expect(priorReportKind(fakeFile('prior', 'text/html', ''))).toBe('html');
     expect(
       priorReportKind(fakeFile('prior.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ''))
     ).toBe('');
@@ -42,6 +45,35 @@ describe('prior reports', () => {
       });
       expect(sent).toBe(pdf);
       expect(result).toEqual({ text: 'CT chest 2025\nStable 6 mm nodule.', truncated: false });
+    });
+
+    it('sends an HTML file to the server extractor and never reads it locally', async () => {
+      const html: PriorFileLike = {
+        ...fakeFile('synthetic.html', 'text/html', '<html><body><p>Prior</p></body></html>'),
+        text: async () => {
+          throw new Error('must not read HTML locally');
+        },
+      };
+      let sent: PriorFileLike | null = null;
+      const result = await readPriorReportText(html, async file => {
+        sent = file;
+        return { text: '  CT chest 2025\nStable nodule.  ', pageCount: 1, truncated: false };
+      });
+      expect(sent).toBe(html);
+      expect(result).toEqual({ text: 'CT chest 2025\nStable nodule.', truncated: false });
+      expect(priorReportErrorFor(422, 'invalid_html').code).toBe('invalid_html');
+      expect(priorReportErrorFor(422, 'no_text_layer', 'html')).toMatchObject({ code: 'empty_html' });
+      expect(priorReportErrorFor(422, undefined, 'html')).toMatchObject({ code: 'invalid_html' });
+      await expect(
+        readPriorReportText(html, async () => {
+          throw priorReportErrorFor(422, 'no_text_layer');
+        })
+      ).rejects.toMatchObject({ code: 'empty_html', message: expect.not.stringMatching(/PDF|scanned image/) });
+      await expect(
+        readPriorReportText(html, async () => {
+          throw priorReportErrorFor(422);
+        })
+      ).rejects.toMatchObject({ code: 'invalid_html', message: expect.not.stringMatching(/PDF/) });
     });
 
     it('reports when only the first part of a PDF was read', async () => {

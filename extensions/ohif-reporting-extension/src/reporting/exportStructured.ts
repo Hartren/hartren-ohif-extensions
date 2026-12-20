@@ -2,6 +2,7 @@ import type { EvidenceLink, ReportItem, ReportTemplate } from './types';
 import { isReportInstructionType, parseMeasurement, viewType } from './itemGroups';
 import { reportPlainText } from './copyReport';
 import type { StudyHeaderFields } from './studyMetadata';
+import { letterFindingLinks } from './letterFindingLinks';
 
 /**
  * CSV and JSON export of the report, next to PDF, HTML, Print and Copy in the Download menu.
@@ -75,6 +76,19 @@ export interface StructuredReportExport {
   impression: ExportStatement[];
   recommendation: ExportStatement[];
   measurements: Array<ExportMeasurement & { findingIds: string[] }>;
+  /** The finding links written in the letter (generated draft), with their mismatch flags. */
+  letterLinks: ExportLetterLink[];
+}
+
+export interface ExportLetterLink {
+  linkId: string | null;
+  findingId: string | null;
+  measurementId: string | null;
+  state: string | null;
+  /** The linked sentence as it stands in the letter. */
+  text: string;
+  /** The reader edited the linked value so it no longer matches the measurement. */
+  mismatch: boolean;
 }
 
 export interface StructuredExportInput {
@@ -240,6 +254,7 @@ export function buildStructuredReportExport(input: StructuredExportInput): Struc
     impression,
     recommendation,
     measurements,
+    letterLinks: letterFindingLinks(input.letterHtml, html => new DOMParser().parseFromString(html, 'text/html')),
   };
 }
 
@@ -285,6 +300,8 @@ export const CSV_COLUMNS = [
   'measurement_unit',
   'measurement_location',
   'link_state',
+  'link_id',
+  'mismatch',
 ] as const;
 
 type CsvColumn = (typeof CSV_COLUMNS)[number];
@@ -388,6 +405,18 @@ export function structuredReportCsv(data: StructuredReportExport): string {
       measurement_value: m.value,
       measurement_unit: m.unit,
       measurement_location: m.location,
+    });
+  }
+  for (const link of data.letterLinks ?? []) {
+    rows.push({
+      ...common,
+      record_type: 'letter_link',
+      finding_id: link.findingId,
+      measurement_id: link.measurementId,
+      text: link.text,
+      link_state: link.state,
+      link_id: link.linkId,
+      mismatch: link.mismatch ? 'true' : 'false',
     });
   }
   return UTF8_BOM + toCsv([Array.from(CSV_COLUMNS), ...rows.map(row => CSV_COLUMNS.map(column => row[column] ?? ''))]);

@@ -1,3 +1,4 @@
+import { mountClientDicomSrDisplaySet, readStowRsConfig, readUserDelegatedAuthorizationHeader } from './reporting/dicomSrDisplaySet';
 /**
  * Actions shared by the Reporting panel buttons and the commands, so a click and a voice command
  * take exactly the same path.
@@ -343,17 +344,71 @@ export async function startNewReport(servicesManager): Promise<boolean> {
 }
 
 export async function signReport(servicesManager): Promise<boolean> {
-  const signed = await getServices(servicesManager).reportingDataService.sign();
+  const { reportingDataService } = getServices(servicesManager);
+  const signed = await reportingDataService.sign();
   if (signed) {
     notifyReporting(servicesManager, 'success', 'The report is signed.');
+    void hydrateDicomSrAfterSign(servicesManager);
   }
   return signed;
+}
+
+/**
+ * Generates and mounts the TID 1500 client-side displaySet immediately after Sign, and performs
+ * optional STOW-RS write-back when configured. Any failure is surfaced visibly and never un-signs.
+ */
+export async function hydrateDicomSrAfterSign(servicesManager): Promise<boolean> {
+  const { reportingDataService } = getServices(servicesManager);
+  const services = servicesManager?.services ?? {};
+  if (typeof reportingDataService?.exportDicomSr !== 'function') {
+    return false;
+  }
+  try {
+    const result = await reportingDataService.exportDicomSr({
+      download: false,
+      displaySetService: services.displaySetService,
+    });
+    if (result) {
+      mountClientDicomSrDisplaySet(services, result.displaySet);
+    }
+  } catch {
+    notifyReporting(
+      servicesManager,
+      'warning',
+      'DICOM SR preview could not be mounted. You can still download DICOM SR from the Download menu.'
+    );
+    return false;
+  }
+
+  const stowConfig = readStowRsConfig();
+  if (stowConfig && typeof reportingDataService.stowDicomSr === 'function') {
+    try {
+      const outcome = await reportingDataService.stowDicomSr(stowConfig.stowRsUrl, {
+        authorizationHeader: readUserDelegatedAuthorizationHeader(servicesManager),
+        displaySetService: services.displaySetService,
+      });
+      if (outcome && !outcome.stored) {
+        notifyReporting(
+          servicesManager,
+          'warning',
+          `DICOM SR STOW-RS write-back failed (${outcome.error ?? `HTTP ${outcome.statusCode}`}). The report remains signed.`
+        );
+      }
+    } catch (err: any) {
+      notifyReporting(
+        servicesManager,
+        'warning',
+        `DICOM SR STOW-RS write-back failed (${err?.message ?? 'archive error'}). The report remains signed.`
+      );
+    }
+  }
+  return true;
 }
 
 /** Download as PDF, HTML, JSON or CSV, open the print dialog (which also saves as PDF), or copy the report. */
 export async function exportReport(
   servicesManager,
-  kind: 'pdf' | 'html' | 'print' | 'copy' | 'json' | 'csv'
+  kind: 'pdf' | 'html' | 'print' | 'copy' | 'json' | 'csv' | 'dicom-sr'
 ): Promise<boolean> {
   const { reportingDataService } = getServices(servicesManager);
   if (kind === 'copy') {
@@ -366,6 +421,24 @@ export async function exportReport(
       return true;
     } catch {
       notifyReporting(servicesManager, 'error', 'Could not copy. Select the text and copy it instead.');
+      return false;
+    }
+  }
+  if (kind === 'dicom-sr') {
+    try {
+      const services = servicesManager?.services ?? {};
+      const result = await reportingDataService.exportDicomSr({
+        download: true,
+        displaySetService: services.displaySetService,
+      });
+      if (!result) {
+        notifyReporting(servicesManager, 'warning', 'There is nothing to export yet.');
+        return false;
+      }
+      mountClientDicomSrDisplaySet(services, result.displaySet);
+      return true;
+    } catch {
+      notifyReporting(servicesManager, 'error', 'The DICOM SR could not be exported.');
       return false;
     }
   }

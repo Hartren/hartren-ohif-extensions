@@ -8,12 +8,16 @@
 
 export const PRIOR_MAX_BYTES = 10 * 1024 * 1024;
 export const PRIOR_MAX_TEXT_CHARS = 200000;
-export const PRIOR_ACCEPT = '.pdf,.txt,application/pdf,text/plain';
+import { parseDicomSrBuffer, DicomSrError } from './dicomSr';
+
+export const PRIOR_ACCEPT = '.pdf,.txt,.html,.htm,.dcm,application/pdf,text/plain,text/html,application/dicom';
 
 export type PriorReportErrorCode =
   | 'not_pdf'
   | 'encrypted'
   | 'invalid_pdf'
+  | 'invalid_html'
+  | 'empty_html'
   | 'no_text_layer'
   | 'too_large'
   | 'too_many_pages'
@@ -22,18 +26,22 @@ export type PriorReportErrorCode =
   | 'unsupported'
   | 'empty'
   | 'too_long_text'
+  | 'invalid_dicom_sr'
   | '';
 
 const MESSAGES: Record<Exclude<PriorReportErrorCode, ''>, string> = {
   not_pdf: 'That file is not a PDF. Upload a PDF or a .txt file.',
   encrypted: 'This PDF is password protected. Remove the password or paste the text.',
   invalid_pdf: 'This PDF could not be read. Try exporting it again, or paste the text.',
+  invalid_html: 'This HTML file could not be read. Try exporting it again, or paste the text.',
+  empty_html: 'This HTML file has no readable text. Paste the text or upload another file.',
   no_text_layer: 'This PDF is a scanned image. Paste the text or upload a text PDF.',
   too_large: 'The file is too large. The limit is 10 MB.',
   too_many_pages: 'The PDF has too many pages. The limit is 50.',
   timeout: 'Reading the PDF took too long. Try a smaller file or paste the text.',
   busy: 'The server is busy reading other files. Try again in a moment.',
-  unsupported: 'Only PDF and .txt priors are supported. Save Word or RTF files as PDF first.',
+  unsupported: 'Only PDF, HTML (.html, .htm), .txt, and DICOM SR (.dcm) priors are supported. Save Word or RTF files as PDF first.',
+  invalid_dicom_sr: 'That DICOM file could not be read as a TID 1500 or TID 2000 Structured Report.',
   empty: 'The file has no text.',
   too_long_text: 'The text file is too long. The limit is 200,000 characters. Trim it or paste the relevant part.',
 };
@@ -58,6 +66,7 @@ export interface PriorFileLike {
   type?: string;
   size: number;
   text(): Promise<string>;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
 }
 
 export interface ExtractedText {
@@ -67,7 +76,7 @@ export interface ExtractedText {
   truncated?: boolean;
 }
 
-export function priorReportKind(file: Pick<PriorFileLike, 'name' | 'type'>): 'pdf' | 'txt' | '' {
+export function priorReportKind(file: Pick<PriorFileLike, 'name' | 'type'>): 'pdf' | 'txt' | 'html' | 'dcm' | '' {
   const name = String(file?.name || '').toLowerCase();
   const type = String(file?.type || '').toLowerCase();
   if (name.endsWith('.pdf') || type === 'application/pdf') {
@@ -76,11 +85,38 @@ export function priorReportKind(file: Pick<PriorFileLike, 'name' | 'type'>): 'pd
   if (name.endsWith('.txt') || type === 'text/plain') {
     return 'txt';
   }
+  if (name.endsWith('.html') || name.endsWith('.htm') || type === 'text/html' || type === 'application/xhtml+xml') {
+    return 'html';
+  }
+  if (name.endsWith('.dcm') || type === 'application/dicom') {
+    return 'dcm';
+  }
   return '';
 }
 
 /** The error for a failed `ExtractText` call: the server's code wins, then the status decides. */
-export function priorReportErrorFor(status?: number, code?: string): PriorReportError {
+export function priorReportErrorFor(status?: number, code?: string, kind?: 'pdf' | 'txt' | 'html' | 'dcm' | ''): PriorReportError {
+  if (kind === 'html') {
+    if (code === 'no_text_layer') {
+      return new PriorReportError('empty_html', status);
+    }
+    if (code && code in MESSAGES) {
+      return new PriorReportError(code as PriorReportErrorCode, status);
+    }
+    if (status === 413) {
+      return new PriorReportError('too_large', status);
+    }
+    if (status === 422) {
+      return new PriorReportError('invalid_html', status);
+    }
+    if (status === 429) {
+      return new PriorReportError('busy', status);
+    }
+    if (status === 504) {
+      return new PriorReportError('timeout', status);
+    }
+    return new PriorReportError('', status);
+  }
   if (code && code in MESSAGES) {
     return new PriorReportError(code as PriorReportErrorCode, status);
   }
@@ -123,17 +159,51 @@ export async function readPriorReportText(
 
   let raw: string;
   let truncated = false;
-  if (kind === 'pdf') {
-    const extracted = await extractPdf(file);
-    raw = String(extracted?.text || '');
-    truncated = extracted?.truncated === true;
+  if (kind === 'dcm') {
+    if (typeof file.arrayBuffer !== 'function') {
+      throw new PriorReportError('invalid_dicom_sr', 422);
+    }
+    let srText = '';
+    try {
+      const parsed = parseDicomSrBuffer(await file.arrayBuffer());
+      srText = parsed.priorText.replace(/\r\n?/g, '\n').trim();
+    } catch (error) {
+      if (error instanceof DicomSrError) {
+        const err = new PriorReportError('invalid_dicom_sr', 422);
+        err.message = error.message;
+        throw err;
+      }
+      throw new PriorReportError('invalid_dicom_sr', 422);
+    }
+    if (!srText) {
+      throw new PriorReportError('empty');
+    }
+    const truncated = srText.length > PRIOR_MAX_TEXT_CHARS;
+    return { text: truncated ? srText.slice(0, PRIOR_MAX_TEXT_CHARS).trimEnd() : srText, truncated };
+  }
+  if (kind === 'pdf' || kind === 'html') {
+    try {
+      const extracted = await extractPdf(file);
+      raw = String(extracted?.text || '');
+      truncated = extracted?.truncated === true;
+    } catch (error) {
+      if (kind === 'html' && error instanceof PriorReportError) {
+        if (error.code === 'no_text_layer') {
+          throw new PriorReportError('empty_html', error.status);
+        }
+        if (error.code === 'invalid_pdf') {
+          throw new PriorReportError('invalid_html', error.status);
+        }
+      }
+      throw error;
+    }
   } else {
     raw = await file.text();
   }
 
   const text = raw.replace(/\r\n?/g, '\n').trim();
   if (!text) {
-    throw new PriorReportError(kind === 'pdf' ? 'no_text_layer' : 'empty');
+    throw new PriorReportError(kind === 'pdf' ? 'no_text_layer' : kind === 'html' ? 'empty_html' : 'empty');
   }
   if (kind === 'txt' && text.length > PRIOR_MAX_TEXT_CHARS) {
     throw new PriorReportError('too_long_text', 413);

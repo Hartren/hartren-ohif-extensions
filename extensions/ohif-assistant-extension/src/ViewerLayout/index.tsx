@@ -29,6 +29,7 @@ import useResizablePanels from '@ohif/extension-default/src/ViewerLayout/Resizab
 import Assistant from '../ui/Assistant';
 import { sideForAssistantPanel, initialTabIndex } from '../commands/activateAssistant';
 import { useReportingState } from './useReportingState';
+import { investigationalUseDialogConfiguration } from '../utils/playgroundBridge';
 import './ViewerLayout.css';
 
 const resizableHandleClassName = 'mt-[1px] bg-background';
@@ -404,7 +405,10 @@ function ViewerLayout({
         </React.Fragment>
       </div>
       {/* No launch tour: the viewer opens straight to the study. */}
-      <InvestigationalUseDialog dialogConfiguration={appConfig?.investigationalUseDialog} />
+      {/* The Playground frames the viewer with playground=1: no investigational-use dialog there. */}
+      <InvestigationalUseDialog
+        dialogConfiguration={investigationalUseDialogConfiguration(appConfig?.investigationalUseDialog)}
+      />
     </div>
   );
 }

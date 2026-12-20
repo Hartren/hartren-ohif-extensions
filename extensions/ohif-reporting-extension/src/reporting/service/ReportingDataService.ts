@@ -15,7 +15,14 @@ import {
   stripHiddenLetterNodes,
   stripStatusLines,
 } from '../letter';
-import { readPriorReportText } from '../priorReport';
+import { priorReportKind, readPriorReportText } from '../priorReport';
+import {
+  DICOM_SR_SOURCE,
+  buildDicomSrReportItems,
+  filterNewDicomSrItems,
+  parseDicomSrFile,
+  type ParsedDicomSr,
+} from '../dicomSr';
 import type { PriorFileLike } from '../priorReport';
 import { studyHeaderOf, studyLineOf, withOrderHeader } from '../studyMetadata';
 import {
@@ -26,6 +33,13 @@ import {
 } from '../exportStructured';
 import { buildExportHtml, downloadHtml, downloadPdf, embedImages, exportFileName, printHtml, saveBlob } from '../template/exportHtml';
 import { downloadBlob } from '../downloadFile';
+import {
+  buildClientDicomSrDisplaySet,
+  buildDicomSrMetadataFromStudy,
+  type ClientDicomSrDisplaySet,
+  type DicomSrExportResponse,
+  type DicomSrStowRsResponse,
+} from '../dicomSrDisplaySet';
 import { jumpToField, requiredFieldCheck, requiredFieldMessage } from '../template/omitEmptyOptional';
 import { reportClipboardHtml, reportPlainText, writeReportToClipboard } from '../copyReport';
 import { renderPdf } from '../template/exportPdf';
@@ -47,6 +61,7 @@ import type {
   StaleReason,
 } from '../types';
 import { reportStudyOf } from '../findingLinks';
+import { linkGeneratedFindings } from '../letterFindingLinks';
 import { REPORTING_EVENTS } from './events';
 import { StaleTracker } from './StaleTracker';
 import { errorLabel } from '../../utils/errorLabel';
@@ -2140,7 +2155,7 @@ export default class ReportingDataService extends PubSubService {
 
   updateItem(
     itemID: string,
-    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string; links?: EvidenceLinkChange[] }
+    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string; source?: string; links?: EvidenceLinkChange[] }
   ): Promise<ReportItem> {
     const existing = this.items.find(item => itemId(item) === String(itemID));
     return this.writeItem('write', async (session, reportId, epoch) => {
@@ -2292,9 +2307,58 @@ export default class ReportingDataService extends PubSubService {
    */
   async addPriorReport(file: PriorFileLike): Promise<{ item: ReportItem; truncated: boolean }> {
     this.assertEditable();
+    const kind = priorReportKind(file);
     const { text, truncated } = await readPriorReportText(file, pdf => this.api.extractText(pdf as unknown as Blob));
-    const item = await this.createItem({ itemType: 'PriorReport', itemText: text });
+    const item = await this.createItem({
+      itemType: 'PriorReport',
+      itemText: text,
+      ...(kind === 'dcm' ? { source: DICOM_SR_SOURCE } : {}),
+    });
     return { item, truncated };
+  }
+
+  /** Accepts an unverified DICOM SR candidate item, promoting its source to User. Never auto-signs. */
+  acceptDicomSrItem(itemID: string): Promise<ReportItem> {
+    this.assertEditable();
+    return this.updateItem(itemID, { source: 'User' });
+  }
+
+  /** Imports a parsed TID 1500 DICOM SR into Report Data as unverified candidate items. */
+  async importDicomSrToReportData(parsed: ParsedDicomSr): Promise<{ added: ReportItem[]; skipped: number }> {
+    this.assertEditable();
+    const candidates = buildDicomSrReportItems(parsed);
+    const fresh = filterNewDicomSrItems(candidates, this.items);
+    const added: ReportItem[] = [];
+    for (const candidate of fresh) {
+      const created = await this.createItem({
+        itemType: candidate.itemType,
+        itemText: candidate.itemText,
+        source: candidate.source,
+      });
+      added.push(created);
+    }
+    return { added, skipped: candidates.length - fresh.length };
+  }
+
+  /** Imports a parsed TID 1500 or TID 2000 DICOM SR into Priors. */
+  async importDicomSrToPriors(parsed: ParsedDicomSr): Promise<ReportItem> {
+    this.assertEditable();
+    return this.createItem({
+      itemType: 'PriorReport',
+      itemText: parsed.priorText,
+      source: DICOM_SR_SOURCE,
+    });
+  }
+
+  /** Parses a user-uploaded .dcm file and imports its TID 1500 candidates into Report Data. */
+  async importDicomSrFileToReportData(file: File): Promise<{ added: ReportItem[]; skipped: number; template: ParsedDicomSr['template'] }> {
+    this.assertEditable();
+    const parsed = await parseDicomSrFile(file);
+    if (parsed.template === 'TID2000' && parsed.measurements.length === 0 && parsed.findings.length === 0) {
+      return { added: [], skipped: 0, template: 'TID2000' };
+    }
+    const result = await this.importDicomSrToReportData(parsed);
+    return { ...result, template: parsed.template };
   }
 
   /** Reloads the items from the server (after the recorder wrote some). */
@@ -2635,6 +2699,20 @@ export default class ReportingDataService extends PubSubService {
 
       // The generated letter is kept on the server as a draft, so a reload, or the standalone report editor,
       // opens it. A save still running for the letter before Generate does not stand in for this one.
+      // Finding links in the draft: Generate may have suggested links on the server, so read the items
+      // back first. A sentence that renders a finding linked to a viewer measurement keeps that link; links to
+      // deleted measurements are removed. The draft saved below then carries the links.
+      if (this.items.some(item => item.itemType === 'Finding') && this.items.some(item => item.itemType === 'Measurement')) {
+        await this.reloadItems().catch(() => undefined);
+      }
+      if (!superseded() && this.editor === editor) {
+        try {
+          linkGeneratedFindings(editor.getRoot(), this.items);
+          this.syncFromEditor();
+        } catch {
+          // Links are best effort: the generated letter is kept as it is.
+        }
+      }
       await this.saveLetter('SaveDraft', { automatic: true });
       // Report instructions stay saved and apply on every Generate:
       // nothing is deleted here.
@@ -2642,9 +2720,6 @@ export default class ReportingDataService extends PubSubService {
         this.broadcast(ReportingDataService.EVENTS.REPORT_GENERATED, {});
         // Generate can suggest finding ↔ measurement links on the server (its value went into the finding's sentence):
         // read the items back so the chips show without a reload.
-        if (this.items.some(item => item.itemType === 'Finding') && this.items.some(item => item.itemType === 'Measurement')) {
-          this.reloadItems().catch(() => undefined);
-        }
       }
       return true;
     } catch (error) {
@@ -2828,6 +2903,55 @@ export default class ReportingDataService extends PubSubService {
       exportFileName(now, 'json')
     );
     return outcome === 'shared' || outcome === 'downloaded' ? true : 'not-saved';
+  }
+
+  /**
+   * Generates a TID 1500 DICOM SR (.dcm) for the current report, builds an OHIF client-side
+   * displaySet, and optionally downloads the .dcm file. Read-only; never signs the report.
+   */
+  async exportDicomSr(options: {
+    download?: boolean;
+    displaySetService?: { getActiveDisplaySets?: () => any[] };
+  } = {}): Promise<{ exported: DicomSrExportResponse; displaySet: ClientDicomSrDisplaySet } | false> {
+    if (!this.session || !this.reportId) {
+      return false;
+    }
+    const studyMetadata = this.getStudyMetadata?.();
+    const metadata = buildDicomSrMetadataFromStudy(studyMetadata, this.orderHeader, options.displaySetService);
+    const exported = await this.api.exportDicomSr(this.session.sessionId, this.reportId, metadata);
+    const displaySet = buildClientDicomSrDisplaySet({
+      reportId: this.reportId,
+      studyInstanceUid: metadata.studyInstanceUid ?? studyMetadata?.instance?.StudyInstanceUID ?? null,
+      items: this.getItems(),
+      letterStatus: this.letterStatus,
+      exported,
+    });
+    if (options.download !== false) {
+      downloadBlob(new Blob([exported.bytes], { type: 'application/dicom' }), exported.fileName);
+    }
+    return { exported, displaySet };
+  }
+
+  /**
+   * Sends the generated TID 1500 DICOM SR to a configured STOW-RS archive (Paid plans only).
+   * Never signs or un-signs the report.
+   */
+  async stowDicomSr(
+    stowRsUrl: string,
+    options: {
+      authorizationHeader?: string;
+      displaySetService?: { getActiveDisplaySets?: () => any[] };
+    } = {}
+  ): Promise<DicomSrStowRsResponse | null> {
+    if (!this.session || !this.reportId) {
+      return null;
+    }
+    const studyMetadata = this.getStudyMetadata?.();
+    const metadata = buildDicomSrMetadataFromStudy(studyMetadata, this.orderHeader, options.displaySetService);
+    return this.api.stowDicomSr(this.session.sessionId, this.reportId, stowRsUrl, {
+      authorizationHeader: options.authorizationHeader,
+      metadata,
+    });
   }
 
   // ---- internals --------------------------------------------------------------------------

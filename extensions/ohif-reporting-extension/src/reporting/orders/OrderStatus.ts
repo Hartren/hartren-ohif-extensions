@@ -6,7 +6,7 @@ import type { MatchStatus, OrderKey, OrderMatch } from './orderMatch';
 
 /**
  * What the Reporting panel shows about the report's order:
- * - `hidden`: HL7 is off for the tenant (or this API has no orders endpoint): show nothing;
+ * - `hidden`: HL7 is off for the tenant, this API has no orders endpoint, or this token may not use orders: show nothing;
  * - `checking`: the first answer is on its way;
  * - `ready`: the answer, plus a confirm in progress or its failure;
  * - `unavailable`: the check failed; Try again.
@@ -44,6 +44,8 @@ export class OrderStatus {
   private examReportId: string | null = null;
   /** The tenant's HL7 switch, read once per open report; null until a read succeeds. */
   private hl7: 'ok' | 'disabled' | null = null;
+  /** True once the settings read answered 403: this token may not use orders, so no order lookup is made. */
+  private ordersNotAllowed = false;
   /** Per study, the status the user closed the banner on, for this viewer session. Another status shows it again. */
   private readonly dismissed = new Map<string, MatchStatus>();
 
@@ -62,6 +64,7 @@ export class OrderStatus {
   reset(): void {
     this.epoch += 1;
     this.hl7 = null;
+    this.ordersNotAllowed = false;
     this.setState({ kind: 'idle' });
   }
 
@@ -103,7 +106,8 @@ export class OrderStatus {
     if (epoch !== this.epoch) {
       return;
     }
-    if (hl7 === 'disabled') {
+    if (hl7 === 'disabled' || this.ordersNotAllowed) {
+      // HL7 off, or this token may not use orders (403): nothing to show.
       this.setState({ kind: 'hidden' });
       return;
     }
@@ -123,7 +127,8 @@ export class OrderStatus {
     } catch (error) {
       if (epoch === this.epoch) {
         // 404: this API has no orders endpoint yet, or the report is not ours: nothing to show.
-        this.setState(error instanceof ReportApiError && error.status === 404 ? { kind: 'hidden' } : { kind: 'unavailable' });
+        // 403: this token may not use orders (no orders scope): orders are simply not available here, not a failure.
+        this.setState(isNotOffered(error) ? { kind: 'hidden' } : { kind: 'unavailable' });
       }
     }
   }
@@ -184,7 +189,10 @@ export class OrderStatus {
         this.hl7 = status;
       }
       return status;
-    } catch {
+    } catch (error) {
+      if (error instanceof ReportApiError && error.status === 403 && epoch === this.epoch) {
+        this.ordersNotAllowed = true;
+      }
       return null;
     }
   }
@@ -214,4 +222,9 @@ export class OrderStatus {
 /** Only the "No order yet" banner can be closed; a mismatch, a choice to make or a cancelled order stays on screen. */
 export function isDismissible(match: OrderMatch): boolean {
   return match.status === 'noOrder' && !match.frozen;
+}
+
+/** The orders API does not offer orders here: no endpoint (404), or this token may not use orders (403). */
+function isNotOffered(error: unknown): boolean {
+  return error instanceof ReportApiError && (error.status === 404 || error.status === 403);
 }

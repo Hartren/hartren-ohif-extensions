@@ -320,7 +320,8 @@ export function renderUnplacedFindings(root: HTMLElement, findings: ReportItem[]
       // A finding saved under Other (it named no field) is already in Other: no "Other: " prefix.
       const name = typeof finding.organ === 'string' ? finding.organ.trim() : '';
       const organ = name && name.toLowerCase() !== 'other' ? `${escapeHtml(name)}: ` : '';
-      return `<li>${organ}${escapeHtml(finding.itemText)}</li>`;
+      // data-report-item names the finding, so a linked finding listed here can carry its link; exports strip it.
+      return `<li data-report-item="${escapeHtml(String(finding.itemID ?? (finding as any).itemId ?? ''))}">${organ}${escapeHtml(finding.itemText)}</li>`;
     })
     .join('');
   block.innerHTML = `<ul>${list}</ul>`;

@@ -67,6 +67,33 @@ describe('OrderStatus', () => {
     expect(reasons).toEqual(['Fictional follow-up', null]);
   });
 
+  it('hides itself when the token may not use orders (403 on the match), instead of "unavailable"', async () => {
+    const { api, orders } = setup();
+    api.matchOrders.mockRejectedValueOnce(new ReportApiError('Forbidden', 403, 'Forbidden', [], 'access_denied'));
+    await orders.check();
+    expect(orders.getState().kind).toBe('hidden');
+  });
+
+  it('hides itself and skips the match when the settings read answers 403', async () => {
+    let report = 'rep1';
+    const api = { matchOrders: jest.fn(), confirmOrders: jest.fn(), orderSettings: jest.fn() };
+    const orders = new OrderStatus({ api, getReportId: () => report });
+    api.orderSettings.mockRejectedValue(new ReportApiError('Forbidden', 403, 'Forbidden', [], 'access_denied'));
+    await orders.check();
+    expect(orders.getState().kind).toBe('hidden');
+    expect(api.matchOrders).not.toHaveBeenCalled();
+    report = 'rep1';
+  });
+
+  it('still shows unavailable for other settings failures followed by a failed match', async () => {
+    const api = { matchOrders: jest.fn(), confirmOrders: jest.fn(), orderSettings: jest.fn() };
+    const orders = new OrderStatus({ api, getReportId: () => 'rep1' });
+    api.orderSettings.mockRejectedValue(new ReportApiError('Down', 503, 'Down', []));
+    api.matchOrders.mockRejectedValue(new ReportApiError('Down', 503, 'Down', []));
+    await orders.check();
+    expect(orders.getState().kind).toBe('unavailable');
+  });
+
   it('names the report with every reason, and clears exactly that report when another opens', async () => {
     const { api, orders, calls, open } = setup();
     api.matchOrders.mockResolvedValueOnce(parsed(answer()));
