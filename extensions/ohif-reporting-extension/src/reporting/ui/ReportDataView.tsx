@@ -24,6 +24,11 @@ import {
 import type { CurrentImageSource, ViewportImageAvailability } from '../currentImage';
 import { ADD_IMAGE_ANSWERS } from '../assistant/commands';
 import { PRIOR_ACCEPT, priorReportLabel } from '../priorReport';
+import {
+  DICOM_SR_BADGE_LABEL,
+  isDicomSrItem,
+  type DetectedDicomSr,
+} from '../dicomSr';
 import { REPORTING_EVENTS } from '../service/events';
 import { organForFinding } from '../template/findingOrgan';
 import type ReportingDataService from '../service/ReportingDataService';
@@ -457,7 +462,13 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
     requestRemove({ item, noun: itemNoun(item.itemType), preview: item.itemText, failure: 'Failed to delete item.' });
 
   const sourceLabel = itemSourceLabel(item);
-  const classes = ['rr-item', cited ? 'rr-item--cited' : '', dirty ? 'rr-item--hot' : ''].filter(Boolean).join(' ');
+  const srCandidate = isDicomSrItem(item);
+  const sourceTitle = srCandidate
+    ? 'Unverified candidate from DICOM SR. Accept, edit, or ignore before Generate and Sign.'
+    : sourceLabel === 'DICOM'
+      ? "From the images' DICOM header"
+      : 'From the confirmed HL7 order';
+  const classes = ['rr-item', cited ? 'rr-item--cited' : '', dirty ? 'rr-item--hot' : '', srCandidate ? 'rr-item--dicom-sr' : ''].filter(Boolean).join(' ');
   return (
     <li className={classes} data-item-id={item.itemID} data-item-type={item.itemType}>
       <span className="rr-ord" aria-hidden="true">
@@ -498,7 +509,7 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
           <div className="rr-item-main">
             {item.itemType === 'Finding' && item.organ ? <span className="rr-tag">{item.organ}</span> : null}
             {sourceLabel ? (
-              <span className="rr-tag rr-source-tag" title={sourceLabel === 'DICOM' ? "From the images' DICOM header" : 'From the confirmed HL7 order'}>
+              <span className={`rr-tag rr-source-tag${srCandidate ? ' rr-dicom-sr-tag' : ''}`} title={sourceTitle}>
                 {sourceLabel}
               </span>
             ) : null}
@@ -508,6 +519,18 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
             {dirty && <span className="rpt-sr-only">Changed since the last report update</span>}
           </div>
           <span className="rr-item-actions">
+            {srCandidate && (
+              <button
+                type="button"
+                className="rr-dicom-sr-accept"
+                data-testid="accept-dicom-sr"
+                disabled={locked}
+                title="Accept candidate item"
+                onClick={() => write('Failed to accept candidate item.', () => service.acceptDicomSrItem(item.itemID))}
+              >
+                Accept
+              </button>
+            )}
             <button
               type="button"
               className="rpt-icon-button"
@@ -803,6 +826,22 @@ function MeasurementRow({ item, dirty, locked, service, onError, requestRemove }
           </span>
         </p>
       )}
+      {isDicomSrItem(item) && (
+        <p className="rr-meas-origin">
+          <span className="rr-tag rr-source-tag rr-dicom-sr-tag" title="Unverified candidate from DICOM SR. Accept, edit, or ignore before Generate and Sign.">
+            {DICOM_SR_BADGE_LABEL}
+          </span>
+          <button
+            type="button"
+            className="rr-dicom-sr-accept"
+            data-testid="accept-dicom-sr"
+            disabled={locked}
+            onClick={() => write('Failed to accept candidate measurement.', () => service.acceptDicomSrItem(item.itemID))}
+          >
+            Accept
+          </button>
+        </p>
+      )}
     </li>
   );
 }
@@ -879,7 +918,7 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
       <h3 className="rr-group-title">
         {group.label} <span className="rr-group-hint">Text only</span>
       </h3>
-      <p className="rr-why">PDF or text. The draft reads the text. The report never shows it.</p>
+      <p className="rr-why">PDF, HTML, text, or DICOM SR (.dcm). The draft reads the text. The report never shows it.</p>
       <ul className="rr-files" aria-label="Prior reports">
         {items.map((item, index) => {
           const label = priorReportLabel(index, item.itemText);
@@ -914,7 +953,7 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
         </p>
       )}
       <button type="button" className="rr-drop" disabled={locked || reading} onClick={() => fileInput.current?.click()}>
-        {reading ? 'Reading the file…' : 'Choose a prior report (PDF or text)'}
+        {reading ? 'Reading the file…' : 'Choose a prior report (PDF, HTML, text, or .dcm SR)'}
       </button>
       <input
         ref={fileInput}
@@ -1198,7 +1237,104 @@ function GroupsSkeleton() {
 // ---- the view -------------------------------------------------------------------------------
 
 /** The Report data view: what was captured (typed or dictated), the inputs to the draft, and the images. */
-export default function ReportDataView({ service, currentImage }: { service: ReportingDataService; currentImage?: CurrentImageSource }) {
+function DicomSrDetectedBanner({
+  detected,
+  locked,
+  service,
+  onError,
+}: {
+  detected: DetectedDicomSr[];
+  locked: boolean;
+  service: ReportingDataService;
+  onError: OnError;
+}) {
+  const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
+  const [loaded, setLoaded] = useState<Record<string, string>>({});
+  const [busy, write] = useWrite(onError);
+
+  const visible = detected.filter(entry => !dismissed[entry.id]);
+  if (visible.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="rr-dicom-sr-banner" data-testid="dicom-sr-detected-banner" aria-label="Detected DICOM Structured Reports">
+      <div className="rr-dicom-sr-banner-title">DICOM SR detected</div>
+      <ul className="rr-dicom-sr-list">
+        {visible.map(entry => {
+          const isCurrent = entry.relation === 'current' && entry.template === 'TID1500';
+          const summaryParts: string[] = [
+            entry.relation === 'prior' ? `Prior ${entry.template === 'TID1500' ? 'TID 1500' : 'TID 2000'}` : entry.template === 'TID1500' ? 'TID 1500' : 'TID 2000',
+          ];
+          if (entry.measurementCount > 0) {
+            summaryParts.push(`${entry.measurementCount} ${entry.measurementCount === 1 ? 'measurement' : 'measurements'}`);
+          }
+          if (entry.findingCount > 0) {
+            summaryParts.push(`${entry.findingCount} ${entry.findingCount === 1 ? 'finding' : 'findings'}`);
+          }
+          if (entry.studyDate) {
+            summaryParts.push(entry.studyDate);
+          }
+          return (
+            <li key={entry.id} className="rr-dicom-sr-offer">
+              <span className="rr-dicom-sr-summary">{summaryParts.join(' · ')}</span>
+              {loaded[entry.id] ? (
+                <span className="rr-dicom-sr-loaded" role="status">{loaded[entry.id]}</span>
+              ) : (
+                <span className="rr-dicom-sr-offer-actions">
+                  <button
+                    type="button"
+                    className="rr-dicom-sr-accept"
+                    data-testid={isCurrent ? 'load-dicom-sr-current' : 'load-dicom-sr-prior'}
+                    disabled={locked || busy}
+                    onClick={() => {
+                      if (isCurrent) {
+                        write('Failed to load DICOM SR into Report data.', async () => {
+                          const res = await service.importDicomSrToReportData(entry.parsed);
+                          setLoaded(prev => ({
+                            ...prev,
+                            [entry.id]: res.added.length > 0
+                              ? `Loaded ${res.added.length} ${res.added.length === 1 ? 'candidate' : 'candidates'}`
+                              : 'Already loaded',
+                          }));
+                        });
+                      } else {
+                        write('Failed to load DICOM SR into Priors.', async () => {
+                          await service.importDicomSrToPriors(entry.parsed);
+                          setLoaded(prev => ({ ...prev, [entry.id]: 'Loaded into Priors' }));
+                        });
+                      }
+                    }}
+                  >
+                    {isCurrent ? 'Load into Report Data' : 'Load into Priors'}
+                  </button>
+                  <button
+                    type="button"
+                    className="rpt-icon-button"
+                    aria-label="Dismiss detected DICOM SR"
+                    onClick={() => setDismissed(prev => ({ ...prev, [entry.id]: true }))}
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+export default function ReportDataView({
+  service,
+  currentImage,
+  detectedDicomSrs = [],
+}: {
+  service: ReportingDataService;
+  currentImage?: CurrentImageSource;
+  detectedDicomSrs?: DetectedDicomSr[];
+}) {
   useServiceVersion(service, EVENTS);
   const [error, setError] = useState<string | null>(null);
   // The item the user asked to delete and has not yet confirmed. A second click on Delete in the same
@@ -1290,6 +1426,7 @@ export default function ReportDataView({ service, currentImage }: { service: Rep
         )}
         {state === 'ready' && (
           <>
+            <DicomSrDetectedBanner detected={detectedDicomSrs} locked={locked} service={service} onError={setError} />
             {items.length === 0 && <p className="rr-empty">Nothing has been captured yet. Dictate to the assistant or add an item.</p>}
             {LETTER_GROUPS.map(group => (
               <ItemGroup key={group.type} group={group} items={groups[group.type] ?? []} {...groupProps} />

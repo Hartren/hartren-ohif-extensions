@@ -9,6 +9,7 @@ import type { OrderKey, OrderMatch } from '../orders/orderMatch';
 import { parseOrderQuery, parseOrderSettings } from '../orders/orderQuery';
 import type { OrderQueryResult, OrderSettings } from '../orders/orderQuery';
 import { ReportApiError } from './ReportApiError';
+import type { DicomSrExportResponse, DicomSrMetadataPayload, DicomSrStowRsResponse } from '../dicomSrDisplaySet';
 import { isSavedTemplateResponse, savedTemplateOwner, templateRequestId } from '../template/templateOwner';
 
 export interface ReportApiClientOptions {
@@ -211,6 +212,59 @@ export class ReportApiClient {
       throw this.unexpected('No answer came back for the question about the report.');
     }
     return answer;
+  }
+
+  /** Exports the report as a DICOM Comprehensive 3D SR (TID 1500) .dcm binary. Read-only; never signs. */
+  async exportDicomSr(
+    session: string,
+    reportId: string,
+    metadata?: DicomSrMetadataPayload
+  ): Promise<DicomSrExportResponse> {
+    const response = await this.send(
+      `/StructuredReport/DicomSr?${query({ session })}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ structuredReportId: reportId, metadata }),
+      }
+    );
+    const bytes = await response.arrayBuffer();
+    const sopInstanceUid = response.headers.get('X-Hartren-DicomSr-SopInstanceUid') ?? '';
+    const seriesInstanceUid = response.headers.get('X-Hartren-DicomSr-SeriesInstanceUid') ?? '';
+    const sandbox = (response.headers.get('X-Hartren-Sandbox') ?? '').toLowerCase() === 'true';
+    const disposition = response.headers.get('Content-Disposition') ?? '';
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const fileName = match?.[1] ?? (sandbox ? 'hartren-sandbox-sr.dcm' : 'hartren-sr.dcm');
+    return { bytes, fileName, sopInstanceUid, seriesInstanceUid, sandbox };
+  }
+
+  /** Stores a generated TID 1500 DICOM SR to a configured STOW-RS archive (Paid plans only). */
+  async stowDicomSr(
+    session: string,
+    reportId: string,
+    stowRsUrl: string,
+    options?: { authorizationHeader?: string; metadata?: DicomSrMetadataPayload }
+  ): Promise<DicomSrStowRsResponse> {
+    const response = await this.send(
+      `/StructuredReport/DicomSr/StowRs?${query({ session })}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          structuredReportId: reportId,
+          stowRsUrl,
+          authorizationHeader: options?.authorizationHeader,
+          metadata: options?.metadata,
+        }),
+      }
+    );
+    const data = await this.readJson(response);
+    return {
+      stored: Boolean(data?.stored ?? data?.Stored),
+      statusCode: Number(data?.statusCode ?? data?.StatusCode ?? response.status),
+      sopInstanceUid: String(data?.sopInstanceUid ?? data?.SopInstanceUid ?? ''),
+      seriesInstanceUid: String(data?.seriesInstanceUid ?? data?.SeriesInstanceUid ?? ''),
+      sandbox: Boolean(data?.sandbox ?? data?.Sandbox),
+      error: data?.error ?? data?.Error ?? null,
+    };
   }
 
   /** The bytes of a stored image item. The address in the item's text needs the bearer token. */

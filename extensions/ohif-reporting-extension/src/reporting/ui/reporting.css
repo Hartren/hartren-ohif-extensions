@@ -2105,3 +2105,25 @@
   .rr-link-pick option:checked { color: var(--rpt-gold, #c4a574); }
   .rr-link-pick option::checkmark { order: 1; margin-left: auto; color: var(--rpt-gold, #c4a574); }
 }
+
+/* Finding links in the generated draft */
+.rr-doc .finding-link { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.rr-doc .finding-link-suggested { text-decoration-style: dashed; }
+.rr-doc .finding-link[data-link-mismatch='true'] { background: #fde8c8; text-decoration: underline wavy #b45309; text-underline-offset: 3px; }
+.rr-doc .finding-link[data-link-mismatch='true']::after { content: ' \26A0'; color: #b45309; font-size: 0.8em; }
+.rr-finding-link-card { position: absolute; z-index: 30; max-width: 300px; padding: 8px 10px; font-size: 12px; border: 1px solid rgba(196, 165, 116, 0.6); border-radius: 8px; background: #10161e; color: #f4efe6; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.rr-finding-link-image { display: block; max-width: 280px; max-height: 220px; margin-top: 6px; border-radius: 4px; }
+.rr-finding-link-flag { color: #f6c177; }
+.rr-finding-link-none { display: block; margin-top: 4px; opacity: 0.7; }
+/* DICOM SR auto-detection banner & candidate controls */
+.rr-dicom-sr-banner { margin: 0 0 12px; padding: 10px 12px; border: 1px solid rgba(196,165,116,.38); border-radius: 8px; background: rgba(196,165,116,.08); }
+.rr-dicom-sr-banner-title { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #C4A574; margin-bottom: 6px; }
+.rr-dicom-sr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rr-dicom-sr-offer { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.rr-dicom-sr-summary { color: inherit; }
+.rr-dicom-sr-offer-actions { display: inline-flex; align-items: center; gap: 4px; }
+.rr-dicom-sr-loaded { font-size: 11px; color: #C4A574; }
+.rr-item--dicom-sr { border-left: 2px solid rgba(196,165,116,.55); padding-left: 6px; }
+.rr-dicom-sr-tag { background: rgba(196,165,116,.22); color: #E2C58E; }
+.rr-dicom-sr-accept { border: 1px solid rgba(196,165,116,.45); background: rgba(196,165,116,.14); color: #E2C58E; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.rr-dicom-sr-accept:hover:not(:disabled) { background: rgba(196,165,116,.28); }

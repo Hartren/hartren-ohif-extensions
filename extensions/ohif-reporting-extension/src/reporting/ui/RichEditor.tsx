@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { checkFindingLinkMismatches, findingLinkDetails, findingLinkFromEvent } from '../letterFindingLinks';
 import { useWheelScrollX } from '../../hooks/useWheelScrollX';
 import { EditorController, FormatCommand } from '../editor/EditorController';
 import { REPORTING_EVENTS } from '../service/events';
@@ -235,6 +236,17 @@ export default function RichEditor({ service }: Props) {
   const setSectionCopies = (next: SectionCopyButton[]) =>
     setSectionCopiesState(current => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
   const [copied, setCopied] = useState<{ name: string; text: string; ok: boolean } | null>(null);
+  // The linked sentence clicked in the draft, with its measurement and key image shown beside it.
+  const [linkCard, setLinkCard] = useState<{
+    label: string;
+    suggested: boolean;
+    mismatch: boolean;
+    measurementExists: boolean;
+    jumped: boolean | null;
+    src: string | null;
+    top: number;
+    left: number;
+  } | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copiedTimerRef = useRef<number | undefined>(undefined);
   const uploadPastedImagesRef = useRef<(data: DataTransfer) => void>(() => undefined);
@@ -424,7 +436,45 @@ export default function RichEditor({ service }: Props) {
   const layoutRef = useRef(layoutResizeHandle);
   layoutRef.current = layoutResizeHandle;
 
+  // A linked sentence: jump the viewer to the measurement and show it with its key image beside the sentence.
+  // Works on a signed report too.
+  const onFindingLinkClick = (event: React.MouseEvent): boolean => {
+    const root = documentRef.current;
+    const span = findingLinkFromEvent(event.target, root);
+    if (!span) {
+      setLinkCard(null);
+      return false;
+    }
+    const details = findingLinkDetails(span, service.getItems());
+    if (!details) {
+      return false;
+    }
+    const jumped = details.measurementExists ? service.jumpToMeasurement(String(details.measurementId)) : null;
+    const rect = span.getBoundingClientRect();
+    const wrap = paperWrapRef.current?.getBoundingClientRect();
+    setLinkCard({
+      label: details.label,
+      suggested: details.suggested,
+      mismatch: details.mismatch,
+      measurementExists: details.measurementExists,
+      jumped,
+      src: null,
+      top: rect.bottom - (wrap?.top ?? 0) + (paperWrapRef.current?.scrollTop ?? 0) + 6,
+      left: Math.max(4, rect.left - (wrap?.left ?? 0) + (paperWrapRef.current?.scrollLeft ?? 0)),
+    });
+    if (details.keyImageItem) {
+      service
+        .getImageUrl(details.keyImageItem)
+        .then(src => setLinkCard(card => (card && src ? { ...card, src } : card)))
+        .catch(() => undefined);
+    }
+    return true;
+  };
+
   const onSelectImage = (event: React.MouseEvent) => {
+    if (onFindingLinkClick(event)) {
+      return;
+    }
     if (!canEdit()) {
       return;
     }
@@ -694,8 +744,41 @@ export default function RichEditor({ service }: Props) {
           onDrop={onDrop}
           onPaste={onPaste}
           onClick={onSelectImage}
+          onInput={() => {
+            // A linked value edited so it no longer matches its measurement is flagged, not kept or dropped silently.
+            if (documentRef.current) {
+              checkFindingLinkMismatches(documentRef.current, service.getItems());
+            }
+          }}
           onDragStart={onDragStart}
         />
+        {linkCard ? (
+          <div
+            className="rr-finding-link-card"
+            role="dialog"
+            aria-label="Linked measurement"
+            data-testid="finding-link-card"
+            style={{ top: linkCard.top, left: linkCard.left }}
+          >
+            <div>
+              <strong>
+                {linkCard.suggested ? 'Suggested: ' : 'Linked: '}
+                {linkCard.label}
+              </strong>
+              {linkCard.mismatch ? <span className="rr-finding-link-flag"> The text no longer matches this measurement.</span> : null}
+              {!linkCard.measurementExists ? <span> (measurement removed)</span> : null}
+              {linkCard.jumped === false ? <span> Not shown in the viewer.</span> : null}
+              <button type="button" className="rpt-icon-button" aria-label="Close linked measurement" onClick={() => setLinkCard(null)}>
+                ×
+              </button>
+            </div>
+            {linkCard.src ? (
+              <img className="rr-finding-link-image" alt="Key image of the linked measurement" src={linkCard.src} />
+            ) : (
+              <span className="rr-finding-link-none">No key image for this measurement.</span>
+            )}
+          </div>
+        ) : null}
         {sectionCopies.map(section => {
           const done = copied?.ok && copied.name === section.name;
           return (

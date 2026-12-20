@@ -18,6 +18,7 @@ import { syncAssistantToolbarButton } from '../../utils/syncAssistantToolbarButt
 import '../AssistantWidget/assistantWidget.css';
 import './Assistant.css';
 import { isTrustedHostMessage } from '../../utils/hostOrigins';
+import { createPlaygroundMicStarter, notifyPlaygroundStudyDisplayed } from '../../utils/playgroundBridge';
 
 function readSpeakerOn(service) {
     const state = service.getExistingAgent?.()?.getState?.();
@@ -230,6 +231,18 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
+    }, [ohifAssistantService]);
+
+    // Playground (playground=1): the page asks the viewer to start the microphone, and the viewer
+    // tells the page when the first image is displayed. Only the trusted parent window is heard.
+    useEffect(() => {
+        const onMessage = createPlaygroundMicStarter(ohifAssistantService);
+        window.addEventListener('message', onMessage as EventListener);
+        const stopStudyDisplayed = notifyPlaygroundStudyDisplayed();
+        return () => {
+            window.removeEventListener('message', onMessage as EventListener);
+            stopStudyDisplayed();
+        };
     }, [ohifAssistantService]);
 
     useEffect(() => {

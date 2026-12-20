@@ -1938,7 +1938,7 @@ describe('Report data view', () => {
       await act(async () => {
         fireEvent.change(screen.getByTestId('prior-report-file'), { target: { files: [new File(['x'], 'prior.docx', { type: '' })] } });
       });
-      expect((await screen.findByRole('alert')).textContent).toMatch(/Only PDF and \.txt priors/);
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Only PDF, HTML \(\.html, \.htm\), \.txt, and DICOM SR \(\.dcm\) priors/);
       expect(api.createItem).not.toHaveBeenCalled();
     });
   });

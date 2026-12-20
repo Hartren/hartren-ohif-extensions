@@ -4,17 +4,13 @@ import { getActiveStudyMetadata } from './studyMetadata';
 import { templateHintFor } from './template/templateHint';
 import { resolveHartrenReportApiUrl } from '../utils/hartrenApiUrl';
 
-/**
- * Registers `reportingDataService`. The token and the session come from the Assistant extension's
- * `ohifAssistantService`, which is looked up when needed (it may be registered after this one).
- */
 /** The signed-in user's token from `ohifAssistantService`, or null when signed out. */
 export function accessTokenFor(servicesManager: any): () => Promise<string | null> {
   return async () => {
     try {
       return (await servicesManager.services.ohifAssistantService?.getAccessToken?.()) || null;
     } catch {
-      // no token: the request goes without one and the server answers 401, which the panel shows
+      // no token (signed out or the token could not be read): the caller gets null and decides what to do
       return null;
     }
   };
@@ -28,6 +24,10 @@ export function createReportApiClient(servicesManager: any): ReportApiClient {
   });
 }
 
+/**
+ * Registers `reportingDataService`. The token and the session come from the Assistant extension's
+ * `ohifAssistantService`, which is looked up when needed (it may be registered after this one).
+ */
 export const reportingDataServiceRegistration = {
   name: 'reportingDataService',
   create: ({ servicesManager }: { servicesManager: any }) => {

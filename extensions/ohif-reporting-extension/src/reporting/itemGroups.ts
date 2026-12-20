@@ -67,7 +67,10 @@ export function isStudyContextType(type: string | undefined | null): boolean {
  */
 export function itemSourceLabel(item: Pick<ReportItem, 'source'> | null | undefined): string | null {
   const source = String(item?.source ?? '').trim().toLowerCase();
-  return source === 'dicom' ? 'DICOM' : source === 'order' ? 'Order' : null;
+  if (source === 'dicom') return 'DICOM';
+  if (source === 'order') return 'Order';
+  if (source === 'dicomsr') return 'From DICOM SR';
+  return null;
 }
 
 /** Inputs to the draft. They have their own controls in the view and do not print on their own. */
