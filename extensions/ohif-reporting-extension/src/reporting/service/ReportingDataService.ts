@@ -46,7 +46,7 @@ import { renderPdf } from '../template/exportPdf';
 import { findListedTemplate, pickInitialTemplate, savedTemplateMissingMessage } from '../template/templateOwner';
 import type { TemplateDefaultNotice, TemplateDefaults } from '../template/templateOwner';
 import { normaliseTemplates, withGenerativeContainers } from '../template/normaliseTemplates';
-import { readPath, readUserPath, resolvePlaceholders } from '../template/placeholders';
+import { formatDateIso, formatSignedAtIso, readPath, readUserPath, resolvePlaceholders, type ServerMergeContextResponse } from '../template/placeholders';
 import { syncTemplateFromDom } from '../template/syncFromDom';
 import { buildEditorHtml, renderKeyImages } from '../template/templateHtml';
 import type {
@@ -363,6 +363,7 @@ export default class ReportingDataService extends PubSubService {
   private templateWarning: { templateId: string; message: string } | null = null;
   private readonly acknowledgedNotices = new Set<string>();
   private userData: Record<string, unknown> = {};
+  private mergeContext: ServerMergeContextResponse | null = null;
 
   private editor: EditorPort | null = null;
   private readonly stale = new StaleTracker();
@@ -588,6 +589,7 @@ export default class ReportingDataService extends PubSubService {
     this.selected = undefined;
     this.templateWarning = null;
     this.userData = {};
+    this.mergeContext = null;
     this.cited = new Set();
     this.dirty = new Map();
     this.letterStatus = null;
@@ -671,6 +673,17 @@ export default class ReportingDataService extends PubSubService {
         this.stale.reset();
         this.dirty = new Map();
         this.userData = userData;
+        const isSignedReport = normaliseLetterStatus(report?.letterStatus) === 'Signed';
+        const loadedReportId = report?.reportID ?? null;
+        let mergeContext: ServerMergeContextResponse | null = null;
+        if (!isSignedReport && loadedReportId && typeof this.api.getReportMergeContext === 'function') {
+          mergeContext = await this.api.getReportMergeContext(loadedReportId).catch(() => null);
+        }
+        // Another report opened while its merge context loaded: nothing of this load may reach it.
+        if (epoch !== this.epoch) {
+          return;
+        }
+        this.mergeContext = mergeContext;
         this.templates = normaliseTemplates(templates);
         // Pickers list published (ACTIVE) templates only. A letter written in a draft or a retired template
         // reopens in that template, fetched by its exact id, and is never moved to another one on its own.
@@ -957,6 +970,12 @@ export default class ReportingDataService extends PubSubService {
       {
         getDicomValue: path => (study ? readPath(study.instance, path) : undefined),
         getUserValue: path => readUserPath(this.userData, path),
+        dicomInstance: (study?.instance as Record<string, unknown>) ?? null,
+        serverContext: this.mergeContext,
+        userFields: this.userData as Record<string, string>,
+        mode: 'draft',
+        highlightUnresolved: true,
+        skipReportTokens: true,
         now: this.now,
       }
     );
@@ -1801,9 +1820,38 @@ export default class ReportingDataService extends PubSubService {
     }
     this.emitLetter();
     try {
+      // Read this report's merge inputs before any await, so a report switch cannot swap them.
+      const resolvesMergeFields = !background && (action === 'Sign' || action === 'Prelim');
+      const study = resolvesMergeFields ? this.getStudyMetadata?.() : undefined;
+      const mergeContext = this.mergeContext;
+      const userData = this.userData;
       const reportId = copy.reportId ?? (await this.ensureReportId());
+      if (epoch !== this.epoch) {
+        return false;
+      }
+      let finalLetterHtml = letterHtml;
+      if (resolvesMergeFields) {
+        const nowDate = this.now();
+        finalLetterHtml = resolvePlaceholders(letterHtml, {
+          getDicomValue: path => (study ? readPath(study.instance, path) : undefined),
+          getUserValue: path => readUserPath(userData, path),
+          dicomInstance: (study?.instance as Record<string, unknown>) ?? null,
+          serverContext: mergeContext,
+          userFields: userData as Record<string, string>,
+          report: {
+            date: formatDateIso(nowDate),
+            signedAt: formatSignedAtIso(nowDate),
+            status: action === 'Sign' ? 'Signed' : 'Preliminary',
+          },
+          mode: 'final',
+          // Prelim stays editable: its report.* values are stored in markers that keep the token, so a
+          // later Sign resolves them again (Preliminary -> Signed, and the Sign time).
+          keepReportTokens: action === 'Prelim',
+          now: () => nowDate,
+        });
+      }
       const report = await this.api.saveLetter(session.sessionId, reportId, action, {
-        letterHtml,
+        letterHtml: finalLetterHtml,
         templateId: copy.templateId,
         handEdited: copy.handEdited,
       });

@@ -62,3 +62,34 @@
 #floating-assistant .htrn-aw-dock .htrn-mic-pill.speaking { background: #C4A574; color: #1C2430; }
 #floating-assistant .htrn-aw-dock .htrn-speaker-pill { height: 28px; }
 #floating-assistant .htrn-aw-dock .htrn-mic-cluster.collapsed .htrn-speaker-pill { width: 28px; height: 28px; }
+
+#floating-assistant .htrn-signed-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(28, 36, 48, 0.96);
+  border: 1px solid #C4A574;
+  color: #F4F1EA;
+  font-size: 12px;
+  line-height: 1.3;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+#floating-assistant .htrn-signed-new-report-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #C4A574;
+  background: #C4A574;
+  color: #1C2430;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#floating-assistant .htrn-signed-new-report-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -1,7 +1,7 @@
 import React from 'react';
 import { id } from './id';
 import { Icons } from '@ohif/ui-next';
-import { ReactComponent as generateReportIcon } from './assets/icons/generate-report-icon.svg';
+import generateReportIcon from './assets/icons/GenerateReportIcon';
 import commandsModule from './commandsModule';
 import getToolbarModule from './getToolbarModule';
 import ReportingStateService from './services/ReportingStateService/ReportingStateService';

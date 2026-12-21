@@ -73,7 +73,7 @@ const INTERNAL_WORDS = new Set([
 /** The repository's own folder name, kept out of the word scan (it is not an internal name). */
 const REPO_NAME = 'hartren-ohif-extensions';
 /** Public website pages the code links to, kept out of the word scan: users see these addresses in the browser. */
-const PUBLIC_PAGES = ['www.hartren.com/user/reportcreator'];
+const PUBLIC_PAGES = ['www.hartren.com/user/reportcreator', '/user/reportcreator'];
 /** Package names the code installs and imports, kept out of the word scan: they are in every install. */
 const PACKAGE_NAMES = ['@hartren/reporting-ui'];
 

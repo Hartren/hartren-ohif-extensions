@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Viewer configuration under `window.config.hartren`.** Host options (`preset`, `webUrl`, `templateBuilderUrl`, `reportingWebUrl`, `reportApiUrl`, `hostOrigins`, `showInvestigationalUseDialog`, `hostMicControl`, `layout`, `reporting`, `labels`) are read from `window.config.hartren`, with backward-compatible fallbacks for the legacy top-level keys. `preset: 'playground'` replaces `?playground=1`, which still works as a deprecated alias. `webUrl`, `templateBuilderUrl` and `reportingWebUrl` accept only `https:` URLs, `http:` on localhost or 127.0.0.1, or root-relative paths; other values fall back to the default.
+- **Session, FHIRcast and Sign options.** `hartren.sessionStartMode`, `hartren.fhircast` and `hartren.allowSign` configure when a report session starts, whether the viewer follows FHIRcast, and whether Sign is offered.
+- **Report merge fields.** Template placeholders are filled from the report's merge context (study, order and report fields), the merge context is fetched with the report, and stale merge context is dropped after a report switch. Report fields stay live after Prelim.
+
 - **DICOM SR import.** Dropping a TID 1500 measurement report or a TID 2000 text report DICOM SR (.dcm) in Report data adds its measurements as findings, or its text as a prior report. TID 1500 and TID 2000 structured reports already in the study are detected and offered the same way.
 - **DICOM SR export.** A report can be downloaded as a DICOM SR (.dcm).
 - **Finding-measurement links in the draft and exports.** Measurement links on findings are kept in the generated draft, a link whose measurement value was edited is flagged, and the links are carried into the exports.
@@ -16,9 +20,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Uses `@hartren/reporting-ui` 0.1.3 and `@hartren/assistant-js` 4.0.0-sdk.2.
+- Uses `@hartren/reporting-ui` 0.2.1.
+- OHIF 3.14 support alongside OHIF 3.13. The installer no longer writes a "version" into its `pluginConfig.json` entries, because OHIF 3.14 rejects that field; running the installer again updates entries an older installer wrote. The chatbot, speaker, muted speaker and generate-report icons are inline React components instead of named `ReactComponent` SVG imports, which OHIF 3.14 cannot load. The two extensions accept React 18 and React 19 (`react`/`react-dom` peer range `>=18.3.1 <20`).
 
 ### Fixed
 
+- Starting dictation with the mic button before the Reporting panel or the Assistant chat panel was opened now opens or resumes the session of the study on screen first, so the dictated turns attach to a session. A stop, turning the Assistant off, or another study opened meanwhile cancels that pending start.
+- The mic does not start dictation on a signed report.
 - The Reporting panel no longer shows "Order status is unavailable." with a Try again button when the signed-in token is not allowed to use orders (HTTP 403). The order status stays hidden, as it does when orders are off for the tenant.
 - Generated report measurement links match the right measurement more reliably, including values with decimals, and a mismatch between a link and its measurement is detected correctly.
 

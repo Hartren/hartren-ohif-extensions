@@ -18,6 +18,7 @@ import { resolveHartrenApiUrl } from '../../utils/hartrenApiUrl';
 import { installPopupSignIn } from '../../utils/popupSignIn';
 import { reviseUserBubble, userMessageOf } from '../../utils/reviseUserBubble';
 import { studyContextFieldsOf, type StudyContextFields } from './studyContext';
+import { resolveHartrenConfig } from '../../utils/hartrenConfig';
 
 declare global {
     interface Window {
@@ -158,6 +159,10 @@ export default class OHIFAssistantService {
      */
     private _speechPeriod: { id: number; study: string; sessionId: string } | null = null;
     private _speechSerial = 0;
+    /** Number of the latest start that waits for a session; a stop or a newer start retires it. */
+    private _sessionListenSerial = 0;
+    private _sessionListenPending: number | null = null;
+
     /** Timestamps already shown in this period. Compared only with each other, never with Date.now. */
     private _spokenTimestamps = new Set<number>();
     /** Same-utterance window. Cleared by a reply, a typed send, or a new listening period. */
@@ -963,7 +968,7 @@ export default class OHIFAssistantService {
      * that is already running.
      */
     public ensureSession(options: { resumeLatest?: boolean } = {}): Promise<boolean> {
-        const resumeLatest = options.resumeLatest !== false;
+        const resumeLatest = options.resumeLatest !== false && resolveHartrenConfig().sessionStartMode !== 'new';
         this.forgetSessionOfOtherStudy();
         if (this._sessionId) {
             return Promise.resolve(true);
@@ -1265,7 +1270,25 @@ export default class OHIFAssistantService {
         }
     }
 
+    /** True when the open report is signed and cannot accept dictation or edits. */
+    public isReportLocked(): boolean {
+        return this._servicesManager?.services?.reportingStateService?.getState?.()?.status === 'signed';
+    }
+
     public startListening(): void {
+        if (this.isReportLocked()) {
+            return;
+        }
+        // Dictation can start (e.g. the mic button) before the Reporting panel or the chat panel
+        // was ever opened. Without a session of the study on screen, open or resume one first, so
+        // the dictated turns attach to a real session. See _startListeningWithSession.
+        if (this._assistantAgent && this._recognitionIsActive() === false) {
+            this.forgetSessionOfOtherStudy();
+            if (!this._sessionId) {
+                this._startListeningWithSession();
+                return;
+            }
+        }
         // assistant-js startRecognition does nothing while recognition is already in
         // progress. A study or session switch rebinds first (see _rebindDictationIfListening),
         // so a call here while already listening only keeps the current transport. Unknown
@@ -1276,6 +1299,61 @@ export default class OHIFAssistantService {
         }
         this._captureSpeechOwnership();
         this._assistantAgent?.startListening();
+    }
+
+    /**
+     * Opens (or resumes) the session of the study on screen, then starts listening bound to it.
+     * A stop, a newer start, turning the Assistant off, destroy, or another study opened meanwhile
+     * retires this start, so listening never begins afterwards. A failed session open leaves the
+     * mic off and shows the usual dictation notice; the optimistic mic state of the UI is reset.
+     */
+    private _startListeningWithSession(): void {
+        if (this._sessionListenPending !== null) {
+            return; // already waiting for the session
+        }
+        const start = ++this._sessionListenSerial;
+        this._sessionListenPending = start;
+        const study = this.getClientId();
+        this.ensureSession().then(
+            ok => {
+                if (this._sessionListenPending !== start) return;
+                this._sessionListenPending = null;
+                if (this._viewerHidden || this.getClientId() !== study) return;
+                if (ok && this._sessionId) {
+                    if (this.isReportLocked()) {
+                        this.stopListening(true);
+                        return;
+                    }
+                    this._assistantAgentInstance?.setSession(this._sessionId);
+                    this.startListening();
+                    return;
+                }
+                this._handleAgentError({ code: 'transcription-failed' });
+                const agent = this._assistantAgentInstance;
+                if (agent && typeof agent.getState === 'function') {
+                    this._assistantStateService?.setAssistantState?.(agent.getState());
+                }
+            },
+            () => {
+                if (this._sessionListenPending === start) this._sessionListenPending = null;
+            }
+        );
+    }
+
+    /**
+     * True while a start waits for its session to open. Recognition has not started yet, so the
+     * agent's isListening is still false; the UI treats this as listening so a second mic tap or
+     * hiding the widget can cancel the start.
+     */
+    public isListeningPending(): boolean {
+        return this._sessionListenPending !== null;
+    }
+
+    /** Retires a start that is still waiting for its session. */
+    private _cancelSessionListen(): void {
+        if (this._sessionListenPending === null) return;
+        this._sessionListenPending = null;
+        this._sessionListenSerial += 1;
     }
 
     /**
@@ -1301,6 +1379,7 @@ export default class OHIFAssistantService {
     }
 
     public stopListening(forceStop = false): void {
+        this._cancelSessionListen();
         this._assistantAgent?.stopListening(forceStop);
     }
 
@@ -1335,6 +1414,9 @@ export default class OHIFAssistantService {
     public setAssistantEnabled(assistantEnable: boolean): void {
         this.assistantEnabled = assistantEnable;
         this._enabledStateSet = true;
+        if (!assistantEnable) {
+            this._cancelSessionListen();
+        }
 
         if (!this._assistantAgent?.enable) {
             this._assistantStateService?.publishAssistantChanged();
@@ -1358,6 +1440,7 @@ export default class OHIFAssistantService {
      */
     public destroy(): void {
         this._viewerHidden = true;
+        this._cancelSessionListen();
         this._hadExecutionError = false;
         this._clearViewerReturn?.();
         this._listenForViewerReturn();

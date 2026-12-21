@@ -210,7 +210,7 @@ src/
 ├── ReportingColumn/              # the column: rail, header, chips, footer (+ .css, mark, item-saving hook)
 ├── ReportingPointer/             # the assistant's pointer to a section
 ├── hooks/                        # useReportingState, useWheelScrollX (wheel scrolls a strip sideways)
-└── assets/icons/                 # generate-report-icon.svg
+└── assets/icons/                 # GenerateReportIcon.tsx
 ```
 
 Tests, mocks and fixtures are not part of `src/`; they are all in [`tests/`](#tests).

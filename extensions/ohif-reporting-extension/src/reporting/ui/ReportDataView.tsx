@@ -37,6 +37,7 @@ import { canLinkMeasurement, linkLabel, linkMeasurementChanged } from '../findin
 import ConfirmDialog from './ConfirmDialog';
 import { REPORT_ITEM_DRAG_TYPE } from './RichEditor';
 import { SHOW_JUMP_BAR } from './features';
+import { resolveHartrenConfig } from '../../sdk/hartrenConfig';
 import { useServiceVersion } from './useServiceVersion';
 import { MAX_IMAGE_BYTES } from '../imageLimits';
 
@@ -409,6 +410,7 @@ interface ItemRowProps extends ViewProps {
 }
 
 function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, requestRemove }: ItemRowProps) {
+  const [, write] = useWrite(onError);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(item.itemText);
   const textRef = useRef(text);
@@ -751,6 +753,7 @@ function InstructionsGroup({ group, items, dirty, register, locked, service, onE
 }
 
 function MeasurementRow({ item, dirty, locked, service, onError, requestRemove }: ViewProps & { item: ReportItem; dirty: boolean }) {
+  const [, write] = useWrite(onError);
   const stored = parseMeasurement(item.itemText);
   const context = measurementContextLine(stored);
   const [draft, setDraft] = useState(stored);
@@ -1407,7 +1410,7 @@ export default function ReportDataView({
           </button>
         </div>
       )}
-      {SHOW_JUMP_BAR && state === 'ready' && (
+      {(resolveHartrenConfig().reporting.showJumpBar ?? SHOW_JUMP_BAR) && state === 'ready' && (
         <nav className="rr-nav" aria-label="Report sections" ref={navRef}>
           <span className="rr-nav-heading">On the report</span>
           {LETTER_GROUPS.map(navChip)}
@@ -1416,7 +1419,7 @@ export default function ReportDataView({
           {others.length > 0 && navChip(OTHER_GROUP)}
         </nav>
       )}
-      {SHOW_JUMP_BAR && loading && <NavSkeleton />}
+      {(resolveHartrenConfig().reporting.showJumpBar ?? SHOW_JUMP_BAR) && loading && <NavSkeleton />}
       <div className="rr-data-scroll" aria-busy={loading || undefined}>
         {loading && <GroupsSkeleton />}
         {state === 'error' && (

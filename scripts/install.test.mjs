@@ -92,12 +92,12 @@ test('installs: a copy in the viewer, the plugin entries, the client libraries a
 
   const config = plugin(viewer);
   assert.deepEqual(config.extensions.slice(2), [
-    { packageName: '@hartren/ohif-assistant-extension', default: false, version: '0.2.0', directory: `./${FOLDER}/extensions/ohif-assistant-extension` },
-    { packageName: '@hartren/ohif-reporting-extension', default: false, version: '0.2.0', directory: `./${FOLDER}/extensions/ohif-reporting-extension` },
+    { packageName: '@hartren/ohif-assistant-extension', default: false, directory: `./${FOLDER}/extensions/ohif-assistant-extension` },
+    { packageName: '@hartren/ohif-reporting-extension', default: false, directory: `./${FOLDER}/extensions/ohif-reporting-extension` },
   ]);
   assert.deepEqual(config.modes, [
     { packageName: '@ohif/mode-basic', version: '3.0.0' },
-    { packageName: '@hartren/ohif-reporting-mode', version: '0.2.0', directory: `./${FOLDER}/modes/ohif-reporting-mode` },
+    { packageName: '@hartren/ohif-reporting-mode', directory: `./${FOLDER}/modes/ohif-reporting-mode` },
   ]);
   assert.ok(!('default' in config.modes[1]), 'the mode is never default: false (that 404s /hartren)');
   assert.deepEqual(config.public, [], 'other keys stay');
@@ -292,6 +292,36 @@ test('accepts any OHIF 3.x from 3.13 up without --force', () => {
     assert.equal(result.code, 0, `${version}: ${result.out}`);
     assert.match(result.out, new RegExp(`OHIF ${version.replaceAll('.', '\\.')}`));
   }
+});
+
+test('pluginConfig entries carry no "version", on OHIF 3.13 and 3.14, and an older install loses it on re-run', () => {
+  for (const version of ['3.13.9', '3.14.0']) {
+    const viewer = fakeViewer({ version });
+    const { code, out } = run([viewer]);
+    assert.equal(code, 0, version + ': ' + out);
+    const config = plugin(viewer);
+    const ours = [...config.extensions, ...config.modes].filter(entry => entry.packageName.startsWith('@hartren/'));
+    assert.equal(ours.length, 3);
+    for (const entry of ours) assert.ok(!('version' in entry), version + ': ' + JSON.stringify(entry));
+  }
+
+  // An install made by the older installer, which wrote "version" into each entry.
+  const viewer = fakeViewer({ version: '3.14.0' });
+  run([viewer]);
+  const old = plugin(viewer);
+  for (const entry of [...old.extensions, ...old.modes]) {
+    if (entry.packageName.startsWith('@hartren/')) entry.version = '0.2.0';
+  }
+  fs.writeFileSync(path.join(viewer, 'platform/app/pluginConfig.json'), JSON.stringify(old, null, 2) + '\n');
+  const again = run([viewer]);
+  assert.equal(again.code, 0, again.out);
+  const updated = plugin(viewer);
+  for (const entry of [...updated.extensions, ...updated.modes]) {
+    if (entry.packageName.startsWith('@hartren/')) assert.ok(!('version' in entry), JSON.stringify(entry));
+  }
+  assert.deepEqual(updated.extensions[1], { packageName: '@ohif/extension-cornerstone', version: '3.0.0' }, "OHIF's own entries stay");
+  run([viewer, '--uninstall']);
+  assert.ok(!JSON.stringify(plugin(viewer)).includes('@hartren/'), 'uninstall still removes the rewritten entries');
 });
 
 test('isSupportedOhif: 3.13 up to, not including, 4.0', () => {

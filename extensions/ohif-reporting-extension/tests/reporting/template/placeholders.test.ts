@@ -1,4 +1,4 @@
-import { formatNow, readPath, readUserPath, resolvePlaceholders } from '../../../src/reporting/template/placeholders';
+import { formatNow, normalizeAge, normalizeDate, normalizeFhirHumanName, normalizePersonName, normalizeSex, normalizeTime, readPath, readUserPath, resolvePlaceholders, stripUnresolvedMergeTokensFromHtml } from '../../../src/reporting/template/placeholders';
 
 const study = {
   PatientID: 'P-001',
@@ -58,5 +58,67 @@ describe('readPath', () => {
     expect(readPath(study, 'Nope.Deeper')).toBe('');
     expect(readPath(study, 'PatientName')).toBe('');
     expect(readPath(null, 'PatientID')).toBeUndefined();
+  });
+});
+
+describe('canonical dotted merge fields and normalizers', () => {
+  it('normalizes DICOM PN, HL7 XPN, FHIR HumanName, dates, times, age, and sex', () => {
+    expect(normalizePersonName('DOE^JANE^MARIE^DR^MD').full).toBe('DOE, JANE MARIE');
+    expect(normalizePersonName({ Alphabetic: 'YAMADA^TARO', Ideographic: '山田^太郎' }).full).toBe('YAMADA, TARO');
+    expect(normalizePersonName('BELLA').full).toBe('BELLA');
+    expect(normalizeFhirHumanName({ family: 'LEE', given: ['SARAH', 'K'] }).full).toBe('LEE, SARAH K');
+
+    expect(normalizeDate('20261220')).toBe('2026-12-20');
+    expect(normalizeDate('20261220143000')).toBe('2026-12-20');
+    expect(normalizeDate('2026-12-20T14:30:00Z')).toBe('2026-12-20');
+    expect(normalizeDate('20260230')).toBeUndefined();
+
+    expect(normalizeTime('143025.123')).toBe('14:30');
+    expect(normalizeTime('09:05:12')).toBe('09:05');
+    expect(normalizeTime('2599')).toBeUndefined();
+
+    expect(normalizeAge('054Y')).toBe('54Y');
+    expect(normalizeAge('006M')).toBe('6M');
+    expect(normalizeAge(undefined, '1972-05-10', '2026-12-20')).toBe('54Y');
+    expect(normalizeAge(undefined, '2026-12-08', '2026-12-20')).toBe('12D');
+
+    expect(normalizeSex('M')).toBe('Male');
+    expect(normalizeSex('female')).toBe('Female');
+    expect(normalizeSex('O')).toBe('Other');
+    expect(normalizeSex('U')).toBeUndefined();
+  });
+
+  it('applies DICOM-first precedence, institution precedence, draft highlight, and final stripping', () => {
+    const dicom = {
+      PatientName: { Alphabetic: 'DOE^JANE' },
+      PatientSex: 'F',
+      StudyDate: '20261220',
+      InstitutionName: 'GE_CT_ROOM2',
+    };
+    const serverContext = {
+      patient: { name: 'HL7, IGNORED', id: 'MRN-42' },
+      order: { accession: 'ACC-10', reason: 'Chest pain' },
+      institution: { hl7SendingFacility: 'HL7_HOSP' },
+      user: { name: 'Dr. Alice', credentials: 'MD' },
+      tenant: { 'institution-name': 'Metro Imaging', 'clinic-name': 'Metro Clinic' },
+    };
+
+    const draft = resolvePlaceholders(
+      '<header>{{institution.name}} | {{patient.name}} ({{patient.id}}) | {{report.status}} | {{order.orderingProvider}}</header>',
+      { dicomInstance: dicom, serverContext, mode: 'draft', highlightUnresolved: true, skipReportTokens: true }
+    );
+    expect(draft).toContain('Metro Imaging | DOE, JANE (MRN-42)');
+    expect(draft).toContain('hr-unresolved-merge-token');
+    expect(draft).toContain('{{report.status}}');
+
+    const final = resolvePlaceholders(draft, {
+      dicomInstance: dicom,
+      serverContext,
+      report: { status: 'Signed', date: '2026-12-20', signedAt: '2026-12-20 14:30' },
+      mode: 'final',
+    });
+    expect(final).toBe('<header>Metro Imaging | DOE, JANE (MRN-42) | Signed | </header>');
+    expect(final).not.toContain('{{');
+    expect(stripUnresolvedMergeTokensFromHtml('<p>{{unknown.token}}</p>')).toBe('<p></p>');
   });
 });

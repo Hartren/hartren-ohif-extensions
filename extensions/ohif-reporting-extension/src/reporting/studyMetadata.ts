@@ -1,4 +1,4 @@
-import { readPath } from './template/placeholders';
+import { normalizePersonName, readPath } from './template/placeholders';
 import type { StudyMetadata } from './service/ReportingDataService';
 
 /**
@@ -38,13 +38,9 @@ export function getActiveStudyMetadata(servicesManager: any): StudyMetadata | nu
   }
 }
 
-/** `DOE^JANE^^` -> `DOE, JANE`. */
+/** `DOE^JANE^M^^` -> `DOE, JANE M`; single-component names stay as-is; never prints `^`. */
 function formatPersonName(raw: string): string {
-  return raw
-    .split('^')
-    .map(part => part.trim())
-    .filter(Boolean)
-    .join(', ');
+  return normalizePersonName(raw).full ?? '';
 }
 
 /** `20260302` -> `2026-03-02`; anything else is shown as it is. */

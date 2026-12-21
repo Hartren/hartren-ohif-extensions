@@ -1,3 +1,4 @@
+import { resolveSignedBannerText, resolveStartNewReportLabel } from '../../../../ohif-reporting-extension/src/sdk/hartrenConfig';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { DefaultSettings } from "../../utils/constants";
 import HartrenMark from './HartrenMark';
@@ -297,23 +298,30 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
         }
     };
 
-    const stopMicIfListening = useCallback(() => {
+    // A start that waits for its session shows the mic as listening while the agent's
+    // isListening is still false, so it counts as listening too.
+    const isListeningOrPending = useCallback(() => {
+        if (ohifAssistantService.isListeningPending?.()) return true;
         const state = ohifAssistantService.getExistingAgent?.()?.getState?.();
-        const active = typeof state?.isListening === 'boolean'
+        return typeof state?.isListening === 'boolean'
             ? state.isListening
             : assistantState.micState === 'listening';
-        if (!active) return;
+    }, [assistantState.micState, ohifAssistantService]);
+
+    const stopMicIfListening = useCallback(() => {
+        if (!isListeningOrPending()) return;
         setAssistantState(prev => ({ ...prev, isListening: false, micState: 'paused' }));
         ohifAssistantService.stopListening(true);
-    }, [assistantState.micState, ohifAssistantService]);
+    }, [isListeningOrPending, ohifAssistantService]);
 
     const toggleMic = useCallback(() => {
         // speaking is not mic-on: a click during a reply with the mic off must start listening.
-        const state = ohifAssistantService.getExistingAgent?.()?.getState?.();
-        const active = typeof state?.isListening === 'boolean'
-            ? state.isListening
-            : assistantState.micState === 'listening';
+        const active = isListeningOrPending();
         if (active) {
+            stopMicIfListening();
+            return;
+        }
+        if (readReportLocked(servicesManager.services.reportingStateService) || ohifAssistantService.isReportLocked?.()) {
             stopMicIfListening();
             return;
         }
@@ -331,7 +339,7 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
             setAssistantState(prev => ({ ...prev, isListening: true, micState: 'listening' }));
             ohifAssistantService.startListening();
         }
-    }, [assistantState.micState, ohifAssistantService, stopMicIfListening]);
+    }, [isListeningOrPending, ohifAssistantService, stopMicIfListening]);
 
     const showTooltipMessage = (message) => {
         setTimeout(() => {
@@ -450,11 +458,16 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
     });
 
     // Whether the open report can still change (a signed report turns the mic off).
-    const { reportingStateService } = servicesManager.services;
+    const { reportingStateService, reportingDataService } = servicesManager.services;
     const [reportLocked, setReportLocked] = useState(() => readReportLocked(reportingStateService));
+    const [startingNewReport, setStartingNewReport] = useState(false);
     useEffect(() => {
         const sync = () => {
-            setReportLocked(readReportLocked(reportingStateService));
+            const locked = readReportLocked(reportingStateService);
+            setReportLocked(locked);
+            if (locked) {
+                stopMicIfListening();
+            }
         };
         const subs = [];
         const stateEvent = reportingStateService?.EVENTS?.STATE_CHANGED ?? reportingStateService?.constructor?.EVENTS?.STATE_CHANGED;
@@ -463,7 +476,20 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
         }
         sync();
         return () => subs.forEach((sub) => (typeof sub === 'function' ? sub() : sub?.unsubscribe?.()));
-    }, [reportingStateService]);
+    }, [reportingStateService, stopMicIfListening]);
+
+    const handleStartNewReport = useCallback(async () => {
+        if (startingNewReport || typeof ohifAssistantService.createAndStartNewSession !== 'function') {
+            return;
+        }
+        setStartingNewReport(true);
+        try {
+            await reportingDataService?.flushAutosave?.();
+            await ohifAssistantService.createAndStartNewSession();
+        } finally {
+            setStartingNewReport(false);
+        }
+    }, [ohifAssistantService, reportingDataService, startingNewReport]);
     if (!widgetVisible) {
         return null;
     }
@@ -484,6 +510,24 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
                     <span>{assistantState.message}</span>
                 </div>
             }
+
+            {reportLocked && (
+                <div
+                    className="htrn-signed-banner"
+                    role="status"
+                    data-testid="assistant-signed-banner"
+                >
+                    <span>{resolveSignedBannerText()}</span>
+                    <button
+                        type="button"
+                        className="htrn-signed-new-report-btn"
+                        onClick={handleStartNewReport}
+                        disabled={startingNewReport}
+                    >
+                        {startingNewReport ? 'Starting…' : resolveStartNewReportLabel()}
+                    </button>
+                </div>
+            )}
 
             <div
                 className="htrn-assistant-cluster htrn-aw-dock"
@@ -511,8 +555,8 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
                     speakerOn={assistantState.speakerOn}
                     micLevel={assistantState.micState === 'listening' ? assistantState.micLevel : 0}
                     isListening={assistantState.isListening}
-                    micDisabled={reportLocked && !assistantState.isListening}
-                    micTitle={MIC_TOOLTIP}
+                    micDisabled={reportLocked}
+                    micTitle={reportLocked ? resolveSignedBannerText() : MIC_TOOLTIP}
                     onToggleMic={toggleMic}
                     onToggleSpeaker={toggleSpeaker}
                 />

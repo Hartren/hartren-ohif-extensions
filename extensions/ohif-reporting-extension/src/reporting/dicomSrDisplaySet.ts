@@ -314,7 +314,7 @@ export function jumpToDicomSrMeasurement(
 export function readStowRsConfig(
   config: any = (globalThis as any).window?.config
 ): { stowRsUrl: string } | null {
-  const sr = config?.reporting?.dicomSr;
+  const sr = config?.hartren?.reporting?.dicomSr ?? config?.reporting?.dicomSr;
   if (!sr || typeof sr.stowRsUrl !== 'string' || !sr.stowRsUrl.trim()) {
     return null;
   }

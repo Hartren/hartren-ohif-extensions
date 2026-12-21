@@ -60,7 +60,8 @@ export { UNKNOWN_STUDY_UID, isKnownStudy } from './knownStudy';
 /** `reporting.measurementSync` in the viewer config (`window.config`): on unless set to `false`. */
 export function isMeasurementSyncEnabled(config: any = (globalThis as any).window?.config): boolean {
   // On unless a deployment turns it off (finding links need synced measurements).
-  return config?.reporting?.measurementSync !== false;
+  const val = config?.hartren?.reporting?.measurementSync ?? config?.reporting?.measurementSync;
+  return val !== false;
 }
 
 export const MEASUREMENT_SYNC_DEBOUNCE_MS = 100;

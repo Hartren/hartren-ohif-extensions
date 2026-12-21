@@ -416,7 +416,9 @@ describe('ReportingDataService', () => {
         now: () => new Date(2026, 9, 12, 8, 5, 9),
       });
       const html = (editor.setHtml as jest.Mock).mock.calls.map(call => call[0]).join('');
-      expect(html).toContain('P-001 Dr Rad 2026-10-12 08:05:09 {{D:Nope}}');
+      expect(html).toContain('P-001 Dr Rad 2026-10-12 08:05:09 ');
+      expect(html).toContain('hr-unresolved-merge-token');
+      expect(html).toContain('{{D:Nope}}');
     });
 
     it('attaching the editor late still shows the template', async () => {

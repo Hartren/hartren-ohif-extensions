@@ -8,7 +8,7 @@
 
 /** The exact origins listed in `hartrenAuthHostOrigins` (an array, or one string). */
 export function hostOrigins(config: any = typeof window === 'undefined' ? undefined : (window as any).config): string[] {
-  const raw = config?.hartrenAuthHostOrigins || [];
+  const raw = config?.hartren?.hostOrigins ?? config?.hartrenAuthHostOrigins ?? [];
   const list = Array.isArray(raw) ? raw : typeof raw === 'string' && raw ? [raw] : [];
   return list.map(item => String(item).trim()).filter(Boolean);
 }
