@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fhircastApiFor, startOhifFhircast } from './ohifFhircast';
+import { resolveHartrenConfig } from './hartrenConfig';
 import type { OhifFhircastSession } from './ohifFhircast';
 import { OhifViewerAdapter } from './OhifViewerAdapter';
 import { startOhifContentSharing } from './ohifContentSharing';
@@ -18,6 +19,10 @@ export type HostFits = Assert<ReportingDataService extends ContentSharingHost ? 
 export function useOhifFhircast(servicesManager: unknown): OhifFhircastSession | null {
   const [session, setSession] = useState<OhifFhircastSession | null>(null);
   useEffect(() => {
+    if (!resolveHartrenConfig().fhircast) {
+      setSession(null);
+      return;
+    }
     let live = true;
     let started: { stop(): void } | null = null;
     let stopSharing: (() => void) | null = null;

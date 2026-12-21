@@ -8,6 +8,8 @@ import RichEditor from './RichEditor';
 import { useServiceVersion } from './useServiceVersion';
 
 /** Where a user creates report templates on www.hartren.com (sign-in first when signed out). */
+import { resolveTemplateBuilderUrl } from '../../sdk/hartrenConfig';
+
 export const TEMPLATE_BUILDER_URL = 'https://www.hartren.com/user/templateBuilder';
 
 const EVENTS = [
@@ -135,7 +137,7 @@ export default function ReportView({ service }: { service: ReportingDataService 
         <p className="rr-state-title">No report templates</p>
         <p className="rr-state-text">
           There is no report template for this account yet. Create one in{' '}
-          <a href={TEMPLATE_BUILDER_URL} target="_blank" rel="noopener noreferrer">
+          <a href={resolveTemplateBuilderUrl()} target="_blank" rel="noopener noreferrer">
             <strong>Template Builder</strong>
           </a>{' '}
           at www.hartren.com, then pick it here.

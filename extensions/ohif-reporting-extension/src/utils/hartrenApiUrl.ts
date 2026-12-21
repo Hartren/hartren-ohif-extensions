@@ -4,7 +4,7 @@ export type HartrenApiConfig = {
   hartrenApiUrl?: unknown;
   ohifBaseUrl?: unknown;
   /** `{ apiUrl, clientId }` for "Sign in with Hartren". */
-  hartren?: { apiUrl?: unknown } | null;
+  hartren?: { apiUrl?: unknown; reportApiUrl?: unknown } | null;
 };
 
 function trimBase(value: unknown): string {
@@ -22,5 +22,5 @@ export function resolveHartrenApiUrl(config: HartrenApiConfig | null | undefined
 
 /** Report API base: `ohifBaseUrl` when set (advanced), else the same base as everything else. */
 export function resolveHartrenReportApiUrl(config: HartrenApiConfig | null | undefined): string {
-  return trimBase(config?.ohifBaseUrl) || resolveHartrenApiUrl(config);
+  return trimBase(config?.hartren?.reportApiUrl) || trimBase(config?.ohifBaseUrl) || resolveHartrenApiUrl(config);
 }

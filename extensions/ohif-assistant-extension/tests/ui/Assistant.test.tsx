@@ -445,9 +445,9 @@ describe('assistant controls', () => {
       { isMuted: true, micState: 'listening', isListening: true },
       { status: 'signed' },
     );
-    expect((listening.mic as HTMLButtonElement).disabled).toBe(false);
-    act(() => listening.mic.click());
     expect(listening.ohifAssistantService.stopListening).toHaveBeenCalled();
+    expect((listening.mic as HTMLButtonElement).disabled).toBe(true);
+    act(() => listening.mic.click());
     expect(listening.ohifAssistantService.startListening).not.toHaveBeenCalled();
     act(() => listening.root.unmount());
   });

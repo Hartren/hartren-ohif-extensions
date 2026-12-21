@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "strict": false,
+    "noImplicitAny": false
+  },
+  "files": [],
+  "include": [
+    "../extensions/*/src/**/*.ts",
+    "../extensions/*/src/**/*.tsx",
+    "../modes/*/src/**/*.ts",
+    "../modes/*/src/**/*.tsx"
+  ]
+}

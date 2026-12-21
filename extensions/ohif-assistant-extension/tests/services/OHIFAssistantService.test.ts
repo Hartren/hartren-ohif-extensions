@@ -916,15 +916,18 @@ describe('OHIFAssistantService spoken turns in the Assistant chat', () => {
     expect(userBubbles()).toEqual([TEXT, 'describe the lesion', TEXT]);
   });
 
-  it('arms the new session when listening started before a session existed', async () => {
+  it('opens a session first when listening starts before a session existed, then listens bound to it', async () => {
     sessionsApi();
     setUrl('?StudyInstanceUIDs=1.1');
     const svc = make();
     const agent = arm(svc);
-    expect(agent.transportGeneration).toBe(1);
+    // Recognition waits for the session, so it opens once, already bound to it.
+    expect(agent.transportGeneration).toBe(0);
     await svc.ensureSession();
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(agent.getState().isListening).toBe(true);
-    expect(agent.transportGeneration).toBe(2);
+    expect(agent.transportGeneration).toBe(1);
+    expect(agent.sessionId).toBe(svc.getSessionId());
     agent.emitRecognition({ transcript: TEXT, timestamp: Date.now() });
     expect(userBubbles()).toEqual([TEXT]);
   });
@@ -1618,9 +1621,15 @@ describe('turn end and the report-generated context', () => {
 // Turning the Assistant off must stop the microphone. assistant-js has no public
 // isListening or isMuted property; the listening state is only in getState().
 describe('OHIFAssistantService: turning the Assistant off stops the microphone', () => {
-  const listeningAgent = () => {
+  const listeningAgent = async () => {
     sessionStorage.setItem('_radt', 't');
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: any = {}) =>
+      String(url).endsWith('/sessions') && init.method === 'POST'
+        ? { ok: true, json: async () => ({ sessionId: 's-1', reportId: 'r-1' }) }
+        : { ok: true, status: 204, json: async () => [] }
+    );
     const svc = make();
+    await svc.ensureSession();
     const agent = svc.getAgent();
     svc.setAssistantEnabled(true);
     svc.startListening();
@@ -1629,8 +1638,8 @@ describe('OHIFAssistantService: turning the Assistant off stops the microphone',
     return { svc, agent };
   };
 
-  it('turning the Assistant off while listening stops the microphone', () => {
-    const { svc, agent } = listeningAgent();
+  it('turning the Assistant off while listening stops the microphone', async () => {
+    const { svc, agent } = await listeningAgent();
     const stop = jest.spyOn(agent, 'stopListening');
     svc.setAssistantEnabled(false);
     expect(stop).toHaveBeenCalledWith(true);
@@ -1652,10 +1661,16 @@ describe('OHIFAssistantService: turning the Assistant off stops the microphone',
 // When dictation fails for good and the speech client still reports listening, the
 // Assistant goes back to idle, so the next click starts listening again instead of stopping.
 describe('OHIFAssistantService: a final dictation failure ends listening', () => {
-  const listeningAgent = () => {
+  const listeningAgent = async () => {
     (servicesManager.services as any).uiNotificationService = { show: jest.fn() };
     sessionStorage.setItem('_radt', 't');
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: any = {}) =>
+      String(url).endsWith('/sessions') && init.method === 'POST'
+        ? { ok: true, json: async () => ({ sessionId: 's-1', reportId: 'r-1' }) }
+        : { ok: true, status: 204, json: async () => [] }
+    );
     const svc = make();
+    await svc.ensureSession();
     const agent = svc.getAgent();
     svc.setAssistantEnabled(true);
     svc.startListening();
@@ -1671,8 +1686,8 @@ describe('OHIFAssistantService: a final dictation failure ends listening', () =>
     ['transcription-not-configured'],
     ['audio-setup-failed'],
     ['mic-denied'],
-  ])('a final %s error stops the dead listening session, and one start listens again', code => {
-    const { svc, agent } = listeningAgent();
+  ])('a final %s error stops the dead listening session, and one start listens again', async code => {
+    const { svc, agent } = await listeningAgent();
     const opened = agent.getUserMediaCalls;
     agent.emitError({ code, message: 'x', final: true });
     expect(agent.getState().isListening).toBe(false);
@@ -1682,32 +1697,32 @@ describe('OHIFAssistantService: a final dictation failure ends listening', () =>
     expect(agent.getUserMediaCalls).toBe(opened + 1);
   });
 
-  it('a retry (final: false) keeps listening', () => {
-    const { agent } = listeningAgent();
+  it('a retry (final: false) keeps listening', async () => {
+    const { agent } = await listeningAgent();
     const stop = jest.spyOn(agent, 'stopListening');
     agent.emitError({ code: 'transcription-failed', message: 'x', final: false });
     expect(stop).not.toHaveBeenCalled();
     expect(agent.getState().isListening).toBe(true);
   });
 
-  it('a voice-reply error does not stop dictation', () => {
-    const { agent } = listeningAgent();
+  it('a voice-reply error does not stop dictation', async () => {
+    const { agent } = await listeningAgent();
     const stop = jest.spyOn(agent, 'stopListening');
     agent.emitError({ code: 'tts-failed', message: 'Voice reply failed', final: true });
     expect(stop).not.toHaveBeenCalled();
     expect(agent.getState().isListening).toBe(true);
   });
 
-  it('does not stop again when the speech client already ended listening itself', () => {
-    const { agent } = listeningAgent();
+  it('does not stop again when the speech client already ended listening itself', async () => {
+    const { agent } = await listeningAgent();
     agent.stopListening();
     const stop = jest.spyOn(agent, 'stopListening');
     agent.emitError({ code: 'transcription-failed', message: 'x', final: true });
     expect(stop).not.toHaveBeenCalled();
   });
 
-  it('stops a dead session even when the same notice was shown less than 10 s ago', () => {
-    const { svc, agent } = listeningAgent();
+  it('stops a dead session even when the same notice was shown less than 10 s ago', async () => {
+    const { svc, agent } = await listeningAgent();
     agent.emitError({ code: 'transcription-failed', message: 'x', final: true });
     svc.startListening();
     expect(agent.getState().isListening).toBe(true);
@@ -1715,8 +1730,8 @@ describe('OHIFAssistantService: a final dictation failure ends listening', () =>
     expect(agent.getState().isListening).toBe(false);
   });
 
-  it('a final transcription failure mid-utterance leaves the Assistant idle, with one notice', () => {
-    const { svc, agent } = listeningAgent();
+  it('a final transcription failure mid-utterance leaves the Assistant idle, with one notice', async () => {
+    const { svc, agent } = await listeningAgent();
     const show = (servicesManager.services as any).uiNotificationService.show;
     assistantStateService.publishUserMessage.mockClear();
     agent.emitInterim({ transcript: 'there is a small nod', timestamp: Date.now() });
@@ -1730,11 +1745,260 @@ describe('OHIFAssistantService: a final dictation failure ends listening', () =>
     expect(svc.isAssistantEnabled()).toBe(true);
   });
 
-  it('leaves an agent without getState alone', () => {
-    const { agent } = listeningAgent();
+  it('leaves an agent without getState alone', async () => {
+    const { agent } = await listeningAgent();
     const stop = jest.spyOn(agent, 'stopListening');
     agent.getState = undefined;
     agent.emitError({ code: 'transcription-failed', message: 'x', final: true });
     expect(stop).not.toHaveBeenCalled();
+  });
+});
+
+// Dictation (e.g. the mic button on mobile) can start before the Reporting panel or the chat
+// panel was ever opened. It must open or resume the session of the study on screen first.
+describe('OHIFAssistantService: dictation starts a session when no panel opened one', () => {
+  const services = servicesManager.services as any;
+  let server: Record<string, any[]>;
+  let createdCount: number;
+  let gate: Promise<void> | null;
+  let release: () => void;
+  let failList: boolean;
+
+  beforeEach(() => {
+    sessionStorage.setItem('_radt', 't');
+    services.assistantStateService.publishActiveSessionChanged = jest.fn();
+    services.uiNotificationService = { show: jest.fn() };
+    server = {};
+    createdCount = 0;
+    gate = null;
+    release = () => {};
+    failList = false;
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: any = {}) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/sessions') && init.method === 'GET') {
+        if (gate) await gate;
+        if (failList) return { ok: false, status: 500, json: async () => ({}) };
+        return { ok: true, json: async () => server[u.searchParams.get('clientId') ?? ''] ?? [] };
+      }
+      if (u.pathname.endsWith('/sessions') && init.method === 'POST') {
+        const { clientId } = JSON.parse(init.body);
+        const entry = { clientId, sessionId: `new-${++createdCount}`, createdAt: '2026-11-01T12:00:00Z' };
+        (server[clientId] ??= []).push(entry);
+        return { ok: true, json: async () => ({ sessionId: entry.sessionId, reportId: `r-${entry.sessionId}` }) };
+      }
+      return { ok: true, json: async () => ({ messages: [] }) };
+    });
+  });
+  afterEach(() => {
+    delete services.uiNotificationService;
+  });
+
+  const holdList = () => {
+    gate = new Promise<void>(resolve => { release = resolve; });
+  };
+  const posted = () =>
+    (global.fetch as jest.Mock).mock.calls
+      .filter(([url, init]) => String(url).endsWith('/sessions') && init?.method === 'POST')
+      .map(([, init]) => JSON.parse(init.body).clientId);
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const flush = async () => {
+    release();
+    gate = null;
+    await settle();
+  };
+
+  it('calls ensureSession, binds the session, and then starts listening', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    const ensure = jest.spyOn(svc, 'ensureSession');
+    svc.startListening();
+    const agent = svc.getExistingAgent();
+    expect(ensure).toHaveBeenCalledTimes(1);
+    expect(agent.getState().isListening).toBe(false);
+    await settle();
+    expect(svc.getSessionId()).toBe('new-1');
+    expect(agent.sessionId).toBe('new-1');
+    expect(agent.getState().isListening).toBe(true);
+    expect(posted()).toEqual(['1.1']);
+    agent.emitRecognition({ transcript: 'no acute finding', timestamp: Date.now() });
+    expect(services.assistantStateService.publishUserMessage).toHaveBeenCalledWith('no acute finding');
+  });
+
+  it('resumes the latest session of the study instead of creating one', async () => {
+    server['1.1'] = [{ clientId: '1.1', sessionId: 'old-1', createdAt: '2026-10-30T00:00:00Z' }];
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    svc.startListening();
+    await settle();
+    expect(svc.getSessionId()).toBe('old-1');
+    expect(svc.getExistingAgent().sessionId).toBe('old-1');
+    expect(svc.getExistingAgent().getState().isListening).toBe(true);
+    expect(posted()).toEqual([]);
+  });
+
+  it('stopping while the session is still opening does not start listening afterwards', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    holdList();
+    svc.startListening();
+    const agent = svc.getExistingAgent();
+    svc.stopListening(true);
+    await flush();
+    expect(svc.getSessionId()).toBe('new-1');
+    expect(agent.getState().isListening).toBe(false);
+    expect(agent.transportGeneration).toBe(0);
+  });
+
+  it('a second start while the session is opening, or a panel opening, shares one session', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    holdList();
+    svc.startListening();
+    svc.startListening();
+    const panel = svc.ensureSession();
+    await flush();
+    await expect(panel).resolves.toBe(true);
+    const agent = svc.getExistingAgent();
+    expect(posted()).toEqual(['1.1']);
+    expect(agent.getState().isListening).toBe(true);
+    expect(agent.sessionId).toBe('new-1');
+    // Opening the Reporting panel or the chat panel afterwards reuses the same session.
+    await expect(svc.ensureSession()).resolves.toBe(true);
+    expect(posted()).toEqual(['1.1']);
+    expect(svc.getSessionId()).toBe('new-1');
+  });
+
+  it('turning the Assistant off while the session is opening does not start listening afterwards', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    svc.setAssistantEnabled(true);
+    holdList();
+    svc.startListening();
+    svc.setAssistantEnabled(false);
+    await flush();
+    expect(svc.getExistingAgent().getState().isListening).toBe(false);
+  });
+
+  it("after a study switch, opens the new study's session before listening", async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    await svc.ensureSession();
+    expect(svc.getSessionId()).toBe('new-1');
+
+    setUrl('?StudyInstanceUIDs=2.2');
+    expect(svc.forgetSessionOfOtherStudy()).toBe(true);
+    svc.startListening();
+    const agent = svc.getExistingAgent();
+    expect(agent.getState().isListening).toBe(false);
+    await settle();
+    expect(svc.getSessionId()).toBe('new-2');
+    expect(agent.sessionId).toBe('new-2');
+    expect(agent.getState().isListening).toBe(true);
+    expect(posted()).toEqual(['1.1', '2.2']);
+  });
+
+  it('another study opened while the session is opening does not start listening', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    holdList();
+    svc.startListening();
+    setUrl('?StudyInstanceUIDs=2.2');
+    await flush();
+    expect(svc.getExistingAgent().getState().isListening).toBe(false);
+  });
+
+  it('a failed session open leaves the mic off, shows the dictation notice, and resets the mic state', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    failList = true;
+    // A list that fails is handled by ensureSession; make the create fail too, so no session opens.
+    (global.fetch as jest.Mock).mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    svc.startListening();
+    const agent = svc.getExistingAgent();
+    const stateSpy = jest.spyOn(services.assistantStateService, 'setAssistantState');
+    await settle();
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(svc.getSessionId()).toBeNull();
+    expect(agent.getState().isListening).toBe(false);
+    expect(services.uiNotificationService.show).toHaveBeenCalledTimes(1);
+    expect(stateSpy).toHaveBeenCalledWith(expect.objectContaining({ isListening: false }));
+
+    // The next start tries again, and listens once a session opens.
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: any = {}) =>
+      String(url).endsWith('/sessions') && init.method === 'POST'
+        ? { ok: true, json: async () => ({ sessionId: 'retry-1', reportId: 'r-retry-1' }) }
+        : { ok: true, json: async () => [] }
+    );
+    svc.startListening();
+    await settle();
+    expect(svc.getSessionId()).toBe('retry-1');
+    expect(agent.getState().isListening).toBe(true);
+  });
+
+  it('isListeningPending is true only while a start waits for its session', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    expect(svc.isListeningPending()).toBe(false);
+    holdList();
+    svc.startListening();
+    expect(svc.isListeningPending()).toBe(true);
+    await flush();
+    expect(svc.isListeningPending()).toBe(false);
+    expect(svc.getExistingAgent().getState().isListening).toBe(true);
+  });
+
+  it('isListeningPending turns false when the start is stopped while the session is opening', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    holdList();
+    svc.startListening();
+    expect(svc.isListeningPending()).toBe(true);
+    svc.stopListening(true);
+    expect(svc.isListeningPending()).toBe(false);
+    await flush();
+    expect(svc.isListeningPending()).toBe(false);
+    expect(svc.getExistingAgent().getState().isListening).toBe(false);
+  });
+
+  it('isListeningPending turns false when the session fails to open', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    (global.fetch as jest.Mock).mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    svc.startListening();
+    expect(svc.isListeningPending()).toBe(true);
+    await settle();
+    expect(svc.isListeningPending()).toBe(false);
+    expect(svc.getExistingAgent().getState().isListening).toBe(false);
+  });
+
+  it('isListeningPending turns false when ensureSession rejects', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    let reject: (e: Error) => void = () => {};
+    jest.spyOn(svc, 'ensureSession').mockReturnValue(new Promise<boolean>((_, rej) => { reject = rej; }));
+    svc.startListening();
+    expect(svc.isListeningPending()).toBe(true);
+    reject(new Error('offline'));
+    await settle();
+    expect(svc.isListeningPending()).toBe(false);
+    expect(svc.getExistingAgent().getState().isListening).toBe(false);
+  });
+
+  it('a rejected ensureSession is handled without an unhandled rejection', async () => {
+    setUrl('?StudyInstanceUIDs=1.1');
+    const svc = make();
+    jest.spyOn(svc, 'ensureSession').mockReturnValue(Promise.reject(new Error('offline')));
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    svc.startListening();
+    await settle();
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(svc.getExistingAgent().getState().isListening).toBe(false);
   });
 });

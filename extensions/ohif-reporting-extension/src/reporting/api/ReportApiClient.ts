@@ -159,6 +159,21 @@ export class ReportApiClient {
     return data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
   }
 
+  /** Canonical report merge context (confirmed HL7 / FHIR fallback + user/tenant merge fields). */
+  async getReportMergeContext(reportId: string): Promise<Record<string, unknown> | null> {
+    if (!reportId) return null;
+    try {
+      const response = await this.send(`/reports/${encodeURIComponent(reportId)}/merge-context`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const data = await this.readJson(response);
+      return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+
   // ---- report items -------------------------------------------------------------------------
 
   async createItem(

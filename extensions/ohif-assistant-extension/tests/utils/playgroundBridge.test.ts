@@ -93,6 +93,20 @@ describe('createPlaygroundMicStarter', () => {
     expect(service.startListening).toHaveBeenCalledTimes(1);
   });
 
+  it('does not start listening when the active report is signed/locked', () => {
+    const win = framed('?playground=1');
+    const service = {
+      startListening: jest.fn(),
+      isAssistantEnabled: jest.fn(() => false),
+      setAssistantEnabled: jest.fn(),
+      isReportLocked: jest.fn(() => true),
+    };
+    const onMessage = createPlaygroundMicStarter(service, win);
+    onMessage(message(win, start));
+    expect(service.setAssistantEnabled).not.toHaveBeenCalled();
+    expect(service.startListening).not.toHaveBeenCalled();
+  });
+
   it('quietly ignores a denied permission or a rejected start', async () => {
     const win = framed('?playground=1');
     const throwing = { startListening: jest.fn(() => { throw new Error('NotAllowedError'); }) };

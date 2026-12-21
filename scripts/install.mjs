@@ -178,10 +178,12 @@ function readState(file) {
   }
 }
 
+// No "version": OHIF 3.14 checks pluginConfig.json against a schema that rejects it, and OHIF 3.13
+// never reads it. An entry an older installer wrote with "version" differs from this one, so the
+// next install rewrites it without "version".
 const pluginEntry = pkg => ({
   packageName: pkg.packageName,
   ...pkg.extra,
-  version: pkg.version,
   directory: `./${FOLDER}/${pkg.dir}`,
 });
 

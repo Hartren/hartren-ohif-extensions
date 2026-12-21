@@ -151,11 +151,13 @@ export function preChecked(match: OrderMatch): Set<OrderKey> {
 }
 
 /** Where the signed report opens in Reporting on the web (same host as TEMPLATE_BUILDER_URL). */
+import { resolveReportingWebUrl } from '../../sdk/hartrenConfig';
+
 export const REPORTING_WEB_URL = 'https://www.hartren.com/user/reportCreator';
 
 export function signedReportUrl(order: Pick<OrderSummary, 'signedReportId' | 'signedSessionId'>): string | null {
   if (!order.signedReportId || !order.signedSessionId) {
     return null;
   }
-  return `${REPORTING_WEB_URL}?session=${encodeURIComponent(order.signedSessionId)}&report=${encodeURIComponent(order.signedReportId)}`;
+  return `${resolveReportingWebUrl()}?session=${encodeURIComponent(order.signedSessionId)}&report=${encodeURIComponent(order.signedReportId)}`;
 }

@@ -97,6 +97,16 @@ export function buildExportHtml(editorHtml: string): string {
   // fields stay even when empty. Runs before the controls become text, while their values can still be read.
   omitEmptyOptionalFields(doc.body);
 
+  // Unresolved merge tokens never appear in printed, exported, or copied reports.
+  doc.body.querySelectorAll('.hr-unresolved-merge-token, [data-merge-token]').forEach(node => node.remove());
+  const textWalker = doc.createTreeWalker(doc.body, 4); // NodeFilter.SHOW_TEXT
+  let textNode: Node | null;
+  while ((textNode = textWalker.nextNode())) {
+    if (textNode.nodeValue && textNode.nodeValue.includes('{{')) {
+      textNode.nodeValue = textNode.nodeValue.replace(/\{\{[^{}]+\}\}/g, '');
+    }
+  }
+
   flattenControls(doc);
 
   // The added Other field's "Other findings" label is left out while Other has nothing in it.

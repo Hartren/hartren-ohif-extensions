@@ -32,19 +32,17 @@ export const watchCompactScreen = (): (() => void) => {
 
 export const getLayoutPanelsConfig = (tracked, dicomSeg, assistant) => {
     const compact = isMobileOrWideLandscape();
+    const layoutCfg = typeof window !== 'undefined' ? (window as any).config?.hartren?.layout : undefined;
+    const assistantPanelOpen = typeof layoutCfg?.assistantPanelOpen === 'boolean' ? layoutCfg.assistantPanelOpen : !compact;
+    const studiesPanelOpen = typeof layoutCfg?.studiesPanelOpen === 'boolean' ? layoutCfg.studiesPanelOpen : false;
 
     return {
         leftPanels: compact ? [tracked.thumbnailList, dicomSeg.panel, tracked.measurements, assistant.panel] : [tracked.thumbnailList],
         rightPanels: compact ? [] : [dicomSeg.panel, tracked.measurements, assistant.panel],
-        // A larger screen opens with the Assistant chat showing in the right panel, on every load
-        // (nothing about the panel is remembered). A phone keeps every panel closed: there the chat
-        // is a tab of the left drawer, which would cover the image.
-        rightPanelClosed: compact,
+        rightPanelClosed: compact ? true : !assistantPanelOpen,
         // Read by the Assistant ViewerLayout: the right panel's first tab is the chat, not Segmentation.
         rightPanelDefaultPanelId: compact ? undefined : assistant.panel,
-        // Every way into the viewer (sample case, study list, a study URL, a hosting page's frame) opens on
-        // the image with Reporting beside it: the Studies panel is one click away, not open by default.
-        leftPanelClosed: true,
+        leftPanelClosed: !studiesPanelOpen,
     };
 };
 

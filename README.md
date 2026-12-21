@@ -182,11 +182,11 @@ Then:
    ```json
    {
      "extensions": [
-       { "packageName": "@hartren/ohif-assistant-extension", "default": false, "version": "0.2.0", "directory": "./hartren-ohif-extensions/extensions/ohif-assistant-extension" },
-       { "packageName": "@hartren/ohif-reporting-extension", "default": false, "version": "0.2.0", "directory": "./hartren-ohif-extensions/extensions/ohif-reporting-extension" }
+       { "packageName": "@hartren/ohif-assistant-extension", "default": false, "directory": "./hartren-ohif-extensions/extensions/ohif-assistant-extension" },
+       { "packageName": "@hartren/ohif-reporting-extension", "default": false, "directory": "./hartren-ohif-extensions/extensions/ohif-reporting-extension" }
      ],
      "modes": [
-       { "packageName": "@hartren/ohif-reporting-mode", "version": "0.2.0", "directory": "./hartren-ohif-extensions/modes/ohif-reporting-mode" }
+       { "packageName": "@hartren/ohif-reporting-mode", "directory": "./hartren-ohif-extensions/modes/ohif-reporting-mode" }
      ]
    }
    ```

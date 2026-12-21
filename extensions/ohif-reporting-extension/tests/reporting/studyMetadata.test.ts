@@ -68,7 +68,7 @@ describe('studyLineOf', () => {
       'DOE, JANE · P-001 · 2026-03-02'
     );
     expect(studyLineOf({ PatientName: 'DOE^JANE^M', PatientID: 'P-001', StudyDate: '20260302' })).toBe(
-      'DOE, JANE, M · P-001 · 2026-03-02'
+      'DOE, JANE M · P-001 · 2026-03-02'
     );
   });
 

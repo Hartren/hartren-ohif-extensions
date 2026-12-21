@@ -35,6 +35,7 @@ import OrderStatusCard from '../reporting/orders/OrderStatusCard';
 import '../reporting/ui/reporting.css';
 import './ReportingColumn.css';
 import FhircastStatus from './FhircastStatus';
+import { resolveHartrenConfig, signDisabledReason } from '../sdk/hartrenConfig';
 import { REPORT_PREVIEW_LABEL } from '../reporting/ui/labels';
 import { AUTO_GENERATE_KEY, WARN_HAND_EDITS_KEY, readSetting, writeSetting } from '../reporting/assistantEdits';
 import { REPORTING_EVENTS } from '../reporting/service/events';
@@ -510,9 +511,12 @@ export default function ReportingColumn({ servicesManager }) {
     }
   };
 
+  const signAllowed = resolveHartrenConfig().allowSign;
+  const signDisabledTitle = signAllowed ? undefined : signDisabledReason();
+
   // Sign stays clickable when it is not allowed yet, to say what to do first.
   const onSign = () => {
-    if (signed) {
+    if (signed || !signAllowed) {
       return;
     }
     const blocked = signBlockedMessage(state);
@@ -529,6 +533,9 @@ export default function ReportingColumn({ servicesManager }) {
   stateRef.current = state;
   useEffect(() => {
     const { unsubscribe } = reportingDataService.subscribe(REPORTING_EVENTS.SIGN_CONFIRM_REQUESTED, () => {
+      if (!resolveHartrenConfig().allowSign) {
+        return;
+      }
       if (canSign(stateRef.current)) {
         setDialog(current => current ?? 'sign');
       }
@@ -556,7 +563,9 @@ export default function ReportingColumn({ servicesManager }) {
         await issuePrelim(servicesManager);
         setDialog(null);
       } else {
-        await signReport(servicesManager);
+        if (signAllowed) {
+          await signReport(servicesManager);
+        }
         setDialog(null);
       }
     } finally {
@@ -857,11 +866,11 @@ export default function ReportingColumn({ servicesManager }) {
             <button
               type="button"
               className="rpt-sign"
-              data-emphasis={canSign(state) ? 'true' : undefined}
+              data-emphasis={signAllowed && canSign(state) ? 'true' : undefined}
               onClick={onSign}
-              disabled={!sessionReady}
-              aria-disabled={!sessionReady || !canSign(state)}
-              title={signed && signedAt ? `Signed ${signedAt}` : undefined}
+              disabled={!sessionReady || !signAllowed}
+              aria-disabled={!sessionReady || !signAllowed || !canSign(state)}
+              title={signDisabledTitle ?? (signed && signedAt ? `Signed ${signedAt}` : undefined)}
             >
               {signed ? 'Signed' : 'Sign'}
             </button>

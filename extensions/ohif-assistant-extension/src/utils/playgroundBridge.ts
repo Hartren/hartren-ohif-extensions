@@ -9,8 +9,13 @@
  * `hartrenAuthHostOrigins` (see hostOrigins.ts), and replies go only to such an origin.
  */
 import { hostOrigins, isTrustedHostMessage } from './hostOrigins';
+import {
+  PLAYGROUND_PARAM,
+  isPlaygroundMode,
+  resolveHartrenConfig,
+} from '../../../ohif-reporting-extension/src/sdk/hartrenConfig';
 
-export const PLAYGROUND_PARAM = 'playground';
+export { PLAYGROUND_PARAM, isPlaygroundMode };
 export const PLAYGROUND_START_MIC_MESSAGE = 'hartren:playground-start-mic';
 export const PLAYGROUND_STUDY_DISPLAYED_MESSAGE = 'hartren:playground-study-displayed';
 /** Dispatched by Cornerstone on a viewport element once an image has been drawn. */
@@ -20,23 +25,14 @@ type AnyWindow = any;
 
 const currentWindow = (): AnyWindow => (typeof window === 'undefined' ? undefined : window);
 
-/** True when this viewer was opened by the Playground (`playground=1`). */
-export function isPlaygroundMode(win: AnyWindow = currentWindow()): boolean {
-  try {
-    return new URLSearchParams(win?.location?.search ?? '').get(PLAYGROUND_PARAM) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** The investigational-use dialog setting: never shown in the Playground, otherwise the configured one. */
+/** The investigational-use dialog setting: suppressed when `showInvestigationalUseDialog === false` (including `preset: 'playground'`), otherwise the configured one. */
 export function investigationalUseDialogConfiguration(configured: unknown, win: AnyWindow = currentWindow()): unknown {
-  return isPlaygroundMode(win) ? { option: 'never' } : configured;
+  return resolveHartrenConfig(win).showInvestigationalUseDialog === false ? { option: 'never' } : configured;
 }
 
-/** True for a Playground request to start the microphone, from the trusted parent window. */
+/** True for a host request to start the microphone, from a trusted parent window when `hostMicControl` is enabled. */
 export function isPlaygroundStartMicMessage(event: MessageEvent, win: AnyWindow = currentWindow()): boolean {
-  if (!isPlaygroundMode(win) || !isTrustedHostMessage(event, win)) {
+  if (!resolveHartrenConfig(win).hostMicControl || !isTrustedHostMessage(event, win)) {
     return false;
   }
   const data: unknown = event?.data;
@@ -73,7 +69,7 @@ export function trustedParentOrigin(win: AnyWindow = currentWindow()): string | 
  */
 export function notifyPlaygroundStudyDisplayed(win: AnyWindow = currentWindow()): () => void {
   const noop = () => {};
-  if (!win || !isPlaygroundMode(win)) {
+  if (!win || !resolveHartrenConfig(win).hostMicControl) {
     return noop;
   }
   const target = trustedParentOrigin(win);
@@ -103,6 +99,7 @@ export function createPlaygroundMicStarter(service: {
   startListening?: () => unknown;
   isAssistantEnabled?: () => boolean;
   setAssistantEnabled?: (enabled: boolean) => void;
+  isReportLocked?: () => boolean;
 },
   win: AnyWindow = currentWindow()
 ): (event: MessageEvent) => void {
@@ -112,6 +109,9 @@ export function createPlaygroundMicStarter(service: {
       return;
     }
     started = true;
+    if (service?.isReportLocked?.()) {
+      return;
+    }
     try {
       if (service?.isAssistantEnabled && !service.isAssistantEnabled()) {
         service.setAssistantEnabled?.(true);

@@ -19,6 +19,7 @@ import {
 import { errorLabel } from './utils/errorLabel';
 import { getViewerAuth } from './ReportingColumn/viewerAuth';
 import { ALREADY_SIGNED_MESSAGE, signBlockedMessage } from './services/ReportingStateService/reportingState';
+import { resolveHartrenConfig, signDisabledReason } from './sdk/hartrenConfig';
 import { requiredFieldMessage } from './reporting/template/omitEmptyOptional';
 import { isTrustedHostMessage } from '../../ohif-assistant-extension/src/utils/hostOrigins';
 
@@ -290,6 +291,9 @@ export const SIGN_CONFIRM_ANSWERS = {
  */
 export async function openSignConfirmation(servicesManager): Promise<string> {
   // Never throws: the Assistant is told a thrown error's message, so any failure answers in fixed words.
+  if (!resolveHartrenConfig().allowSign) {
+    return signDisabledReason();
+  }
   try {
     const { reportingStateService, reportingDataService } = getServices(servicesManager);
     const blocked = signBlockedMessage(reportingStateService.getState());
@@ -344,6 +348,9 @@ export async function startNewReport(servicesManager): Promise<boolean> {
 }
 
 export async function signReport(servicesManager): Promise<boolean> {
+  if (!resolveHartrenConfig().allowSign) {
+    return false;
+  }
   const { reportingDataService } = getServices(servicesManager);
   const signed = await reportingDataService.sign();
   if (signed) {
