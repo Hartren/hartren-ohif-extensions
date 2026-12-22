@@ -49,7 +49,7 @@
     "@hartren/auth": "0.3.1",
     "@hartren/reporting": "^0.1.0",
     "regenerator-runtime": "^0.14.1",
-    "@hartren/reporting-ui": "0.2.1"
+    "@hartren/reporting-ui": "0.2.2"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

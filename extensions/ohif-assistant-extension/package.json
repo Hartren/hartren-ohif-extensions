@@ -47,7 +47,7 @@
     "@hartren/assistant-js": "4.0.0-sdk.2",
     "@hartren/auth": "0.3.1",
     "buffer": "^6.0.3",
-    "@hartren/reporting-ui": "0.2.1"
+    "@hartren/reporting-ui": "0.2.2"
   },
   "devDependencies": {
     "@types/react": "^18.3.3"

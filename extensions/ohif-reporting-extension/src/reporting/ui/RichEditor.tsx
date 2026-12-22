@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { checkFindingLinkMismatches, findingLinkDetails, findingLinkFromEvent } from '../letterFindingLinks';
 import { useWheelScrollX } from '../../hooks/useWheelScrollX';
 import { EditorController, FormatCommand } from '../editor/EditorController';
+import { resolveHartrenConfig } from '../../sdk/hartrenConfig';
 import { REPORTING_EVENTS } from '../service/events';
 import type ReportingDataService from '../service/ReportingDataService';
 import { useServiceVersion } from './useServiceVersion';
@@ -635,6 +636,8 @@ export default function RichEditor({ service }: Props) {
 
   return (
     <div className="rr-editor" data-locked={locked ? 'true' : undefined}>
+      {/* Hidden unless the host sets showFormattingToolbar: true. */}
+      {resolveHartrenConfig().reporting.showFormattingToolbar && (<>
       <div className="rr-toolbar-row">
       <div className="rr-toolbar" role="toolbar" aria-label="Formatting" aria-controls="rr-document" ref={toolbarRef}>
         <div className="rr-toolbar-group">
@@ -717,6 +720,7 @@ export default function RichEditor({ service }: Props) {
         </div>
       </div>
       </div>
+      </>)}
       {imageError ? (
         <p className="rr-banner" role="alert" data-testid="letter-image-error">
           {imageError}

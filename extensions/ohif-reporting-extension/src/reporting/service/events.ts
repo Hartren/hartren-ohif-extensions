@@ -29,4 +29,6 @@ export const REPORTING_EVENTS = {
   GENERATE_CONFIRM_REQUESTED: 'event::ReportingDataService:generateConfirmRequested',
   /** The Assistant's signReport asked for the Sign confirmation popup. It never signs. */
   SIGN_CONFIRM_REQUESTED: 'event::ReportingDataService:signConfirmRequested',
+  /** Generate was asked with no clinical findings: ask before generating from template defaults. */
+  ZERO_FINDINGS_CONFIRM_REQUESTED: 'event::ReportingDataService:zeroFindingsConfirmRequested',
 } as const;

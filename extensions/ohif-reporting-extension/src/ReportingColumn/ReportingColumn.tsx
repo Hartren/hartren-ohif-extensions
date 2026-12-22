@@ -42,6 +42,7 @@ import { REPORTING_EVENTS } from '../reporting/service/events';
 import type { RequiredFieldAction, RequiredFieldCheck } from '../reporting/service/ReportingDataService';
 import { requiredFieldMessage } from '../reporting/template/omitEmptyOptional';
 import { CopyIcon, FileDownIcon, PrinterIcon } from '../reporting/ui/menuIcons';
+import { openReportHasData } from '../../../ohif-assistant-extension/src/utils/openReportHasData';
 
 /**
  * Report preview's Auto-generate option and the hand-edit warning's checkbox. Same as
@@ -50,7 +51,7 @@ import { CopyIcon, FileDownIcon, PrinterIcon } from '../reporting/ui/menuIcons';
 export const AUTO_GENERATE_LABEL = 'Auto-generate';
 export const DONT_SHOW_AGAIN_LABEL = 'Do not show this again';
 
-type Dialog = 'generate' | 'prelim' | 'sign' | 'newReport' | null;
+type Dialog = 'generate' | 'zeroFindings' | 'prelim' | 'sign' | 'newReport' | null;
 
 /**
  * The Download menu: a PDF file, an HTML file, the browser's print dialog, Copy, or the structured report
@@ -130,9 +131,9 @@ export function RequiredFieldsNotice({
   );
 }
 
-/** The New report question, asked only when the report on screen has changes not saved yet. */
+/** The New report question, asked when the report on screen has data or changes not saved yet. */
 export const NEW_REPORT_UNSAVED_BODY =
-  'This report has changes that are not saved yet. They are saved to this report first; then a new report opens for this study.';
+  'This report has data. It stays saved in the session list, and a new report opens for this study.';
 
 /** Shown when captured data is newer than the letter, until the next successful Generate. */
 export const PREVIEW_STALE_HINT = 'New dictation not yet in report. Press Generate.';
@@ -459,6 +460,14 @@ export default function ReportingColumn({ servicesManager }) {
     return unsubscribe;
   }, [reportingDataService]);
 
+  // Generate with no clinical findings: the data service asks first instead of sending the request.
+  useEffect(() => {
+    const { unsubscribe } = reportingDataService.subscribe(REPORTING_EVENTS.ZERO_FINDINGS_CONFIRM_REQUESTED, () => {
+      setDialog(current => current ?? 'zeroFindings');
+    });
+    return unsubscribe;
+  }, [reportingDataService]);
+
   const onGenerate = () => {
     // Generate may replace what was typed in the AI fields: ask first, every time the letter may hold
     // hand-typed text (edited since the last Generate, saved or not, or a saved letter loaded back),
@@ -484,7 +493,7 @@ export default function ReportingColumn({ servicesManager }) {
     }
   }, [dialog, reportingDataService]);
 
-  // New report: asks first only when this report has changes that are not saved yet.
+  // New report: asks first when this report has data (or changes that are not saved yet).
   const [startingNew, setStartingNew] = useState(false);
   const runNewReport = async () => {
     setStartingNew(true);
@@ -498,7 +507,7 @@ export default function ReportingColumn({ servicesManager }) {
     if (startingNew) {
       return;
     }
-    if (reportingDataService.hasUnsavedLetter?.()) {
+    if (openReportHasData(reportingDataService) || reportingDataService.hasUnsavedLetter?.()) {
       setDialog('newReport');
       return;
     }
@@ -559,6 +568,9 @@ export default function ReportingColumn({ servicesManager }) {
       } else if (action === 'generate') {
         setDialog(null);
         await confirmGenerate(servicesManager, dontShowAgainRef.current);
+      } else if (action === 'zeroFindings') {
+        setDialog(null);
+        await updateReport(servicesManager, { allowZeroFindings: true });
       } else if (action === 'prelim') {
         await issuePrelim(servicesManager);
         setDialog(null);
@@ -896,6 +908,16 @@ export default function ReportingColumn({ servicesManager }) {
                 </>
               }
               confirmLabel="Generate"
+              busy={acting}
+              onConfirm={confirm}
+              onCancel={() => setDialog(null)}
+            />
+          )}
+          {dialog === 'zeroFindings' && (
+            <ConfirmDialog
+              title="No findings dictated"
+              body="No findings have been dictated yet. Generating now will fill the report using template defaults. Continue?"
+              confirmLabel="Generate with defaults"
               busy={acting}
               onConfirm={confirm}
               onCancel={() => setDialog(null)}

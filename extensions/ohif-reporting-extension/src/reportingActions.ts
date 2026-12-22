@@ -191,7 +191,7 @@ export async function confirmGenerate(servicesManager, dontShowAgain: boolean): 
  * Generate / Update report: re-renders the template from the captured data. This is the only
  * thing that updates the rendered report.
  */
-export async function updateReport(servicesManager): Promise<void> {
+export async function updateReport(servicesManager, options: { allowZeroFindings?: boolean } = {}): Promise<void> {
   const { reportingStateService, reportingDataService } = getServices(servicesManager);
 
   if (reportingStateService.getState().updating) {
@@ -241,9 +241,11 @@ export async function updateReport(servicesManager): Promise<void> {
       return;
     }
 
-    const rendered = await reportingDataService.updateReport();
+    const rendered = await reportingDataService.updateReport({ allowZeroFindings: options.allowZeroFindings === true });
     if (rendered) {
       reportingStateService.markRendered();
+    } else if (reportingDataService.isZeroFindingsConfirmPending?.()) {
+      // Nothing was sent: the Reporting column is showing the "No findings dictated" confirmation.
     } else {
       notifyReporting(servicesManager, 'warning', 'The report could not be updated. Please try again.');
     }

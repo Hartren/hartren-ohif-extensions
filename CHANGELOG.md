@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Configurable Assistant suggestion chips.** `hartren.reporting.suggestions` (or top-level `hartren.suggestions`) sets the suggestion chips under the greeting in the empty Assistant chat. No chips are configured by default, so the chip row is hidden. A `suggestions=<JSON array of strings>` value in the viewer address fragment takes precedence over the configuration and is read again when the fragment changes (at most 12 chips, 200 characters each).
+- **Confirmation before Generate with no findings.** Clicking Generate when Report data holds no dictated clinical findings asks for confirmation first ("No findings dictated"). Cancel, Escape, or a backdrop click leaves the report unchanged; confirming generates the report with the template defaults, which are labeled as template defaults.
+
+### Changed
+
+- Uses `@hartren/reporting-ui` 0.2.2.
+- The report preview formatting toolbar is hidden unless the host sets `hartren.reporting.showFormattingToolbar: true` (or top-level `hartren.showFormattingToolbar: true`).
+- **+ New** in the Assistant chat asks "Start a new report?" when the open report has data. Cancel keeps the report as it is.
+
 - **Viewer configuration under `window.config.hartren`.** Host options (`preset`, `webUrl`, `templateBuilderUrl`, `reportingWebUrl`, `reportApiUrl`, `hostOrigins`, `showInvestigationalUseDialog`, `hostMicControl`, `layout`, `reporting`, `labels`) are read from `window.config.hartren`, with backward-compatible fallbacks for the legacy top-level keys. `preset: 'playground'` replaces `?playground=1`, which still works as a deprecated alias. `webUrl`, `templateBuilderUrl` and `reportingWebUrl` accept only `https:` URLs, `http:` on localhost or 127.0.0.1, or root-relative paths; other values fall back to the default.
 - **Session, FHIRcast and Sign options.** `hartren.sessionStartMode`, `hartren.fhircast` and `hartren.allowSign` configure when a report session starts, whether the viewer follows FHIRcast, and whether Sign is offered.
 - **Report merge fields.** Template placeholders are filled from the report's merge context (study, order and report fields), the merge context is fetched with the report, and stale merge context is dropped after a report switch. Report fields stay live after Prelim.
