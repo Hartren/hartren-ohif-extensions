@@ -80,6 +80,11 @@ const report = () => screen.getByRole('textbox', { name: 'Report' });
 
 beforeEach(() => {
   mockFeatures.SHOW_JUMP_BAR = true;
+  // The formatting toolbar is hidden by default; these tests exercise it turned on.
+  (window as any).config = { ...((window as any).config ?? {}), hartren: { reporting: { showFormattingToolbar: true } } };
+});
+afterEach(() => {
+  delete (window as any).config?.hartren;
 });
 afterEach(() => cleanup());
 

@@ -12,9 +12,19 @@ import { userMessageOf } from '../../utils/reviseUserBubble';
 import { isAudioFile, NOT_AUDIO_MESSAGE } from '../../utils/audioFile';
 import { fitComposer, isSendKey, observeComposer, revealCaret } from '../../utils/composerAutoGrow';
 import { errorLabel } from '../../utils/errorLabel';
+import { resolveHartrenConfig } from '../../utils/hartrenConfig';
+import { openReportHasData } from '../../utils/openReportHasData';
+import ConfirmDialog from '../../../../ohif-reporting-extension/src/reporting/ui/ConfirmDialog';
+import '../../../../ohif-reporting-extension/src/reporting/ui/reporting.css';
 import { hasUnshownUserTurn, isOtherSession } from './chatTranscript';
 import '../AssistantWidget/assistantWidget.css';
 import './AssistantChatPanel.css';
+
+/** The + New question, asked when the open report has data. */
+export const NEW_SESSION_CONFIRM_TITLE = 'Start a new report?';
+export const NEW_SESSION_CONFIRM_BODY =
+  'This report has data. Starting a new report leaves it in the session list and opens an empty report.';
+export const NEW_SESSION_CONFIRM_LABEL = 'Start new report';
 
 /** Shown under the conversation while a reply is on its way. */
 export const REPLY_PENDING = 'Working on it…';
@@ -328,7 +338,7 @@ const AssistantChatPanel = ({
     }
   }, [service, activeSessionId, beginSessionTransition]);
 
-  const handleNewSession = useCallback(async () => {
+  const startNewSession = useCallback(async () => {
     beginSessionTransition();
     try {
       const entry = await service.createAndStartNewSession();
@@ -342,6 +352,20 @@ const AssistantChatPanel = ({
       setIsLoadingSession(false);
     }
   }, [service, beginSessionTransition]);
+
+  // + New: when the open report has data, ask first; Cancel keeps the report as it is.
+  const [confirmNewSession, setConfirmNewSession] = useState(false);
+  const handleNewSession = useCallback(() => {
+    if (openReportHasData(servicesManager?.services?.reportingDataService)) {
+      setConfirmNewSession(true);
+      return;
+    }
+    void startNewSession();
+  }, [servicesManager, startNewSession]);
+  const confirmStartNewSession = useCallback(() => {
+    setConfirmNewSession(false);
+    void startNewSession();
+  }, [startNewSession]);
 
   // The text box grows with the text, then scrolls.
   useLayoutEffect(() => {
@@ -377,12 +401,30 @@ const AssistantChatPanel = ({
     void session.uploadAudio(file, isAudioFile, NOT_AUDIO_MESSAGE);
   };
 
+  // Suggestion chips: address fragment first, then window.config.hartren. Read again on hashchange.
+  const [, setSuggestionsTick] = useState(0);
+  useEffect(() => {
+    const onHashChange = () => setSuggestionsTick(tick => tick + 1);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+  const suggestions = resolveHartrenConfig().reporting.suggestions;
+
   const waiting = chatState.replying && !chatState.typing;
   const pending = chatState.pending || (waiting ? REPLY_PENDING : '');
   const empty = !isLoadingSession && chatProps.empty && !waiting;
 
   return (
     <div className="htrn-viewer-chat" data-testid="assistant-chat">
+      {confirmNewSession && (
+        <ConfirmDialog
+          title={NEW_SESSION_CONFIRM_TITLE}
+          body={NEW_SESSION_CONFIRM_BODY}
+          confirmLabel={NEW_SESSION_CONFIRM_LABEL}
+          onConfirm={confirmStartNewSession}
+          onCancel={() => setConfirmNewSession(false)}
+        />
+      )}
       <div className="rcb-chat-header-section">
         <div className="rcb-chat-header-container">
           <div className="rcb-chat-header">Assistant</div>
@@ -407,6 +449,7 @@ const AssistantChatPanel = ({
           onComposerKeyDown={onComposerKeyDown}
           onComposerPaste={onComposerPaste}
           onAudio={onAudio}
+          suggestions={suggestions}
           logRef={logRef}
           inputRef={inputRef}
         />

@@ -4,7 +4,7 @@ import { ReportApiClient } from '../api/ReportApiClient';
 import { ReportApiError, toFailure } from '../api/ReportApiError';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
 import type { EditorPort } from '../editor/EditorPort';
-import { isImageItem, itemKey, parseMeasurement, viewType } from '../itemGroups';
+import { hasClinicalFindings, isImageItem, itemKey, parseMeasurement, viewType } from '../itemGroups';
 import {
   LetterAction,
   LetterStatus,
@@ -374,6 +374,7 @@ export default class ReportingDataService extends PubSubService {
   private initPromise: Promise<void> | null = null;
 
   private renderPromise: Promise<boolean> | null = null;
+  private zeroFindingsConfirmPending = false;
   private renderAbort: AbortController | null = null;
 
   private pending = { create: 0, write: 0 };
@@ -2660,11 +2661,12 @@ export default class ReportingDataService extends PubSubService {
    * reason) or when the session or template changed meanwhile (the answer is dropped). One render
    * runs at a time.
    */
-  updateReport(): Promise<boolean> {
+  updateReport(options: { allowZeroFindings?: boolean } = {}): Promise<boolean> {
     if (this.renderPromise) {
       return this.renderPromise;
     }
-    const run = this.render().finally(() => {
+    this.zeroFindingsConfirmPending = false;
+    const run = this.render(options.allowZeroFindings === true).finally(() => {
       if (this.renderPromise === run) {
         this.renderPromise = null;
       }
@@ -2673,11 +2675,35 @@ export default class ReportingDataService extends PubSubService {
     return run;
   }
 
-  private async render(): Promise<boolean> {
+  /**
+   * True when Generate would run with no clinical findings. The caller asks the radiologist first
+   * and, on confirm, calls `updateReport({ allowZeroFindings: true })`.
+   */
+  needsZeroFindingsConfirm(): boolean {
+    return !hasClinicalFindings(this.items);
+  }
+
+  /** True when the last Generate sent nothing because it is waiting for the zero-findings confirmation. */
+  isZeroFindingsConfirmPending(): boolean {
+    return this.zeroFindingsConfirmPending;
+  }
+
+  /** Asks the Reporting column to confirm generating from template defaults (no findings dictated). */
+  requestZeroFindingsConfirm(): void {
+    this.zeroFindingsConfirmPending = true;
+    this.broadcast(ReportingDataService.EVENTS.ZERO_FINDINGS_CONFIRM_REQUESTED, {});
+  }
+
+  private async render(allowZeroFindings = false): Promise<boolean> {
     const template = this.selected;
     const session = this.session;
     const editor = this.editor;
     if (!template || !session || !editor || this.isLocked()) {
+      return false;
+    }
+    // No clinical findings and not confirmed: ask first instead of letting the server refuse it.
+    if (!allowZeroFindings && this.needsZeroFindingsConfirm()) {
+      this.requestZeroFindingsConfirm();
       return false;
     }
 
@@ -2698,7 +2724,9 @@ export default class ReportingDataService extends PubSubService {
 
       this.syncFromEditor();
       const revision = this.stale.beginRender();
-      const results = await this.api.render(session.sessionId, reportId, withGenerativeContainers(template), abort.signal);
+      const results = await this.api.render(session.sessionId, reportId, withGenerativeContainers(template), abort.signal, {
+        allowZeroFindings,
+      });
 
       if (superseded() || this.editor !== editor) {
         return this.discardRender(editor);

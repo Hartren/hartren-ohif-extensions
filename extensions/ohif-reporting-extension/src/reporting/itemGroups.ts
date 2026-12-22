@@ -397,3 +397,35 @@ export function itemNoun(type: string | undefined): string {
   const group = [...LETTER_GROUPS, ...DRAFT_GROUPS].find(candidate => candidate.type === (type ? viewType(type) : type));
   return group ? group.addLabel.replace(/^Add /, '') : 'item';
 }
+
+/**
+ * Item types Generate writes the letter from. Metadata-only items (StudyContext, ClinicalInfo,
+ * PriorReport, KeyImage, ReportInstruction, ...) are inputs and do not count as dictated findings.
+ */
+const CLINICAL_ITEM_TYPES: ReadonlySet<string> = new Set([
+  'finding',
+  'impression',
+  'recommendation',
+  'summary',
+  'measurement',
+  'default',
+]);
+
+function itemTypeName(item: any): string {
+  const type = item?.itemType;
+  if (!type) {
+    return 'Finding';
+  }
+  return typeof type === 'string' ? type : type.value || 'Finding';
+}
+
+/** True when Report data holds at least one non-empty clinical item. */
+export function hasClinicalFindings(items: readonly unknown[] | null | undefined): boolean {
+  return (Array.isArray(items) ? items : []).some((item: any) => {
+    if (!item || !CLINICAL_ITEM_TYPES.has(itemTypeName(item).trim().toLowerCase())) {
+      return false;
+    }
+    const text = String(item.itemText ?? item.text ?? '');
+    return text.replace(/<[^>]*>/g, '').trim().length > 0;
+  });
+}

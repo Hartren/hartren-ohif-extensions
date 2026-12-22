@@ -507,7 +507,10 @@ describe('ReportingDataService', () => {
 
     it('A7/A8: no AI fields or no items is still a normal render', async () => {
       const { service } = await ready({ api: makeApi({ getReport: jest.fn(async () => ({ reportID: 'r1', items: [] })), render: jest.fn(async () => []) }) });
-      await expect(service.updateReport()).resolves.toBe(true);
+      // No items: Generate asks first; once confirmed it renders from the template defaults.
+      await expect(service.updateReport()).resolves.toBe(false);
+      expect(service.isZeroFindingsConfirmPending()).toBe(true);
+      await expect(service.updateReport({ allowZeroFindings: true })).resolves.toBe(true);
       expect(service.hasRendered()).toBe(true);
     });
 

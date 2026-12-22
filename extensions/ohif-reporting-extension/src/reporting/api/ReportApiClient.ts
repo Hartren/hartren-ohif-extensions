@@ -324,13 +324,20 @@ export class ReportApiClient {
     session: string,
     reportId: string,
     template: ReportTemplate,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options: { allowZeroFindings?: boolean } = {}
   ): Promise<GenerateReportResult[]> {
     const response = await this.send(
       `/StructuredReport/Generate?${query({ session, structuredReportId: reportId })}`,
       {
         method: 'POST',
-        body: JSON.stringify({ reportItemsIds: [], template, analysisMode: 'Full' }),
+        // allowZeroFindings is sent only after the radiologist confirmed generating with no findings.
+        body: JSON.stringify({
+          reportItemsIds: [],
+          template,
+          analysisMode: 'Full',
+          ...(options.allowZeroFindings === true ? { allowZeroFindings: true } : {}),
+        }),
         signal,
       },
       this.renderTimeoutMs

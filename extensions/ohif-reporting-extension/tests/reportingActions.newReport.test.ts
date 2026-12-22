@@ -59,9 +59,9 @@ describe('the New report button', () => {
     expect(tag).toMatch(/onClick=\{onNewReport\}/);
   });
 
-  it('asks first only when the report has changes not saved yet', () => {
+  it('asks first when the report has data or changes not saved yet', () => {
     const handler = source.slice(source.indexOf('const onNewReport'), source.indexOf('const onPrelim'));
-    expect(handler).toMatch(/hasUnsavedLetter\?\.\(\)\)\s*\{\s*setDialog\('newReport'\)/);
+    expect(handler).toMatch(/openReportHasData\(reportingDataService\) \|\| reportingDataService\.hasUnsavedLetter\?\.\(\)\)\s*\{\s*setDialog\('newReport'\)/);
     expect(handler).toMatch(/void runNewReport\(\)/);
     expect(source).toMatch(/dialog === 'newReport' && \(\s*<ConfirmDialog/);
   });

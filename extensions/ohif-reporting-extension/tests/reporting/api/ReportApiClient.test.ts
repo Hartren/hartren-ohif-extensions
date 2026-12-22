@@ -132,6 +132,19 @@ describe('ReportApiClient', () => {
       expect(JSON.parse(String(calls[0].init.body))).toEqual({ reportItemsIds: [], template, analysisMode: 'Full' });
     });
 
+    it('sends allowZeroFindings: true only when generating with no findings was confirmed', async () => {
+      const { client, calls } = makeClient(() => json([]));
+      await client.render('s', 'r', template, undefined, { allowZeroFindings: true });
+      await client.render('s', 'r', template, undefined, { allowZeroFindings: false });
+      expect(JSON.parse(String(calls[0].init.body))).toEqual({
+        reportItemsIds: [],
+        template,
+        analysisMode: 'Full',
+        allowZeroFindings: true,
+      });
+      expect(JSON.parse(String(calls[1].init.body))).toEqual({ reportItemsIds: [], template, analysisMode: 'Full' });
+    });
+
     it('A9: a 401 is retried once with a fresh token, then succeeds', async () => {
       const { client, calls } = makeClient((_call, index) => (index === 0 ? json({}, 401) : json([])));
       await expect(client.render('s', 'r', template)).resolves.toEqual([]);

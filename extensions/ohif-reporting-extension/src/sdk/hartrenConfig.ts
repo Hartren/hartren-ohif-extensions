@@ -22,6 +22,16 @@ export interface HartrenReportingConfig {
   dicomSr?: { stowRsUrl?: string } | null;
   /** Show the section jump bar above Report data groups. Defaults to `false`. */
   showJumpBar?: boolean;
+  /**
+   * Suggestion chips under the greeting in the empty Assistant chat. None by default (the chip row is hidden).
+   * Can also be set at the top level of `window.config.hartren`.
+   */
+  suggestions?: readonly string[];
+  /**
+   * Show the report preview formatting toolbar. Hidden by default.
+   * Can also be set at the top level of `window.config.hartren`.
+   */
+  showFormattingToolbar?: boolean;
 }
 
 export interface HartrenLabelsConfig {
@@ -68,6 +78,10 @@ export interface HartrenExtensionConfig {
   layout?: HartrenLayoutConfig;
   /** Reporting panel behavior options (canonical replacement for top-level `window.config.reporting`). */
   reporting?: HartrenReportingConfig;
+  /** Suggestion chips under the empty Assistant chat greeting (same as `reporting.suggestions`). */
+  suggestions?: readonly string[];
+  /** Show the report preview formatting toolbar (same as `reporting.showFormattingToolbar`). */
+  showFormattingToolbar?: boolean;
   /** Optional UI label overrides. */
   labels?: HartrenLabelsConfig;
 }
@@ -89,6 +103,8 @@ export interface ResolvedHartrenExtensionConfig {
   readonly reporting: {
     readonly measurementSync: boolean;
     readonly showJumpBar: boolean | undefined;
+    readonly suggestions: readonly string[];
+    readonly showFormattingToolbar: boolean;
     readonly dicomSr: { stowRsUrl: string } | null;
   };
   readonly labels: {
@@ -99,7 +115,7 @@ export interface ResolvedHartrenExtensionConfig {
 }
 
 type WindowLike = {
-  location?: { search?: string };
+  location?: { search?: string; hash?: string };
   config?: {
     hartren?: Record<string, unknown> | null;
     reporting?: Record<string, unknown> | null;
@@ -146,6 +162,51 @@ function joinUrlPath(base: string, path: string): string {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** Configured suggestion chips: trimmed, non-empty strings, without repeats. Anything else gives no chips. */
+export function resolveSuggestions(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const text = entry.trim();
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+/** Upper bounds for address-supplied chips, so a long address cannot flood the chat. */
+export const MAX_FRAGMENT_SUGGESTIONS = 12;
+export const MAX_SUGGESTION_LENGTH = 200;
+
+/**
+ * Reads suggestions=<JSON array of strings> from the address fragment (for example
+ * #StudyInstanceUIDs=1.2.3&template=ct-chest&suggestions=%5B%22Phrase%22%5D). Returns the cleaned list
+ * (trimmed, non-empty, at most MAX_SUGGESTION_LENGTH characters, no repeats, capped), or undefined when
+ * the fragment has no suggestions value, the value is not valid JSON, or it is not an array, so the
+ * caller falls back to the configured suggestions. An explicit empty array returns [].
+ */
+export function readSuggestionsFragment(win: WindowLike | undefined = currentWindow()): readonly string[] | undefined {
+  let raw: string | null = null;
+  try {
+    const hash = win?.location?.hash ?? '';
+    raw = new URLSearchParams(hash.replace(/^#/, '')).get('suggestions');
+  } catch {
+    return undefined;
+  }
+  if (raw === null || !raw.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  return resolveSuggestions(parsed.filter(entry => typeof entry !== 'string' || entry.trim().length <= MAX_SUGGESTION_LENGTH)).slice(
+    0,
+    MAX_FRAGMENT_SUGGESTIONS
+  );
 }
 
 function hasPlaygroundQueryParam(win: WindowLike | undefined): boolean {
@@ -235,6 +296,13 @@ export function resolveHartrenConfig(
 
   const showJumpBar = typeof rawReporting.showJumpBar === 'boolean' ? rawReporting.showJumpBar : undefined;
 
+  // A suggestions=<JSON array> in the address fragment wins; otherwise nested reporting.suggestions,
+  // then the top-level hartren.suggestions alias. Omitted means none / hidden.
+  const suggestions =
+    readSuggestionsFragment(win) ?? resolveSuggestions(rawReporting.suggestions ?? raw.suggestions);
+  const toolbarVal = rawReporting.showFormattingToolbar ?? raw.showFormattingToolbar;
+  const showFormattingToolbar = toolbarVal === true;
+
   const srRaw = (rawReporting.dicomSr ?? legacyReporting.dicomSr) as Record<string, unknown> | null | undefined;
   const stowRsUrl = srRaw && typeof srRaw.stowRsUrl === 'string' && srRaw.stowRsUrl.trim() ? srRaw.stowRsUrl.trim() : '';
   const dicomSr = stowRsUrl ? { stowRsUrl } : null;
@@ -257,7 +325,7 @@ export function resolveHartrenConfig(
     templateBuilderUrl,
     reportingWebUrl,
     layout,
-    reporting: { measurementSync, showJumpBar, dicomSr },
+    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr },
     labels,
   };
 }

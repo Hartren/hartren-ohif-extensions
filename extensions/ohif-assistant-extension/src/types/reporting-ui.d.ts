@@ -89,6 +89,8 @@ declare module '@hartren/reporting-ui' {
     readonly locked?: boolean;
     readonly inputDisabled?: boolean;
     readonly onWelcomePick?: (text: string) => void;
+    /** Suggestion chips under the empty-chat greeting. None (the default) hides the chip row. */
+    readonly suggestions?: readonly string[];
     readonly draft: string;
     readonly onDraftChange: (text: string) => void;
     readonly onSend: (event: React.FormEvent<HTMLFormElement>) => void;
