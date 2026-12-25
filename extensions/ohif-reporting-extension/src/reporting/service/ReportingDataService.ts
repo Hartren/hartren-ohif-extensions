@@ -1,5 +1,19 @@
 import { PubSubService } from '@ohif/core';
 import { OrderStatus } from '../orders/OrderStatus';
+import { accessionOf, isActiveOrder } from '../orders/orderMatch';
+import type { OrderMatch } from '../orders/orderMatch';
+import { resolveHartrenConfig } from '../../sdk/hartrenConfig';
+import {
+  FHIR_PRIOR_SOURCE,
+  HL7_PRIOR_SOURCE,
+  classifySmartPriorsError,
+  filterAndDeduplicatePriors,
+  readStoredSmartPriorsContext,
+  resolveSmartPriorsContext,
+  studyPriorFilterOf,
+  type SmartPriorsContext,
+  type SmartPriorsContextProvider,
+} from '../autoLoadPriors';
 import { ReportApiClient } from '../api/ReportApiClient';
 import { ReportApiError, toFailure } from '../api/ReportApiError';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
@@ -229,6 +243,15 @@ export interface ReportingDataServiceDeps {
   autosaveDelayMs?: number;
   /** The confirmed HL7 orders' exam reason changed (null: none), for the Assistant's Study context. */
   onOrderExamReason?: (reason: string | null, reportId: string | null) => void;
+  /** Automatically load HL7 order priors and FHIR SMART priors on study/order open. Defaults to config (`true`). */
+  autoLoadPriors?: boolean;
+  /** Optional lookback window in years for FHIR SMART prior lookups. Defaults to config (server default when omitted). */
+  priorLookbackYears?: number;
+  /**
+   * Reads active SMART launch credentials for FHIR prior lookups; may be async and should return a fresh
+   * (refreshed) token. Defaults to the non-expired SMART launch in this viewer's own sessionStorage.
+   */
+  getSmartPriorsContext?: SmartPriorsContextProvider;
 }
 
 export type InitState = 'idle' | 'loading' | 'ready' | 'error';
@@ -333,6 +356,16 @@ export default class ReportingDataService extends PubSubService {
   private readonly orders: OrderStatus;
   private readonly getStudyMetadata?: () => StudyMetadata | null | undefined;
   private readonly getPreferredTemplateId?: () => string | null | undefined;
+  private readonly autoLoadPriorsOption?: boolean;
+  private readonly priorLookbackYearsOption?: number;
+  private readonly getSmartPriorsContext: SmartPriorsContextProvider;
+  private priorNotice: string | null = null;
+  /** Lookups that succeeded for the open report. A failed lookup is not recorded, so it is tried again. */
+  private readonly loadedOrderPriorKeys = new Set<string>();
+  private readonly loadedSmartPriorKeys = new Set<string>();
+  /** Lookups in flight, so concurrent triggers do not send the same request twice. */
+  private readonly pendingOrderPriorKeys = new Set<string>();
+  private readonly pendingSmartPriorKeys = new Set<string>();
   private readonly now: () => Date;
   private readonly createObjectUrl: (blob: Blob) => string;
   private readonly revokeObjectUrl: (url: string) => void;
@@ -475,6 +508,9 @@ export default class ReportingDataService extends PubSubService {
     this.api = deps.api;
     this.getStudyMetadata = deps.getStudyMetadata;
     this.getPreferredTemplateId = deps.getPreferredTemplateId;
+    this.autoLoadPriorsOption = deps.autoLoadPriors;
+    this.priorLookbackYearsOption = deps.priorLookbackYears;
+    this.getSmartPriorsContext = deps.getSmartPriorsContext ?? (() => readStoredSmartPriorsContext());
     this.now = deps.now ?? (() => new Date());
     this.createObjectUrl = deps.createObjectUrl ?? (blob => URL.createObjectURL(blob));
     this.revokeObjectUrl = deps.revokeObjectUrl ?? (url => URL.revokeObjectURL(url));
@@ -500,6 +536,7 @@ export default class ReportingDataService extends PubSubService {
     this.unsubscribeOrders = this.orders.subscribe(state => {
       if (state.kind === 'ready' && !state.confirming) {
         void this.refreshOrderHeader(state.reportId);
+        void this.autoLoadOrderPriorsForState(state.reportId, state.match);
       }
     });
   }
@@ -584,6 +621,11 @@ export default class ReportingDataService extends PubSubService {
     this.session = session ? { ...session } : null;
     this.reportId = session?.reportId ?? null;
     this.orders.reset();
+    this.loadedOrderPriorKeys.clear();
+    this.loadedSmartPriorKeys.clear();
+    this.pendingOrderPriorKeys.clear();
+    this.pendingSmartPriorKeys.clear();
+    this.setPriorNotice(null);
     this.items = [];
     this.reportStudy = null;
     this.templates = [];
@@ -753,6 +795,9 @@ export default class ReportingDataService extends PubSubService {
           this.syncEditorLock();
         }
         this.emitLetter();
+        if (this.isAutoLoadPriorsEnabled() && !this.isLocked()) {
+          void this.autoLoadSmartPriorsFromContext(epoch);
+        }
       } catch (error) {
         if (epoch !== this.epoch) {
           return;
@@ -2364,6 +2409,184 @@ export default class ReportingDataService extends PubSubService {
       ...(kind === 'dcm' ? { source: DICOM_SR_SOURCE } : {}),
     });
     return { item, truncated };
+  }
+
+  /** Non-blocking notice about automatic prior report loading (for example EHR auth failure), or null. */
+  getPriorNotice(): string | null {
+    return this.priorNotice;
+  }
+
+  private setPriorNotice(message: string | null): void {
+    if (this.priorNotice === message) {
+      return;
+    }
+    this.priorNotice = message;
+    this.broadcast(ReportingDataService.EVENTS.PRIOR_NOTICE_CHANGED, { notice: message });
+  }
+
+  private isAutoLoadPriorsEnabled(): boolean {
+    if (typeof this.autoLoadPriorsOption === 'boolean') {
+      return this.autoLoadPriorsOption;
+    }
+    return resolveHartrenConfig().reporting.autoLoadPriors;
+  }
+
+  private getPriorLookbackYears(): number | undefined {
+    if (typeof this.priorLookbackYearsOption === 'number' && this.priorLookbackYearsOption > 0) {
+      return this.priorLookbackYearsOption;
+    }
+    return resolveHartrenConfig().reporting.priorLookbackYears;
+  }
+
+  private async autoLoadOrderPriorsForState(reportId: string, match: OrderMatch): Promise<void> {
+    if (
+      !this.isAutoLoadPriorsEnabled() ||
+      match.status !== 'matched' ||
+      typeof this.api.getOrderPriors !== 'function'
+    ) {
+      return;
+    }
+    const epoch = this.epoch;
+    if (this.initPromise) {
+      await this.initPromise.catch(() => undefined);
+    }
+    if (epoch !== this.epoch || !this.session || this.reportId !== reportId || this.isLocked()) {
+      return;
+    }
+    const confirmed = match.orders.filter(order => order.confirmed);
+    const active = match.orders.filter(order => isActiveOrder(order));
+    const selected = confirmed.length > 0 ? confirmed : active;
+    for (const order of selected) {
+      const cacheKey = `${reportId}:${order.orderKey}`;
+      if (this.loadedOrderPriorKeys.has(cacheKey) || this.pendingOrderPriorKeys.has(cacheKey)) {
+        continue;
+      }
+      this.pendingOrderPriorKeys.add(cacheKey);
+      let result;
+      try {
+        result = await this.api.getOrderPriors(order.orderKey);
+      } catch {
+        // HL7 priors are best-effort: disabled, forbidden, missing, or unavailable fails silently.
+        // Not recorded as loaded, so a later order check tries again.
+        continue;
+      } finally {
+        if (epoch === this.epoch) {
+          this.pendingOrderPriorKeys.delete(cacheKey);
+        }
+      }
+      if (epoch !== this.epoch || !this.session || this.reportId !== reportId || this.isLocked()) {
+        return;
+      }
+      this.loadedOrderPriorKeys.add(cacheKey);
+      if (result.status === 'disabled' || result.priors.length === 0) {
+        continue;
+      }
+      const unique = filterAndDeduplicatePriors(result.priors, this.items);
+      for (const prior of unique) {
+        if (epoch !== this.epoch || !this.session || this.reportId !== reportId || this.isLocked()) {
+          return;
+        }
+        try {
+          await this.createItem({
+            itemType: 'PriorReport',
+            itemText: prior.text,
+            source: HL7_PRIOR_SOURCE,
+          });
+        } catch {
+          // Never stall reporting if an individual prior write fails.
+        }
+      }
+    }
+  }
+
+  /** Reads the SMART context (host provider or session storage fallback) and loads FHIR priors when one is active. */
+  private async autoLoadSmartPriorsFromContext(epoch: number): Promise<void> {
+    const smartContext = await resolveSmartPriorsContext(this.getSmartPriorsContext);
+    if (!smartContext || epoch !== this.epoch) {
+      return;
+    }
+    await this.loadSmartPriors(smartContext);
+  }
+
+  /**
+   * Automatically loads FHIR radiology prior reports for an active SMART on FHIR launch into
+   * Report data as standard PriorReport items. Errors (401/403/502) set a non-blocking notice
+   * and never throw.
+   */
+  async loadSmartPriors(context: SmartPriorsContext): Promise<void> {
+    if (
+      !this.isAutoLoadPriorsEnabled() ||
+      typeof this.api.fetchSmartPriors !== 'function' ||
+      !context.accessToken?.trim() ||
+      !context.patientId?.trim()
+    ) {
+      return;
+    }
+    const epoch = this.epoch;
+    if (this.initPromise) {
+      await this.initPromise.catch(() => undefined);
+    }
+    const reportId = this.reportId;
+    if (epoch !== this.epoch || !this.session || !reportId || this.isLocked()) {
+      return;
+    }
+    const cacheKey = `${reportId}:${context.hubId ?? ''}:${context.patientId.trim()}`;
+    if (this.loadedSmartPriorKeys.has(cacheKey) || this.pendingSmartPriorKeys.has(cacheKey)) {
+      return;
+    }
+    this.pendingSmartPriorKeys.add(cacheKey);
+
+    const study = this.getStudyMetadata?.();
+    const studyFilter = studyPriorFilterOf(study?.instance);
+    const excludeAccession = context.excludeAccession ?? accessionOf(study?.instance);
+    const modality = context.modality ?? studyFilter.modality;
+    const bodyPart = context.bodyPart ?? studyFilter.bodyPart;
+    const lookbackYears = context.lookbackYears ?? this.getPriorLookbackYears();
+
+    let result;
+    try {
+      result = await this.api.fetchSmartPriors({
+        ...(context.hubId ? { hubId: context.hubId } : {}),
+        accessToken: context.accessToken.trim(),
+        patientId: context.patientId.trim(),
+        ...(modality ? { modality } : {}),
+        ...(bodyPart ? { bodyPart } : {}),
+        ...(lookbackYears ? { lookbackYears } : {}),
+        ...(excludeAccession ? { excludeAccession } : {}),
+      });
+    } catch (error) {
+      if (epoch !== this.epoch || this.reportId !== reportId) {
+        return;
+      }
+      // Not recorded as loaded, so the lookup can be tried again.
+      this.setPriorNotice(classifySmartPriorsError(error).message);
+      return;
+    } finally {
+      if (epoch === this.epoch) {
+        this.pendingSmartPriorKeys.delete(cacheKey);
+      }
+    }
+
+    if (epoch !== this.epoch || !this.session || this.reportId !== reportId || this.isLocked()) {
+      return;
+    }
+    this.loadedSmartPriorKeys.add(cacheKey);
+    this.setPriorNotice(null);
+    const unique = filterAndDeduplicatePriors(result.priors, this.items);
+    for (const prior of unique) {
+      if (epoch !== this.epoch || !this.session || this.reportId !== reportId || this.isLocked()) {
+        return;
+      }
+      try {
+        await this.createItem({
+          itemType: 'PriorReport',
+          itemText: prior.text,
+          source: FHIR_PRIOR_SOURCE,
+        });
+      } catch {
+        // Never stall reporting if an individual prior write fails.
+      }
+    }
   }
 
   /** Accepts an unverified DICOM SR candidate item, promoting its source to User. Never auto-signs. */

@@ -30,6 +30,9 @@ window.config = {
 
   // reporting: {
   //   measurementSync: true, // the default: keeps Report data's measurements in step with the viewer's tracked measurements (false turns it off; findings then cannot link to measurements)
+  //   autoLoadPriors: true, // the default: loads prior reports into Report data's Prior reports on study or order open (HL7 order priors, and FHIR priors for an active SMART on FHIR launch); false turns it off
+  //   priorLookbackYears: 3, // how many years back the FHIR prior lookup searches; leave it out for the server default
+  //   getSmartPriorsContext: async () => host.getSmartLaunch(), // returns { hubId, patientId, accessToken } for the active SMART launch, or null; set it when the viewer runs in another window, iframe or origin than the SMART launch page
   // },
 
   // A viewer with its own sign-in passes each user's short-lived

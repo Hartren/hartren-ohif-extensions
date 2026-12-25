@@ -86,6 +86,19 @@ export interface AssistantTurnEnd {
 
 /** Fixed chat line for a failed assistant turn (ErrorCode or a thrown engage error). */
 export const ASSISTANT_TURN_FAILED = 'The assistant could not complete that turn.';
+/** Shown when the AI service's safety filter blocked the request (error code ContentFiltered). */
+export const ASSISTANT_CONTENT_FILTERED =
+    "The AI service's safety filter blocked this request. Try rephrasing.";
+/** The assistant client's error code for a request blocked by the AI service's safety filter. */
+export const CONTENT_FILTERED_ERROR_CODE = 'ContentFiltered';
+
+/**
+ * The chat line for a failed turn: the safety-filter message when the turn failed with
+ * ContentFiltered, otherwise the generic failure line.
+ */
+export function failedTurnMessage(errorCode: unknown): string {
+    return errorCode === CONTENT_FILTERED_ERROR_CODE ? ASSISTANT_CONTENT_FILTERED : ASSISTANT_TURN_FAILED;
+}
 /** Same text assistant-js uses for a thrown tool or engage error. */
 export const EXECUTION_ERROR_MESSAGE =
     'An error occurred while executing the function. Please try again or contact support if the issue continues.';
@@ -151,6 +164,13 @@ export default class OHIFAssistantService {
     /** The agent may still point at a session let go for another study (see forgetSessionOfOtherStudy). */
     private _agentOnOtherStudy = false;
     private _lastDictationNotice: { code: string; at: number } | null = null;
+    /**
+     * The microphone was started by the host page on load, not by the user. While true, a dictation
+     * failure of that automatic start shows no toast; the user's own mic click clears it.
+     */
+    private _micStartedAutomatically = false;
+    /** The user used the mic button (start or stop) in this viewer document. */
+    private _userUsedMic = false;
     /**
      * Ownership captured when listening starts: study, session, and a period id.
      * A study or session change retires it, then, if the mic is on, a new period is
@@ -458,7 +478,7 @@ export default class OHIFAssistantService {
 
     /** The raw end of a turn for the chat panel's session, with whose turn it answers. */
     private _publishTurnEnded(
-        payload: { result?: string; toolCalls?: number; failed?: boolean } | undefined,
+        payload: { result?: string; toolCalls?: number; failed?: boolean; errorCode?: string } | undefined,
         owner: { study: string; sessionId: string | null } | null,
         hadExecutionError: boolean,
         answered: ReadonlyArray<{ study: string; sessionId: string | null }> = [],
@@ -475,6 +495,7 @@ export default class OHIFAssistantService {
                 result: typeof payload?.result === 'string' ? payload.result : '',
                 toolCalls: payload?.toolCalls ?? 0,
                 failed: !!payload?.failed,
+                ...(payload?.failed && typeof payload?.errorCode === 'string' ? { errorCode: payload.errorCode } : {}),
                 hadExecutionError,
                 forOpenChat,
                 ...(forOpenChat ? {} : { endsOpenChatTurn: this._endsOpenChatTurn(answered) }),
@@ -522,14 +543,14 @@ export default class OHIFAssistantService {
 
     /** The chat reply for one finished turn: its text, the tool-only fallback, or the failure line. */
     private _publishTurnResult(
-        payload: { result?: string; toolCalls?: number; failed?: boolean } | undefined,
+        payload: { result?: string; toolCalls?: number; failed?: boolean; errorCode?: string } | undefined,
         owner: TurnOwner | null,
         hadExecutionError: boolean,
         answered: ReadonlyArray<TurnOwner> = [],
     ): void {
         this._publishTurnEnded(payload, owner, hadExecutionError, answered);
         if (payload?.failed) {
-            this._publishReply(ASSISTANT_TURN_FAILED, owner);
+            this._publishReply(failedTurnMessage(payload.errorCode), owner);
             return;
         }
         const text = (payload?.result ?? '').trim();
@@ -790,6 +811,10 @@ export default class OHIFAssistantService {
             });
 
             agent.onStateChange((state: any) => {
+                // Once an automatic start is listening, later dictation failures are shown as usual.
+                if (this._micStartedAutomatically && state?.isListening === true) {
+                    this._micStartedAutomatically = false;
+                }
                 this._assistantStateService?.setAssistantState(state);
             });
 
@@ -855,8 +880,14 @@ export default class OHIFAssistantService {
         // Dictation stopped for good (not a retry). If the speech client still reports listening,
         // end that dead session, so the Assistant shows idle and the next click starts listening
         // again instead of stopping. A client that already ended it is not stopped twice.
+        // Read before stopping: stopping clears the automatic-start flag.
+        const automaticStart = this._micStartedAutomatically;
         if (error?.final !== false && this._recognitionIsActive() === true) {
             this.stopListening(true);
+        }
+        // An automatic start on load that fails is not something the user asked for: stay quiet.
+        if (automaticStart) {
+            return;
         }
         const now = Date.now();
         if (this._lastDictationNotice && this._lastDictationNotice.code === code && now - this._lastDictationNotice.at < 10000) {
@@ -1275,6 +1306,31 @@ export default class OHIFAssistantService {
         return this._servicesManager?.services?.reportingStateService?.getState?.()?.status === 'signed';
     }
 
+    /**
+     * The user asked for the microphone (the mic button): later dictation failures are shown again.
+     */
+    public noteUserMicRequest(): void {
+        this._userUsedMic = true;
+        this._micStartedAutomatically = false;
+    }
+
+    /**
+     * Starts the microphone because the host page asked on load, not because the user clicked it.
+     * A dictation failure of this start shows no toast; the mic state still shows it is unavailable.
+     *
+     * The host request can arrive after the user already used the mic. Then the mic session is the
+     * user's own, so it is not marked automatic: when the user used the mic button, when recognition
+     * is already active (or its state is unknown), or while a start still waits for its session.
+     */
+    public startListeningAutomatically(): void {
+        const userSession =
+            this._userUsedMic || this._recognitionIsActive() !== false || this.isListeningPending();
+        if (!userSession) {
+            this._micStartedAutomatically = true;
+        }
+        this.startListening();
+    }
+
     public startListening(): void {
         if (this.isReportLocked()) {
             return;
@@ -1379,6 +1435,8 @@ export default class OHIFAssistantService {
     }
 
     public stopListening(forceStop = false): void {
+        // A stopped start is no longer pending, so a later failure is not that automatic start's.
+        this._micStartedAutomatically = false;
         this._cancelSessionListen();
         this._assistantAgent?.stopListening(forceStop);
     }

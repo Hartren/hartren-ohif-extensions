@@ -1,3 +1,5 @@
+import type { SmartPriorsContextProvider } from '../reporting/autoLoadPriors';
+
 export const PLAYGROUND_PARAM = 'playground';
 export const PLAYGROUND_SIGN_DISABLED_MESSAGE = 'Sign is disabled in the Playground';
 export const SIGN_DISABLED_MESSAGE = 'Signing is disabled in this viewer';
@@ -20,6 +22,21 @@ export interface HartrenReportingConfig {
   measurementSync?: boolean;
   /** Optional DICOM SR write-back settings. */
   dicomSr?: { stowRsUrl?: string } | null;
+  /** Automatically load HL7 order priors and FHIR SMART priors into Report data on study open. Defaults to `true`. */
+  autoLoadPriors?: boolean;
+  /** Optional lookback window in years for FHIR SMART prior report lookups (server default when omitted). */
+  priorLookbackYears?: number;
+  /**
+   * Supplies the SMART on FHIR launch credentials (`{ hubId, patientId, accessToken }`) for automatic FHIR prior
+   * loading. Called each time a report opens and may be async, so a host can refresh the token before returning it.
+   * Return null when no SMART launch is active.
+   *
+   * Set this when the viewer runs in another window, iframe, or origin than the page that completed the SMART
+   * launch (for example a cross-origin embed): `sessionStorage` is per browsing context, so the viewer cannot see
+   * a launch stored elsewhere. Without it, the viewer only reads a SMART launch stored in its own `sessionStorage`,
+   * and ignores it once the stored token has expired.
+   */
+  getSmartPriorsContext?: SmartPriorsContextProvider;
   /** Show the section jump bar above Report data groups. Defaults to `false`. */
   showJumpBar?: boolean;
   /**
@@ -106,6 +123,9 @@ export interface ResolvedHartrenExtensionConfig {
     readonly suggestions: readonly string[];
     readonly showFormattingToolbar: boolean;
     readonly dicomSr: { stowRsUrl: string } | null;
+    readonly autoLoadPriors: boolean;
+    readonly priorLookbackYears: number | undefined;
+    readonly getSmartPriorsContext: SmartPriorsContextProvider | undefined;
   };
   readonly labels: {
     readonly signDisabledReason: string | undefined;
@@ -306,6 +326,13 @@ export function resolveHartrenConfig(
   const srRaw = (rawReporting.dicomSr ?? legacyReporting.dicomSr) as Record<string, unknown> | null | undefined;
   const stowRsUrl = srRaw && typeof srRaw.stowRsUrl === 'string' && srRaw.stowRsUrl.trim() ? srRaw.stowRsUrl.trim() : '';
   const dicomSr = stowRsUrl ? { stowRsUrl } : null;
+  const autoLoadPriors = rawReporting.autoLoadPriors !== false;
+  const lookbackRaw = rawReporting.priorLookbackYears;
+  const priorLookbackYears =
+    typeof lookbackRaw === 'number' && Number.isInteger(lookbackRaw) && lookbackRaw > 0 ? lookbackRaw : undefined;
+  const smartContextRaw = rawReporting.getSmartPriorsContext ?? legacyReporting.getSmartPriorsContext;
+  const getSmartPriorsContext =
+    typeof smartContextRaw === 'function' ? (smartContextRaw as SmartPriorsContextProvider) : undefined;
 
   const rawLabels = raw.labels && typeof raw.labels === 'object' ? (raw.labels as Record<string, unknown>) : {};
   const labels = {
@@ -325,7 +352,7 @@ export function resolveHartrenConfig(
     templateBuilderUrl,
     reportingWebUrl,
     layout,
-    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr },
+    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext },
     labels,
   };
 }

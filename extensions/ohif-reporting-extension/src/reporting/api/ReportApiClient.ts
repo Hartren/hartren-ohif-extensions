@@ -8,6 +8,8 @@ import { parseOrderMatch } from '../orders/orderMatch';
 import type { OrderKey, OrderMatch } from '../orders/orderMatch';
 import { parseOrderQuery, parseOrderSettings } from '../orders/orderQuery';
 import type { OrderQueryResult, OrderSettings } from '../orders/orderQuery';
+import { parseOrderPriors, parseSmartPriors } from '../autoLoadPriors';
+import type { OrderPriorsResult, SmartPriorsRequest, SmartPriorsResult } from '../autoLoadPriors';
 import { ReportApiError } from './ReportApiError';
 import type { DicomSrExportResponse, DicomSrMetadataPayload, DicomSrStowRsResponse } from '../dicomSrDisplaySet';
 import { isSavedTemplateResponse, savedTemplateOwner, templateRequestId } from '../template/templateOwner';
@@ -396,6 +398,44 @@ export class ReportApiClient {
     const result = parseOrderQuery(await this.readJson(response));
     if (!result) {
       throw this.unexpected('The orders list has an unexpected format.');
+    }
+    return result;
+  }
+
+  /** Prior reports associated with an HL7 order (`GET /api/orders/{orderKey}/priors`). Never cached. */
+  async getOrderPriors(orderKey: OrderKey, signal?: AbortSignal): Promise<OrderPriorsResult> {
+    const response = await this.send(`/orders/${encodeURIComponent(orderKey)}/priors`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal,
+    });
+    const result = parseOrderPriors(await this.readJson(response));
+    if (!result) {
+      throw this.unexpected('The order priors have an unexpected format.');
+    }
+    return result;
+  }
+
+  /** Prior radiology reports fetched from the EHR FHIR server on a SMART launch (`POST /api/Fhircast/Smart/Priors`). Never cached. */
+  async fetchSmartPriors(request: SmartPriorsRequest, signal?: AbortSignal): Promise<SmartPriorsResult> {
+    const payload: Record<string, unknown> = {
+      accessToken: request.accessToken,
+      patientId: request.patientId,
+      ...(request.hubId ? { hubId: request.hubId } : {}),
+      ...(request.modality ? { modality: request.modality } : {}),
+      ...(request.bodyPart ? { bodyPart: request.bodyPart } : {}),
+      ...(typeof request.lookbackYears === 'number' && request.lookbackYears > 0 ? { lookbackYears: request.lookbackYears } : {}),
+      ...(request.excludeAccession ? { excludeAccession: request.excludeAccession } : {}),
+    };
+    const response = await this.send('/Fhircast/Smart/Priors', {
+      method: 'POST',
+      cache: 'no-store',
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const result = parseSmartPriors(await this.readJson(response));
+    if (!result) {
+      throw this.unexpected('The FHIR prior reports have an unexpected format.');
     }
     return result;
   }

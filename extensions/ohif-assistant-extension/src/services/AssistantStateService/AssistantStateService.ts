@@ -5,6 +5,8 @@ export interface AssistantTurnEnded {
     result: string;
     toolCalls: number;
     failed: boolean;
+    /** The assistant client's error code of a failed turn (for example ContentFiltered), when it gave one. */
+    errorCode?: string;
     /** A tool or engage error was reported during the turn. */
     hadExecutionError: boolean;
     /** False when the turn belongs to another study or session than the one on screen. */

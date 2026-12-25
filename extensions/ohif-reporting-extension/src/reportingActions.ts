@@ -86,6 +86,29 @@ export function viewerCanStartSession(win?: any): boolean {
   }
 }
 
+/** The viewer status, or null when the viewer does not publish one (or reading it fails). */
+function viewerAuthStatus(): string | null {
+  try {
+    return getViewerAuth()?.getStatus() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why Generate cannot run while the viewer has no usable session, and what to do next. */
+export function generateBlockedMessage(status: string | null = viewerAuthStatus()): string {
+  switch (status) {
+    case 'select-tenant':
+      return 'The report was not generated. Choose a tenant in the Reporting panel first.';
+    case 'terms-required':
+      return 'The report was not generated. Accept the current Terms of Use first, then try again.';
+    case 'no-access':
+      return 'The report was not generated. Your account has no access to Reporting on this viewer.';
+    default:
+      return 'The report was not generated because your reporting session ended. Sign in again, or reopen the study from the site that opened this viewer.';
+  }
+}
+
 /**
  * Opens Reporting docked, turns the assistant on (dictation needs it) and makes sure a session
  * exists. Returns false when Reporting is not available (no user token), or when the viewer is
@@ -199,6 +222,13 @@ export async function updateReport(servicesManager, options: { allowZeroFindings
   }
   if (reportingDataService.isLocked()) {
     notifyReporting(servicesManager, 'warning', 'This report is signed and cannot be changed.');
+    return;
+  }
+  if (!viewerCanStartSession()) {
+    // Opening the panel passively stays silent (the panel shows its sign-in prompt), but an explicit
+    // Generate must say why nothing happened.
+    reportingStateService.open();
+    notifyReporting(servicesManager, 'warning', generateBlockedMessage());
     return;
   }
   if (!(await openReporting(servicesManager))) {

@@ -3,6 +3,8 @@ import ReportingDataService from './service/ReportingDataService';
 import { getActiveStudyMetadata } from './studyMetadata';
 import { templateHintFor } from './template/templateHint';
 import { resolveHartrenReportApiUrl } from '../utils/hartrenApiUrl';
+import { resolveHartrenConfig } from '../sdk/hartrenConfig';
+import { resolveSmartPriorsContext } from './autoLoadPriors';
 
 /** The signed-in user's token from `ohifAssistantService`, or null when signed out. */
 export function accessTokenFor(servicesManager: any): () => Promise<string | null> {
@@ -42,6 +44,9 @@ export const reportingDataServiceRegistration = {
       },
       // The confirmed order's exam reason becomes the Assistant's Study context indication. Best effort.
       onOrderExamReason: (reason, reportId) => servicesManager.services.ohifAssistantService?.setOrderIndication?.(reason, reportId),
+      // FHIR prior auto-load: the host's reporting.getSmartPriorsContext (fresh or refreshed token, also for
+      // cross-origin embeds), otherwise a non-expired SMART launch in this viewer's own sessionStorage.
+      getSmartPriorsContext: () => resolveSmartPriorsContext(resolveHartrenConfig().reporting.getSmartPriorsContext),
     });
   },
 };
