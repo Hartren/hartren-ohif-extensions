@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to `@hartren/ohif-reporting-extension` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). This extension shares its version number with `@hartren/ohif-assistant-extension` and `@hartren/ohif-reporting-mode`; the repository [changelog](https://github.com/Hartren/hartren-ohif-extensions/blob/main/CHANGELOG.md) lists every change across the three packages.
+
+## Unreleased
+
+### Added
+
+- **Confirmation before Generate with no findings.** Clicking Generate when Report data holds no dictated clinical findings asks for confirmation first ("No findings dictated"). Cancel, Escape, or a backdrop click leaves the report unchanged; confirming generates the report with the template defaults, which are labeled as template defaults.
+- **Report merge fields.** Template placeholders are filled from the report's merge context (study, order and report fields), the merge context is fetched with the report, and stale merge context is dropped after a report switch. Report fields stay live after Prelim.
+- **DICOM SR import.** Dropping a TID 1500 measurement report or a TID 2000 text report DICOM SR (.dcm) in Report data adds its measurements as findings, or its text as a prior report. TID 1500 and TID 2000 structured reports already in the study are detected and offered the same way.
+- **DICOM SR export.** A report can be downloaded as a DICOM SR (.dcm).
+- **Finding-measurement links in the draft and exports.** Measurement links on findings are kept in the generated draft, a link whose measurement value was edited is flagged, and the links are carried into the exports.
+- **HTML prior reports.** Prior report uploads accept HTML files (.html, .htm), with HTML-specific messages when a file cannot be read.
+- **OHIF viewer adapter for the Reporting SDK.** `OhifViewerAdapter` gives the SDK the open study (identifiers only), the current image, the study's measurements, focus on a measurement and a capture of the active viewport, and reads the launch context from the viewer address (`StudyInstanceUIDs`, `accession`, `template`).
+- Published to the npm registry as a prebuilt UMD bundle (`dist/umd/ohif-reporting-extension/index.umd.js`), with the extension styles bundled into it.
+
+### Changed
+
+- The report preview formatting toolbar is hidden unless the host sets `hartren.reporting.showFormattingToolbar: true` (or top-level `hartren.showFormattingToolbar: true`).
+- Viewer configuration is read from `window.config.hartren`, with backward-compatible fallbacks for the legacy top-level keys.
+- `hartren.sessionStartMode` and `hartren.allowSign` configure when a report session starts and whether Sign is offered.
+- OHIF 3.14 is supported alongside OHIF 3.13, and the extension accepts React 18 and React 19 (`react`/`react-dom` peer range `>=18.3.1 <20`).
+- The study context is sent to the report with `POST /api/StructuredReport/StudyContext`. Nothing is sent while a session has no report.
+- Uses newer `@hartren/reporting-ui` releases.
+
+### Fixed
+
+- Starting dictation with the mic button before the Reporting panel was opened now opens or resumes the session of the study on screen first, so the dictated turns attach to a session.
+- The Reporting panel no longer shows "Order status is unavailable." with a Try again button when the signed-in token is not allowed to use orders (HTTP 403).
+- Generated report measurement links match the right measurement more reliably, including values with decimals, and a mismatch between a link and its measurement is detected correctly.
+- A measurement link on a finding now shows the live measurement, so editing the measurement in the viewer updates the link's label, and no longer shows the saved amount when the live measurement's value was cleared.
+
+## 0.2.0 - 2026-12-08
+
+### Added
+
+- **CSV and JSON export.** Reporting's Download menu offers CSV and JSON next to PDF, HTML, Print and Copy. Both files are built in the browser from the report. The CSV opens cleanly in Excel (UTF-8 with a byte-order mark) and guards against spreadsheet formula injection.
+- **Findings linked to measurements.** Each finding in Report data shows its measurement links as chips. Jump to the measurement in the viewer, accept or reject a suggested link, remove a link, or link a finding by hand with the **Link…** picker. A chip says when the measurement has changed since it was linked. Sign never accepts open suggestions, and the Sign dialog tells you how many are still open.
+- **Fields remember their sources.** Generate records which report items each field was written from. This stays in the editor: HTML, PDF, print and copy leave it out, and deleting an item removes it at once.
+- **HL7 orders** (when your Hartren account receives orders): an order status card at the top of the Reporting panel shows the matched order, or lets you choose when one accession has several orders. Launch by accession opens the study the order points to, and the confirmed order's exam reason is used as the study's indication.
+- **Study information as report items.** The patient's age, sex, birth date and weight, the reason for the study and history, and the technique are filled in Report data from the study's DICOM header and the confirmed HL7 order.
+
+### Changed
+
+- **Measurement sync is on by default.** `reporting.measurementSync` is now on unless you set it to `false`. To keep the old behaviour, set `reporting: { measurementSync: false }` in your viewer config.
+- The **Link…** measurement picker follows the Reporting panel's dark theme.
+- Works with any OHIF 3.x from 3.13 up to, but not including, 4.0.
+
+### Fixed
+
+- Opening a study for the first time on a desktop-size window no longer creates two report sessions and two empty draft reports.
+- Starting a new report from Reporting now switches the Assistant chat to the new report, instead of keeping the previous report's messages.
+
+## 0.1.0 - 2026-12-01
+
+### Added
+
+- Initial release: the Reporting panel for OHIF 3.13, with Report data, Report preview, Generate and Update from a template, Prelim, Sign and export.
