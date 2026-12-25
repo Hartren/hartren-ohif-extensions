@@ -163,3 +163,15 @@ export default {
     servicesManager?.services?.reportingDataService?.destroy?.();
   },
 };
+
+export { CandidateViewportBridge, OhifViewerAdapter } from './sdk';
+export type {
+  CandidateViewportAdapter,
+  CandidateViewportTarget,
+  ExternalAiGeometry,
+  OhifServicesManager,
+  OhifViewerAdapterOptions,
+  RefinementHook,
+  RefinementRequest,
+  RefinementResult,
+} from './sdk';

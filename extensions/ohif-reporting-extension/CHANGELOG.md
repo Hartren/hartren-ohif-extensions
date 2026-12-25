@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 ### Added
+- **External image-AI viewer bridge and SEG overlay support.** `OhifViewerAdapter` now advertises the `showOverlay` capability (`refinement` stays `false` until interactive refinement runs) and implements `showOverlay` (highlighting loaded DICOM SEG segmentations via `segmentationService` by series, SOP instance, segment number, or tracking identifier, with graceful no-op handling for bounding-box and slice-range overlays), `clearOverlay`, and `registerRefinementHook`. Added `CandidateViewportBridge` to connect candidate jump and overlay actions to `ViewerAdapter`.
+- **Automatic prior reports.** Prior reports from the matching HL7 order, and FHIR priors for an active SMART on FHIR launch, load into Report data's Prior reports when a study or order opens. `reporting.autoLoadPriors` turns this off. `reporting.priorLookbackYears` sets how far back the FHIR lookup searches, and `reporting.getSmartPriorsContext` lets the host supply the SMART launch credentials.
 
 - **Confirmation before Generate with no findings.** Clicking Generate when Report data holds no dictated clinical findings asks for confirmation first ("No findings dictated"). Cancel, Escape, or a backdrop click leaves the report unchanged; confirming generates the report with the template defaults, which are labeled as template defaults.
 - **Report merge fields.** Template placeholders are filled from the report's merge context (study, order and report fields), the merge context is fetched with the report, and stale merge context is dropped after a report switch. Report fields stay live after Prelim.
@@ -27,11 +29,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Uses newer `@hartren/reporting-ui` releases.
 
 ### Fixed
+- **External image-AI SEG overlay.** When two SEG overlay requests overlap while the segmentation representation is loading, the older request no longer removes a representation that the newer overlay on the same segmentation is using, and `clearOverlay` still removes it afterwards. When an overlay reveals a segment that was hidden on a representation that was already on the viewport, `clearOverlay` hides that segment again.
+- **Generate with no usable session.** Generate tells the user why nothing happened when there is no usable report session.
 
 - Starting dictation with the mic button before the Reporting panel was opened now opens or resumes the session of the study on screen first, so the dictated turns attach to a session.
 - The Reporting panel no longer shows "Order status is unavailable." with a Try again button when the signed-in token is not allowed to use orders (HTTP 403).
 - Generated report measurement links match the right measurement more reliably, including values with decimals, and a mismatch between a link and its measurement is detected correctly.
 - A measurement link on a finding now shows the live measurement, so editing the measurement in the viewer updates the link's label, and no longer shows the saved amount when the live measurement's value was cleared.
+
+## 0.3.0-dev.1 - 2026-12-25
+
+Prerelease for dev testing, published under the `dev` npm tag.
+
+### Changed
+
+- Uses `@hartren/reporting` 0.3.0-dev.1 and `@hartren/reporting-ui` 0.4.0-dev.1.
+- Includes the changes listed under Unreleased above, among them the external image-AI viewer bridge and SEG overlay support.
 
 ## 0.2.0 - 2026-12-08
 

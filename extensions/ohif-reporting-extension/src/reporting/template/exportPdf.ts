@@ -963,6 +963,102 @@ export function createHiddenLayoutFrame(
   };
 }
 
+
+function normalizeLabelKey(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().replace(/:+\s*$/, '').toLowerCase();
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripLeadingPrefixFromSubtree(root: Element, label: string): void {
+  const key = normalizeLabelKey(label);
+  if (!key) return;
+  const prefixRe = new RegExp(`^(\\s*)${escapeRegExp(key)}\\s*:\\s*`, 'i');
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+  let firstText: Text | null = null;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (node.data.trim()) {
+      firstText = node;
+      break;
+    }
+  }
+  if (!firstText) return;
+  if (prefixRe.test(firstText.data)) {
+    firstText.data = firstText.data.replace(prefixRe, '$1');
+    const parent = firstText.parentElement;
+    if (parent && parent !== root && /^(STRONG|B|LABEL|SPAN)$/i.test(parent.tagName) && !parent.textContent?.trim()) {
+      parent.remove();
+    }
+  }
+}
+
+/**
+ * Defense-in-depth cleanup for printable report HTML before PDF layout:
+ * - Removes a nested <label> that repeats its section heading (ignoring trailing colons).
+ * - Strips a redundant leading "<Label>:" prefix from field content when it repeats its section heading
+ *   or an immediately preceding label (e.g., "Technique: Portable AP..." inside a "Technique:" section).
+ * - Collapses back-to-back duplicated "<Label>: <Label>:" prefixes within a single text node.
+ */
+export function stripDuplicateLabelPrefixes(doc: Document): void {
+  const body = doc.body;
+  if (!body) return;
+
+  // 1. Section headings vs nested labels and leading content prefixes.
+  body.querySelectorAll('section').forEach((section) => {
+    const heading = Array.from(section.children).find((node) => /^(H[1-6]|HEADER)$/i.test(node.tagName));
+    const headingKey = normalizeLabelKey(heading?.textContent || '');
+    if (!headingKey) return;
+
+    section.querySelectorAll('label').forEach((label) => {
+      if (normalizeLabelKey(label.textContent || '') === headingKey && !label.querySelector('input, select, textarea')) {
+        label.remove();
+      }
+    });
+
+    const contentNodes = Array.from(section.children).filter((node) => node !== heading);
+    for (const content of contentNodes) {
+      if (!content.textContent?.trim()) continue;
+      stripLeadingPrefixFromSubtree(content, headingKey);
+      break;
+    }
+  });
+
+  // 2. Inline <label> or <strong>/<b> ending with ":" followed by content repeating "<Label>:".
+  body.querySelectorAll('label, strong, b').forEach((el) => {
+    const raw = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return;
+    if (el.tagName !== 'LABEL' && !raw.endsWith(':')) return;
+    const key = normalizeLabelKey(raw);
+    if (!key) return;
+    const prefixRe = new RegExp(`^(\\s*)${escapeRegExp(key)}\\s*:\\s*`, 'i');
+    let next: ChildNode | null = el.nextSibling;
+    while (next && next.nodeType === 3 && !(next.nodeValue || '').trim()) {
+      next = next.nextSibling;
+    }
+    if (!next) return;
+    if (next.nodeType === 3) {
+      const val = next.nodeValue || '';
+      if (prefixRe.test(val)) {
+        next.nodeValue = val.replace(prefixRe, '$1');
+      }
+    } else if (next.nodeType === 1) {
+      stripLeadingPrefixFromSubtree(next as Element, key);
+    }
+  });
+
+  // 3. Back-to-back duplicated "<Label>: <Label>:" within a single text node.
+  const doubledRe = /^(\s*)([A-Za-z][A-Za-z0-9 /&()-]{0,40})\s*:\s*\2\s*:\s*/i;
+  const walker = doc.createTreeWalker(body, 4 /* NodeFilter.SHOW_TEXT */);
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (node.data && doubledRe.test(node.data)) {
+      node.data = node.data.replace(doubledRe, '$1$2: ');
+    }
+  }
+}
+
 /**
  * Lays the printable document out in a hidden frame at the A4 content width and writes it as a PDF
  * with real text. `read` exists for tests.
@@ -1004,6 +1100,7 @@ export async function renderPdf(
     await settleWithin(waitForImages(frameDoc), LOAD_TIMEOUT_MS);
     await settleWithin((frameDoc as Document & { fonts?: { ready?: Promise<unknown> } }).fonts?.ready, LOAD_TIMEOUT_MS);
 
+    stripDuplicateLabelPrefixes(frameDoc);
     const content = read(frameDoc);
     const cuts = pageCuts(content.height, PAGE_CONTENT_HEIGHT_PX, content.breaks, content.keep);
     // The Unicode font is loaded only for a document with text the standard fonts cannot show.

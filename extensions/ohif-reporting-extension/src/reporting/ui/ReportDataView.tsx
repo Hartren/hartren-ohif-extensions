@@ -24,6 +24,7 @@ import {
 import type { CurrentImageSource, ViewportImageAvailability } from '../currentImage';
 import { ADD_IMAGE_ANSWERS } from '../assistant/commands';
 import { PRIOR_ACCEPT, priorReportLabel } from '../priorReport';
+import { priorReportSourceLabel, priorReportSourceMark } from '../autoLoadPriors';
 import {
   DICOM_SR_BADGE_LABEL,
   isDicomSrItem,
@@ -43,6 +44,7 @@ import { MAX_IMAGE_BYTES } from '../imageLimits';
 
 const EVENTS = [
   REPORTING_EVENTS.ITEMS_CHANGED,
+  REPORTING_EVENTS.PRIOR_NOTICE_CHANGED,
   REPORTING_EVENTS.CITED_ITEMS_CHANGED,
   REPORTING_EVENTS.BUSY_CHANGED,
   REPORTING_EVENTS.INIT_STATE_CHANGED,
@@ -903,6 +905,7 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
   const fileInput = useRef<HTMLInputElement>(null);
   const [reading, write] = useWrite(onError);
   const [truncated, setTruncated] = useState(false);
+  const priorNotice = service.getPriorNotice?.() ?? null;
 
   const choose = (file: File | undefined) => {
     if (!file || reading) {
@@ -925,13 +928,18 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
       <ul className="rr-files" aria-label="Prior reports">
         {items.map((item, index) => {
           const label = priorReportLabel(index, item.itemText);
+          const sourceMark = priorReportSourceMark(item.source);
+          const sourceLabel = priorReportSourceLabel(item.source);
           return (
             <li key={itemKey(item)} className={`rr-file${dirty.has(itemKey(item)) ? ' rr-item--hot' : ''}`} data-item-id={item.itemID}>
               <span className="rr-file-mark" aria-hidden="true">
-                TXT
+                {sourceMark}
               </span>
               <span className="rr-file-text">
-                <b>{label.title}</b>
+                <b>
+                  {label.title}
+                  {sourceLabel ? <span className="rr-source-tag" data-testid="prior-source-tag"> {sourceLabel}</span> : null}
+                </b>
                 <span>{label.detail}. The draft reads it. The report does not.</span>
               </span>
               <button
@@ -950,6 +958,11 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
           );
         })}
       </ul>
+      {priorNotice && (
+        <p className="rr-note" role="status" data-testid="prior-load-notice">
+          {priorNotice}
+        </p>
+      )}
       {truncated && (
         <p className="rr-note" role="status">
           Only the first part of that PDF was read.

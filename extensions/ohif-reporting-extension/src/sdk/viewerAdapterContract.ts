@@ -15,6 +15,10 @@ export interface AdapterCapabilities {
   readonly launchContext: boolean;
   /** showImage is implemented (optional key: an adapter without it does not show images on request). */
   readonly showImage?: boolean;
+  /** showOverlay and clearOverlay are implemented. */
+  readonly showOverlay?: boolean;
+  /** registerRefinementHook is implemented. */
+  readonly refinement?: boolean;
 }
 
 /** The study on screen, identifiers only: never a patient name, MRN or birth date. */
@@ -58,6 +62,63 @@ export interface CaptureOptions {
   readonly maxSize?: number;
 }
 
+export interface CodedConcept {
+  readonly value: string;
+  readonly scheme?: string;
+  readonly meaning?: string;
+}
+
+export interface ExternalAiMeasurement {
+  readonly name: string;
+  readonly value: number;
+  readonly unit: string;
+  readonly code?: CodedConcept;
+}
+
+export interface SegRef {
+  readonly kind: 'seg';
+  readonly seriesInstanceUid: string;
+  readonly sopInstanceUid?: string;
+  readonly segmentNumber?: number;
+  readonly trackingId?: string;
+  readonly trackingUniqueIdentifier?: string;
+}
+
+export interface BoundingBox {
+  readonly kind: 'box';
+  readonly seriesInstanceUid: string;
+  readonly sopInstanceUid: string;
+  readonly frameNumber?: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface SliceRange {
+  readonly kind: 'slice-range';
+  readonly seriesInstanceUid: string;
+  readonly startInstanceNumber: number;
+  readonly endInstanceNumber: number;
+}
+
+export type ExternalAiGeometry = SegRef | BoundingBox | SliceRange;
+
+export interface RefinementRequest {
+  readonly candidateId: string;
+  readonly geometry: ExternalAiGeometry;
+  readonly image?: ImageRef;
+}
+
+export interface RefinementResult {
+  readonly geometry: ExternalAiGeometry;
+  readonly measurements?: readonly ExternalAiMeasurement[];
+}
+
+export type RefinementHook = (
+  request: RefinementRequest,
+) => RefinementResult | null | Promise<RefinementResult | null>;
+
 export interface ViewerAdapter {
   readonly id: string;
   readonly capabilities: AdapterCapabilities;
@@ -72,4 +133,10 @@ export interface ViewerAdapter {
   getLaunchContext?(): LaunchContext | null;
   /** Shows an image (study, series, instance, frame). An image the viewer does not have is ignored, never thrown. */
   showImage?(image: Partial<ImageRef>): void;
+  /** Renders or highlights an external-AI geometry overlay in the active viewport. */
+  showOverlay?(overlay: ExternalAiGeometry): void | Promise<void>;
+  /** Clears any active external-AI overlay. */
+  clearOverlay?(): void | Promise<void>;
+  /** Registers an interactive refinement hook and returns an unsubscribe callback. */
+  registerRefinementHook?(hook: RefinementHook): Unsubscribe | void;
 }

@@ -5,7 +5,7 @@ import type { AssistantChatLine, AssistantChatSession } from '@hartren/reporting
 import SessionSwitcher from '../SessionSwitcher/SessionSwitcher';
 import ChatSessionSkeleton from './ChatSessionSkeleton';
 import AssistantHelp from '../AssistantHelp/AssistantHelp';
-import { SessionEntry, ChatTranscriptMessage } from '../../services/OHIFAssistantService/OHIFAssistantService';
+import { SessionEntry, ChatTranscriptMessage, ASSISTANT_CONTENT_FILTERED, CONTENT_FILTERED_ERROR_CODE } from '../../services/OHIFAssistantService/OHIFAssistantService';
 import type { AssistantTurnEnded } from '../../services/AssistantStateService/AssistantStateService';
 import { getReportId, mapHistoryMessages, SessionMessage } from '../../utils/sessionUtils';
 import { userMessageOf } from '../../utils/reviseUserBubble';
@@ -186,6 +186,13 @@ const AssistantChatPanel = ({
       if (!turn || turn.abandoned) {
         // No reply will come: stop waiting, show nothing.
         s.receiveReply({});
+        return;
+      }
+      if (turn.failed && turn.errorCode === CONTENT_FILTERED_ERROR_CODE) {
+        // Blocked by the safety filter: say so, word for word, instead of the generic failure line.
+        // The notice ends the turn without adding the generic line (see showNotice).
+        s.showNotice(ASSISTANT_CONTENT_FILTERED);
+        s.receiveReply({ result: '', toolCalls: 0, failed: false });
         return;
       }
       if (turn.hadExecutionError) {

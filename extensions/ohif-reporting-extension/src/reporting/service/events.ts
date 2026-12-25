@@ -6,6 +6,8 @@ export const REPORTING_EVENTS = {
   /** The template defaults (org default, the user's own, the one-time notice) were loaded or changed. */
   TEMPLATE_DEFAULTS_CHANGED: 'event::ReportingDataService:templateDefaultsChanged',
   ITEMS_CHANGED: 'event::ReportingDataService:itemsChanged',
+  /** Non-blocking notice about automatic prior report loading (e.g. EHR authorization expired or unavailable). */
+  PRIOR_NOTICE_CHANGED: 'event::ReportingDataService:priorNoticeChanged',
   KEY_IMAGES_CHANGED: 'event::ReportingDataService:keyImagesChanged',
   NEW_ITEM_FROM_ASSISTANT: 'event::ReportingDataService:newItemFromAssistant',
   REPORT_STALE_CHANGED: 'event::ReportingDataService:reportStaleChanged',

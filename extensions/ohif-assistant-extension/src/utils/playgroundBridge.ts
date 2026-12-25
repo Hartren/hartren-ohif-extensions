@@ -94,9 +94,13 @@ export function notifyPlaygroundStudyDisplayed(win: AnyWindow = currentWindow())
 /**
  * Starts the microphone for a Playground request, once per viewer document. A denied microphone
  * permission or an autoplay refusal is ignored: the viewer keeps its usual microphone button.
+ * The start is automatic (startListeningAutomatically), so a microphone failure on load shows no
+ * error toast; the failure is explained when the user tries the microphone.
  */
 export function createPlaygroundMicStarter(service: {
   startListening?: () => unknown;
+  /** Preferred when present: marks the start as automatic, so its failure shows no toast. */
+  startListeningAutomatically?: () => unknown;
   isAssistantEnabled?: () => boolean;
   setAssistantEnabled?: (enabled: boolean) => void;
   isReportLocked?: () => boolean;
@@ -116,7 +120,10 @@ export function createPlaygroundMicStarter(service: {
       if (service?.isAssistantEnabled && !service.isAssistantEnabled()) {
         service.setAssistantEnabled?.(true);
       }
-      const result = service?.startListening?.() as { catch?: (fn: () => void) => void } | undefined;
+      const start = typeof service?.startListeningAutomatically === 'function'
+        ? service.startListeningAutomatically
+        : service?.startListening;
+      const result = start?.call(service) as { catch?: (fn: () => void) => void } | undefined;
       if (result && typeof result.catch === 'function') {
         result.catch(() => {});
       }

@@ -325,6 +325,8 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
             stopMicIfListening();
             return;
         }
+        // The user asked for the microphone: a failure of this start is shown.
+        ohifAssistantService.noteUserMicRequest?.();
         if (!ohifAssistantService.isAssistantEnabled()) {
             ohifAssistantService.setAssistantEnabled(true);
         }
