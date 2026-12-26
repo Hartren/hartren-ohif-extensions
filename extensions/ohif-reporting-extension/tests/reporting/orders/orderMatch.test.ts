@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { accessionOf, allResultsSent, lockedLabel, parseOrderMatch, preChecked, signedReportUrl } from '../../../src/reporting/orders/orderMatch';
+import { accessionOf, allResultsSent, lockedLabel, parseOrderMatch, preChecked, signedReportLinks, signedReportUrl } from '../../../src/reporting/orders/orderMatch';
 import { answer, order, twoOrders } from './fixtures';
 
 describe('parseOrderMatch', () => {
@@ -97,6 +97,38 @@ describe('worklist status', () => {
       'https://www.hartren.com/user/reportCreator?session=ses%261&report=rep%201'
     );
     expect(signedReportUrl({ signedReportId: 'rep1', signedSessionId: null })).toBeNull();
+  });
+
+  it('uses the configured Reporting web URL for the signed-report link', () => {
+    const before = (globalThis as any).window;
+    try {
+      (globalThis as any).window = { config: { hartren: { webUrl: 'https://portal.example.org' } } };
+      expect(signedReportUrl({ signedReportId: 'rep1', signedSessionId: 'ses1' })).toBe(
+        'https://portal.example.org/user/reportCreator?session=ses1&report=rep1'
+      );
+    } finally {
+      (globalThis as any).window = before;
+    }
+  });
+
+  it('lists each distinct signed report once, in order, instead of picking the first', () => {
+    const match = parseOrderMatch(
+      twoOrders({
+        orders: [
+          order({ worklistStatus: 'resultSent', signedReportId: 'rep-a', signedSessionId: 'ses-a' }),
+          order({ orderKey: 'o:k2', procedureText: 'CT ABDOMEN', worklistStatus: 'resultSent', signedReportId: 'rep-b', signedSessionId: 'ses-b' }),
+          order({ orderKey: 'o:k3', procedureText: 'CT PELVIS', worklistStatus: 'resultSent', signedReportId: 'rep-a', signedSessionId: 'ses-a' }),
+          order({ orderKey: 'o:k4', procedureText: 'CT HEAD', worklistStatus: 'resultSent' }),
+        ],
+      })
+    )!;
+    const links = signedReportLinks(match.orders);
+    expect(links.map(link => link.url)).toEqual([
+      'https://www.hartren.com/user/reportCreator?session=ses-a&report=rep-a',
+      'https://www.hartren.com/user/reportCreator?session=ses-b&report=rep-b',
+    ]);
+    expect(links[0].orders.map(o => o.orderKey)).toEqual(['o:k1', 'o:k3']);
+    expect(signedReportLinks([])).toEqual([]);
   });
 });
 

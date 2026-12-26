@@ -4,6 +4,15 @@ All notable changes to `@hartren/ohif-reporting-extension` are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). This extension shares its version number with `@hartren/ohif-assistant-extension` and `@hartren/ohif-reporting-mode`; the repository [changelog](https://github.com/Hartren/hartren-ohif-extensions/blob/main/CHANGELOG.md) lists every change across the three packages.
 
+## [Unreleased]
+
+### Fixed
+
+- Assistant: a typed message dropped because the viewer is hidden now gets a visible Assistant line, "Not sent: the viewer was hidden.", so the user bubble left in the chat is not mistaken for a turn still waiting for a reply. The typing dots still clear as before.
+- Assistant chat: the active session is recorded as soon as the active-session event arrives, so a second event before the next render compares against the session that just opened instead of a stale one.
+- Reporting order card: when every order on the accession already has its result sent and different signed reports answered different orders, the card links each distinct signed report (labelled with its orders) instead of silently opening the first one. The signed-report link uses the configured Reporting web URL. The disabled Addendum button describes why it is unavailable once, through its description, without a repeated tooltip.
+- Report preview: added a test that a paste of text together with an image inserts the text once.
+
 ## 0.3.0 - 2026-12-25
 
 ### Added

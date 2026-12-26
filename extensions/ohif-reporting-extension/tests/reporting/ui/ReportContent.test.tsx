@@ -533,6 +533,34 @@ describe('drop and paste of images on the report preview', () => {
     expect(screen.queryByTestId('letter-image-error')).toBeNull();
   });
 
+  it('a paste of text with an image inserts the text once', async () => {
+    const { api } = await mount();
+    const paragraph = report().querySelector('p') ?? report();
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    range.collapse(false);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const before = (report().textContent ?? '').split('Pasted sentence').length - 1;
+    const data = {
+      types: ['text/html', 'text/plain', 'Files'],
+      files: [png()],
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => png() }],
+      getData: (type: string) =>
+        type === 'text/html' ? '<p>Pasted sentence</p>' : type === 'text/plain' ? 'Pasted sentence' : '',
+    };
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: data });
+    await act(async () => {
+      paragraph.dispatchEvent(event);
+    });
+    await waitFor(() => expect(api.createItem).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    const after = (report().textContent ?? '').split('Pasted sentence').length - 1;
+    expect(after - before).toBe(1);
+  });
+
   it('a dropped image shows at once from the file, without fetching the copy just saved', async () => {
     const original = (URL as any).createObjectURL;
     (URL as any).createObjectURL = jest.fn(() => 'blob:local-preview');

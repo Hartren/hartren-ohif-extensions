@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { allResultsSent, isActiveOrder, isAttachable, lockedLabel, preChecked, signedReportUrl } from './orderMatch';
+import { allResultsSent, isActiveOrder, isAttachable, lockedLabel, preChecked, signedReportLinks } from './orderMatch';
 import type { MatchStatus, OrderKey, OrderMatch, OrderSummary } from './orderMatch';
 import { isDismissible } from './OrderStatus';
 import type { OrderState, OrderStatus } from './OrderStatus';
@@ -125,7 +125,7 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
   const needsConfirm = ready.status === 'ambiguous' || ready.status === 'cancelled';
   const canSubmit = checked.size > 0 && !state.confirming && (needsConfirm || !sameKeys(checked, initial));
   const text = allSent ? ALL_SENT_TEXT : statusText(ready);
-  const signedUrl = allSent ? ready.orders.map(signedReportUrl).find(Boolean) ?? null : null;
+  const signedLinks = allSent ? signedReportLinks(ready.orders) : [];
   const warn = ready.status !== 'matched';
 
   return (
@@ -171,13 +171,15 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
 
       {allSent && (
         <div className="rr-orders-confirm" data-cy="order-all-sent">
-          {signedUrl && (
-            <a href={signedUrl} target="_blank" rel="noopener noreferrer">
-              Open the signed report
+          {signedLinks.map(link => (
+            <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer">
+              {signedLinks.length > 1
+                ? `Open the signed report (${link.orders.map(o => o.procedureText ?? o.procedureCode ?? 'order').join(', ')})`
+                : 'Open the signed report'}
             </a>
-          )}
+          ))}
           {/* An addendum resends as a corrected result (status C) to these orders; the action is not built yet. */}
-          <button type="button" className="rpt-outline-button" disabled title={ADDENDUM_UNAVAILABLE} aria-describedby="rr-addendum-why">
+          <button type="button" className="rpt-outline-button" disabled aria-describedby="rr-addendum-why">
             Addendum
           </button>
           <span id="rr-addendum-why" className="rr-orders-text">

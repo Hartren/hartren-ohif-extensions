@@ -86,6 +86,8 @@ export interface AssistantTurnEnd {
 
 /** Fixed chat line for a failed assistant turn (ErrorCode or a thrown engage error). */
 export const ASSISTANT_TURN_FAILED = 'The assistant could not complete that turn.';
+/** Shown as an Assistant line when a typed message is dropped because the viewer is hidden. */
+export const NOT_SENT_VIEWER_HIDDEN = 'Not sent: the viewer was hidden.';
 /** Shown when the AI service's safety filter blocked the request (error code ContentFiltered). */
 export const ASSISTANT_CONTENT_FILTERED =
     "The AI service's safety filter blocked this request. Try rephrasing.";
@@ -1253,6 +1255,21 @@ export default class OHIFAssistantService {
                 // state service may already be gone
             }
             this._publishTurnAbandoned();
+            // The typed message stays in the chat as a user bubble with no reply: say that it was not sent.
+            if (newMessage.trim()) {
+                try {
+                    this._assistantStateService?.publishTurnEnded?.({
+                        result: NOT_SENT_VIEWER_HIDDEN,
+                        toolCalls: 0,
+                        failed: false,
+                        hadExecutionError: false,
+                        forOpenChat: true,
+                    });
+                    this._assistantStateService?.publishAiMessage(NOT_SENT_VIEWER_HIDDEN);
+                } catch {
+                    // state service may already be gone
+                }
+            }
             return;
         }
         if (!this._assistantAgent) {
