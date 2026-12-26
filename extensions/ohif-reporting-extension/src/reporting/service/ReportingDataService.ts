@@ -77,6 +77,13 @@ import type {
 import { reportStudyOf } from '../findingLinks';
 import { linkGeneratedFindings } from '../letterFindingLinks';
 import { REPORTING_EVENTS } from './events';
+import {
+  comparisonFactsForRows,
+  hasPriorForComparison,
+  hasReviewedCurrentCandidate,
+  parsePriorComparisonRows,
+  type PriorComparisonRow,
+} from '../priorComparison';
 import { StaleTracker } from './StaleTracker';
 import { errorLabel } from '../../utils/errorLabel';
 import { MAX_IMAGE_BYTES, isAllowedImageType } from '../imageLimits';
@@ -627,6 +634,13 @@ export default class ReportingDataService extends PubSubService {
     this.pendingSmartPriorKeys.clear();
     this.setPriorNotice(null);
     this.items = [];
+    // The previous report's prior lesion comparison must not stay visible or be sent with Generate,
+    // and a response still on its way for it is dropped.
+    this.priorComparisonSeq += 1;
+    this.priorComparisonRows = [];
+    this.priorComparisonReportId = null;
+    this.priorComparisonItemsKey = null;
+    this.priorComparisonFresh = false;
     this.reportStudy = null;
     this.templates = [];
     this.selected = undefined;
@@ -2087,6 +2101,80 @@ export default class ReportingDataService extends PubSubService {
     return [...this.items];
   }
 
+  private priorComparisonRows: PriorComparisonRow[] = [];
+  private priorComparisonSeq = 0;
+  /** Report the stored rows were loaded for. */
+  private priorComparisonReportId: string | null = null;
+  /** Report data the stored rows were loaded from, to notice review edits made since. */
+  private priorComparisonItemsKey: string | null = null;
+  /** False while the rows are being reloaded, so Generate does not send rows from before an edit. */
+  private priorComparisonFresh = false;
+
+  /** Key of the report data the comparison depends on, including every review-state field it reads. */
+  private comparisonItemsKey(): string {
+    return JSON.stringify(
+      (this.items as unknown[]).map(raw => {
+        const i = (raw ?? {}) as Record<string, unknown>;
+        return [i.itemID, i.itemType, i.itemText, i.review ?? null, i.Review ?? null, i.reviewDecision ?? null, i.ReviewDecision ?? null, i.tracking ?? i.Tracking ?? null];
+      })
+    );
+  }
+
+  /** True when the stored rows belong to the open report and were loaded from its current report data. */
+  private priorComparisonIsCurrent(): boolean {
+    const reportId = this.getReportId();
+    return (
+      this.priorComparisonFresh &&
+      reportId !== null &&
+      this.priorComparisonReportId === reportId &&
+      this.priorComparisonItemsKey === this.comparisonItemsKey()
+    );
+  }
+
+  /** Rows of the prior lesion comparison for the open report; empty when there is nothing to compare. */
+  getPriorComparisonRows(): PriorComparisonRow[] {
+    const reportId = this.getReportId();
+    if (reportId === null || this.priorComparisonReportId !== reportId) {
+      return [];
+    }
+    return [...this.priorComparisonRows];
+  }
+
+  /**
+   * Reloads the prior lesion comparison when the report has a prior and reviewed current lesions.
+   * Broadcasts ITEMS_CHANGED when the rows change so the Report data view re-renders.
+   */
+  async refreshPriorComparison(): Promise<void> {
+    const seq = ++this.priorComparisonSeq;
+    const reportId = this.getReportId();
+    const itemsKey = this.comparisonItemsKey();
+    const items = this.getItems() as unknown[];
+    // Until the response arrives the stored rows may predate a review edit: keep showing them for this
+    // report, but do not send them with Generate.
+    this.priorComparisonFresh = false;
+    let rows: PriorComparisonRow[] = [];
+    if (reportId && hasPriorForComparison(items) && hasReviewedCurrentCandidate(items)) {
+      try {
+        rows = parsePriorComparisonRows(await this.api.comparePriorLesions(reportId));
+      } catch {
+        rows = [];
+      }
+    }
+    // A newer refresh, a session change, another report, or report data edited meanwhile: drop it.
+    if (seq !== this.priorComparisonSeq || reportId !== this.getReportId() || itemsKey !== this.comparisonItemsKey()) {
+      return;
+    }
+    const changed =
+      JSON.stringify(rows) !== JSON.stringify(this.priorComparisonRows) || this.priorComparisonReportId !== reportId;
+    this.priorComparisonReportId = reportId;
+    this.priorComparisonItemsKey = itemsKey;
+    this.priorComparisonFresh = true;
+    if (changed) {
+      this.priorComparisonRows = rows;
+      this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+    }
+  }
+
   /**
    * Asks the radiologist whether the Assistant may delete `item`. The Report data view shows the
    * question (the same dialog as its own delete buttons); nothing is deleted here. Resolves true
@@ -2972,8 +3060,13 @@ export default class ReportingDataService extends PubSubService {
 
       this.syncFromEditor();
       const revision = this.stale.beginRender();
+      // Rows already loaded by the Report data view; the server derives the same facts itself when a
+      // prior report is attached, so Generate is not delayed by a comparison request.
+      // Only rows loaded for this report from its current report data; otherwise the server derives them.
+      const comparisonFacts = this.priorComparisonIsCurrent() ? comparisonFactsForRows(this.priorComparisonRows) : [];
       const results = await this.api.render(session.sessionId, reportId, withGenerativeContainers(template), abort.signal, {
         allowZeroFindings,
+        ...(comparisonFacts.length > 0 ? { comparisonFacts } : {}),
       });
 
       if (superseded() || this.editor !== editor) {

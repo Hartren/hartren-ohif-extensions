@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useWheelScrollX } from '../../hooks/useWheelScrollX';
+import LesionComparisonSection from './LesionComparisonSection';
+import type { PriorComparisonRow } from '../priorComparison';
 import { toFailure } from '../api/ReportApiError';
 import {
   DRAFT_GROUPS,
@@ -1507,6 +1509,35 @@ export default function ReportDataView({
   // 'idle' is the moment before the load starts: it shows the skeleton too, not a blank panel.
   const loading = state !== 'ready' && state !== 'error';
   const items = service.getItems();
+  const comparisonRows = typeof service.getPriorComparisonRows === 'function' ? service.getPriorComparisonRows() : [];
+  const comparisonKey = items
+    .map(item => [item.itemID, item.itemText, JSON.stringify([
+        (item as { review?: unknown }).review ?? null,
+        (item as { Review?: unknown }).Review ?? null,
+        (item as { reviewDecision?: unknown }).reviewDecision ?? null,
+        (item as { ReviewDecision?: unknown }).ReviewDecision ?? null,
+      ])].join('|'))
+    .join(';');
+  useEffect(() => {
+    if (state === 'ready' && typeof service.refreshPriorComparison === 'function') {
+      void service.refreshPriorComparison();
+    }
+    // Reload when the report data changes (items added, edited, accepted or rejected, priors attached).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [service, state, comparisonKey]);
+  const jumpToComparisonRow = (row: PriorComparisonRow) => {
+    const item = row.currentCandidateId ? items.find(i => i.itemID === row.currentCandidateId) : undefined;
+    const target = item ? candidateViewportTarget(item) : null;
+    if (target && candidateBridge) {
+      void candidateBridge.onJump(target);
+    }
+    if (row.currentCandidateId && typeof document !== 'undefined') {
+      const element = Array.from(document.querySelectorAll('[data-item-id]')).find(
+        el => el.getAttribute('data-item-id') === row.currentCandidateId
+      );
+      element?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }
+  };
   const rejectedCandidates = items.filter(item => isExternalAiCandidateItem(item) && candidateReviewState(item) === 'rejected');
   const activeItems = rejectedCandidates.length > 0
     ? items.filter(item => !(isExternalAiCandidateItem(item) && candidateReviewState(item) === 'rejected'))
@@ -1585,6 +1616,7 @@ export default function ReportDataView({
             {LETTER_GROUPS.map(group => (
               <ItemGroup key={group.type} group={group} items={groups[group.type] ?? []} {...groupProps} />
             ))}
+            <LesionComparisonSection rows={comparisonRows} onJump={jumpToComparisonRow} />
             {DRAFT_GROUPS.map(group => {
               const own = groups[group.type] ?? [];
               switch (group.type) {

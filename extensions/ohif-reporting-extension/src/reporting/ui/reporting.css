@@ -2136,3 +2136,9 @@
 .rr-rejected-candidates { margin-top: 10px; opacity: .85; }
 .rr-rejected-candidate-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
 .rr-rejected-candidate-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Prior lesion comparison table. */
+.lesion-comparison-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.lesion-comparison-table th, .lesion-comparison-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.lesion-comparison-table tbody tr { cursor: pointer; }
+.lesion-comparison-table tbody tr:hover, .lesion-comparison-table tbody tr:focus-visible { background: rgba(255, 255, 255, 0.06); }

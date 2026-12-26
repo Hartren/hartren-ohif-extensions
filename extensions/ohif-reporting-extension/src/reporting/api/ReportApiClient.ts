@@ -319,6 +319,21 @@ export class ReportApiClient {
     }
   }
 
+  // ---- prior lesion comparison ---------------------------------------------------------------
+
+  /**
+   * POST /StructuredReport/prior-comparison with only the current report id: the server compares the
+   * report's reviewed current lesions with the prior lesions on the same report (prior-timepoint
+   * candidates and attached prior reports).
+   */
+  async comparePriorLesions(reportId: string): Promise<unknown> {
+    const response = await this.send('/StructuredReport/prior-comparison', {
+      method: 'POST',
+      body: JSON.stringify({ currentReportId: reportId }),
+    });
+    return await this.readJson(response);
+  }
+
   // ---- generate -----------------------------------------------------------------------------
 
   /** `POST /StructuredReport/Generate`: the whole template in, one suggestion per AI field out. */
@@ -327,7 +342,7 @@ export class ReportApiClient {
     reportId: string,
     template: ReportTemplate,
     signal?: AbortSignal,
-    options: { allowZeroFindings?: boolean } = {}
+    options: { allowZeroFindings?: boolean; comparisonFacts?: string[] } = {}
   ): Promise<GenerateReportResult[]> {
     const response = await this.send(
       `/StructuredReport/Generate?${query({ session, structuredReportId: reportId })}`,
@@ -339,6 +354,7 @@ export class ReportApiClient {
           template,
           analysisMode: 'Full',
           ...(options.allowZeroFindings === true ? { allowZeroFindings: true } : {}),
+          ...(options.comparisonFacts && options.comparisonFacts.length > 0 ? { comparisonFacts: options.comparisonFacts } : {}),
         }),
         signal,
       },
