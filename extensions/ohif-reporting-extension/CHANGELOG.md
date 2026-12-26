@@ -4,7 +4,7 @@ All notable changes to `@hartren/ohif-reporting-extension` are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). This extension shares its version number with `@hartren/ohif-assistant-extension` and `@hartren/ohif-reporting-mode`; the repository [changelog](https://github.com/Hartren/hartren-ohif-extensions/blob/main/CHANGELOG.md) lists every change across the three packages.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-26
 
 ### Fixed
 
