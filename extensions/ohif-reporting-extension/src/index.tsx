@@ -12,6 +12,7 @@ import { reportingDataServiceRegistration } from './reporting/registration';
 import { installTemplateHint } from './reporting/template/templateHint';
 import { startMeasurementSync } from './reporting/measurementSync';
 import { installPopupSignIn } from '../../ohif-assistant-extension/src/utils/popupSignIn';
+import { installEditableHotkeyGuard } from './reporting/editableHotkeyGuard';
 import { accessTokenFor, createReportApiClient } from './reporting/registration';
 import { ReportApiError } from './reporting/api/ReportApiError';
 import { createOrderLookup } from './reporting/orders/orderLookup';
@@ -23,6 +24,7 @@ import { runAccessionLaunch } from './reporting/orders/accessionLaunch';
 let unbindReporting: (() => void) | null = null;
 let unsubscribeToolbarRefresh: (() => void) | null = null;
 let stopMeasurementSync: (() => void) | null = null;
+let removeEditableHotkeyGuard: (() => void) | null = null;
 // One order lookup for the study list, made when the extension registers.
 let orderLookup: OrderLookup | null = null;
 
@@ -130,6 +132,10 @@ export default {
     unbindReporting?.();
     unbindReporting = ohifAssistantService ? bindReporting(servicesManager) : null;
 
+    // Typing in the report document or the panel's editable fields must not run viewport shortcuts.
+    removeEditableHotkeyGuard?.();
+    removeEditableHotkeyGuard = installEditableHotkeyGuard(() => servicesManager.services.hotkeysManager);
+
     // Tracked viewer measurements → Report data Measurements, on unless `reporting.measurementSync` is `false`.
     stopMeasurementSync?.();
     stopMeasurementSync = startMeasurementSync(servicesManager);
@@ -154,6 +160,8 @@ export default {
   },
 
   onModeExit({ servicesManager }) {
+    removeEditableHotkeyGuard?.();
+    removeEditableHotkeyGuard = null;
     unbindReporting?.();
     unbindReporting = null;
     stopMeasurementSync?.();

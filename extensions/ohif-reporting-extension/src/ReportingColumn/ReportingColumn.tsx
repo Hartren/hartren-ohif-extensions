@@ -36,6 +36,8 @@ import '../reporting/ui/reporting.css';
 import './ReportingColumn.css';
 import FhircastStatus from './FhircastStatus';
 import { resolveHartrenConfig, signDisabledReason } from '../sdk/hartrenConfig';
+import { CandidateViewportBridge } from '../sdk/CandidateViewportBridge';
+import { OhifViewerAdapter } from '../sdk/OhifViewerAdapter';
 import { REPORT_PREVIEW_LABEL } from '../reporting/ui/labels';
 import { AUTO_GENERATE_KEY, WARN_HAND_EDITS_KEY, readSetting, writeSetting } from '../reporting/assistantEdits';
 import { REPORTING_EVENTS } from '../reporting/service/events';
@@ -302,6 +304,13 @@ export default function ReportingColumn({ servicesManager }) {
     () => currentImageSourceFromServices(servicesManager, reportingDataService),
     [servicesManager, reportingDataService]
   );
+  const candidateBridge = useMemo(
+    () => new CandidateViewportBridge(new OhifViewerAdapter(servicesManager)),
+    [servicesManager]
+  );
+  useEffect(() => () => {
+    candidateBridge.clear();
+  }, [candidateBridge]);
 
   const state = useReportingState(reportingStateService);
   const [downloadOpen, setDownloadOpen] = useState(false);
@@ -349,6 +358,11 @@ export default function ReportingColumn({ servicesManager }) {
     };
   }, [servicesManager, sessionId]);
   const [sessionError, setSessionError] = useState<string | null>(() => ohifAssistantService.getSessionError?.() ?? null);
+  // The column stays mounted when the active session (report or study) changes, so clear the previous
+  // candidate overlay and slice label whenever the session changes, not only on unmount.
+  useEffect(() => {
+    candidateBridge.clear();
+  }, [candidateBridge, sessionId]);
   // Report data items are saved with a backend call: show it, and refuse a second Enter while one runs.
   const { isCreating, isBusy } = useReportItemBusy(reportingDataService);
 
@@ -745,7 +759,7 @@ export default function ReportingColumn({ servicesManager }) {
             {sessionId ? (
               // Both views are always mounted; expanded CSS lays them out side by side, so the
               // chip selection (state.view) is left alone and comes back when docked again.
-              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={isExpanded} currentImage={currentImage} detectedDicomSrs={detectedDicomSrs} />
+              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={isExpanded} currentImage={currentImage} detectedDicomSrs={detectedDicomSrs} candidateBridge={candidateBridge} />
             ) : prompt ? (
               <div className="rpt-starting rpt-signin" role="status" aria-live="polite" data-cy="reporting-signin">
                 <span className="rpt-starting-mark rpt-signin-mark">

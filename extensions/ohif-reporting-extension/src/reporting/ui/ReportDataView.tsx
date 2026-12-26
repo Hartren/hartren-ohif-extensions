@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useWheelScrollX } from '../../hooks/useWheelScrollX';
+import LesionComparisonSection from './LesionComparisonSection';
+import type { PriorComparisonRow } from '../priorComparison';
 import { toFailure } from '../api/ReportApiError';
 import {
   DRAFT_GROUPS,
@@ -30,6 +32,14 @@ import {
   isDicomSrItem,
   type DetectedDicomSr,
 } from '../dicomSr';
+import {
+  candidateDraftText,
+  candidateProvenanceLabel,
+  candidateReviewState,
+  candidateViewportTarget,
+  isExternalAiCandidateItem,
+} from '../externalAi';
+import type { CandidateViewportBridge } from '../../sdk/CandidateViewportBridge';
 import { REPORTING_EVENTS } from '../service/events';
 import { organForFinding } from '../template/findingOrgan';
 import type ReportingDataService from '../service/ReportingDataService';
@@ -73,6 +83,8 @@ interface ViewProps {
   locked: boolean;
   /** Every delete button asks through this, so one dialog and one way of deleting serve them all. */
   requestRemove: (request: RemoveRequest) => void;
+  /** Bridges external-AI / DICOM SR candidate clicks to viewport navigation and overlays. */
+  candidateBridge?: CandidateViewportBridge;
 }
 
 /** The start of a text, for a question about it: a long item is not poured into the dialog. */
@@ -411,7 +423,7 @@ interface ItemRowProps extends ViewProps {
   dirty: boolean;
 }
 
-function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, requestRemove }: ItemRowProps) {
+function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, requestRemove, candidateBridge }: ItemRowProps) {
   const [, write] = useWrite(onError);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(item.itemText);
@@ -467,12 +479,35 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
 
   const sourceLabel = itemSourceLabel(item);
   const srCandidate = isDicomSrItem(item);
-  const sourceTitle = srCandidate
-    ? 'Unverified candidate from DICOM SR. Accept, edit, or ignore before Generate and Sign.'
+  const aiCandidate = isExternalAiCandidateItem(item);
+  const aiState = aiCandidate ? candidateReviewState(item) : null;
+  const candidateTarget = aiCandidate ? candidateViewportTarget(item) : null;
+  const effectiveSourceLabel = aiCandidate ? candidateProvenanceLabel(item) : sourceLabel;
+  const sourceTitle = aiCandidate
+    ? srCandidate
+      ? 'Unverified candidate from DICOM SR. Accept, edit, or reject before Generate and Sign.'
+      : 'External AI candidate. Accept, edit, or reject before Generate and Sign.'
     : sourceLabel === 'DICOM'
       ? "From the images' DICOM header"
       : 'From the confirmed HL7 order';
-  const classes = ['rr-item', cited ? 'rr-item--cited' : '', dirty ? 'rr-item--hot' : '', srCandidate ? 'rr-item--dicom-sr' : ''].filter(Boolean).join(' ');
+  const classes = ['rr-item', cited ? 'rr-item--cited' : '', dirty ? 'rr-item--hot' : '', aiCandidate ? 'rr-item--dicom-sr' : ''].filter(Boolean).join(' ');
+  const jumpToCandidate = () => {
+    if (candidateTarget && candidateBridge) {
+      void candidateBridge.onJump(candidateTarget);
+    }
+  };
+  const acceptCandidate = () => {
+    const fn = srCandidate
+      ? () => service.acceptDicomSrItem(item.itemID)
+      : () => (service.acceptCandidateItem ? service.acceptCandidateItem(item.itemID) : service.acceptDicomSrItem(item.itemID));
+    write('Failed to accept candidate item.', fn);
+  };
+  const rejectCandidate = () => {
+    candidateBridge?.clear();
+    if (service.rejectCandidateItem) {
+      write('Failed to reject candidate item.', () => service.rejectCandidateItem(item.itemID));
+    }
+  };
   return (
     <li className={classes} data-item-id={item.itemID} data-item-type={item.itemType}>
       <span className="rr-ord" aria-hidden="true">
@@ -512,10 +547,37 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
         <>
           <div className="rr-item-main">
             {item.itemType === 'Finding' && item.organ ? <span className="rr-tag">{item.organ}</span> : null}
-            {sourceLabel ? (
-              <span className={`rr-tag rr-source-tag${srCandidate ? ' rr-dicom-sr-tag' : ''}`} title={sourceTitle}>
-                {sourceLabel}
-              </span>
+            {effectiveSourceLabel ? (
+              candidateTarget ? (
+                <button
+                  type="button"
+                  className="rr-tag rr-source-tag rr-dicom-sr-tag rr-candidate-jump"
+                  data-testid="jump-candidate"
+                  title="Show candidate in the viewer"
+                  onClick={jumpToCandidate}
+                >
+                  {effectiveSourceLabel}
+                </button>
+              ) : (
+                <span
+                  className={`rr-tag rr-source-tag${aiCandidate ? ' rr-dicom-sr-tag' : ''}`}
+                  data-testid={aiCandidate ? 'candidate-badge' : undefined}
+                  title={sourceTitle}
+                >
+                  {effectiveSourceLabel}
+                </span>
+              )
+            ) : null}
+            {candidateTarget && !effectiveSourceLabel ? (
+              <button
+                type="button"
+                className="rr-link rr-candidate-jump"
+                data-testid="jump-candidate"
+                title="Show candidate in the viewer"
+                onClick={jumpToCandidate}
+              >
+                Show in viewer
+              </button>
             ) : null}
             <ExpandableText text={item.itemText} />
             {item.itemType === 'Finding' ? <FindingLinks item={item} locked={locked} service={service} onError={onError} requestRemove={requestRemove} /> : null}
@@ -523,16 +585,28 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
             {dirty && <span className="rpt-sr-only">Changed since the last report update</span>}
           </div>
           <span className="rr-item-actions">
-            {srCandidate && (
+            {aiCandidate && aiState === 'pending' && (
               <button
                 type="button"
                 className="rr-dicom-sr-accept"
-                data-testid="accept-dicom-sr"
+                data-testid={srCandidate ? 'accept-dicom-sr' : 'accept-candidate'}
                 disabled={locked}
                 title="Accept candidate item"
-                onClick={() => write('Failed to accept candidate item.', () => service.acceptDicomSrItem(item.itemID))}
+                onClick={acceptCandidate}
               >
                 Accept
+              </button>
+            )}
+            {aiCandidate && service.rejectCandidateItem && (
+              <button
+                type="button"
+                className="rr-candidate-reject"
+                data-testid="reject-candidate"
+                disabled={locked}
+                title="Reject candidate item"
+                onClick={rejectCandidate}
+              >
+                Reject
               </button>
             )}
             <button
@@ -754,7 +828,7 @@ function InstructionsGroup({ group, items, dirty, register, locked, service, onE
   );
 }
 
-function MeasurementRow({ item, dirty, locked, service, onError, requestRemove }: ViewProps & { item: ReportItem; dirty: boolean }) {
+function MeasurementRow({ item, dirty, locked, service, onError, requestRemove, candidateBridge }: ViewProps & { item: ReportItem; dirty: boolean }) {
   const [, write] = useWrite(onError);
   const stored = parseMeasurement(item.itemText);
   const context = measurementContextLine(stored);
@@ -831,22 +905,82 @@ function MeasurementRow({ item, dirty, locked, service, onError, requestRemove }
           </span>
         </p>
       )}
-      {isDicomSrItem(item) && (
-        <p className="rr-meas-origin">
-          <span className="rr-tag rr-source-tag rr-dicom-sr-tag" title="Unverified candidate from DICOM SR. Accept, edit, or ignore before Generate and Sign.">
-            {DICOM_SR_BADGE_LABEL}
-          </span>
-          <button
-            type="button"
-            className="rr-dicom-sr-accept"
-            data-testid="accept-dicom-sr"
-            disabled={locked}
-            onClick={() => write('Failed to accept candidate measurement.', () => service.acceptDicomSrItem(item.itemID))}
-          >
-            Accept
-          </button>
-        </p>
-      )}
+      {isExternalAiCandidateItem(item) && (() => {
+        const srCandidate = isDicomSrItem(item);
+        const aiState = candidateReviewState(item);
+        const target = candidateViewportTarget(item);
+        const draftNarrative = candidateDraftText(item);
+        const badgeLabel = candidateProvenanceLabel(item);
+        const jump = () => {
+          if (target && candidateBridge) {
+            void candidateBridge.onJump(target);
+          }
+        };
+        const accept = () => {
+          const fn = srCandidate
+            ? () => service.acceptDicomSrItem(item.itemID)
+            : () => (service.acceptCandidateItem ? service.acceptCandidateItem(item.itemID) : service.acceptDicomSrItem(item.itemID));
+          write('Failed to accept candidate measurement.', fn);
+        };
+        const reject = () => {
+          candidateBridge?.clear();
+          if (service.rejectCandidateItem) {
+            write('Failed to reject candidate measurement.', () => service.rejectCandidateItem(item.itemID));
+          }
+        };
+        return (
+          <>
+            {draftNarrative && (
+              <p className="rr-candidate-draft-text" data-testid="candidate-draft-text">
+                {draftNarrative}
+              </p>
+            )}
+            <p className="rr-meas-origin">
+              {target ? (
+                <button
+                  type="button"
+                  className="rr-tag rr-source-tag rr-dicom-sr-tag rr-candidate-jump"
+                  data-testid="jump-candidate"
+                  title="Show candidate in the viewer"
+                  onClick={jump}
+                >
+                  {badgeLabel}
+                </button>
+              ) : (
+                <span
+                  className="rr-tag rr-source-tag rr-dicom-sr-tag"
+                  data-testid="candidate-badge"
+                  title="External AI candidate. Accept, edit, or reject before Generate and Sign."
+                >
+                  {badgeLabel}
+                </span>
+              )}
+              {aiState === 'pending' && (
+                <button
+                  type="button"
+                  className="rr-dicom-sr-accept"
+                  data-testid={srCandidate ? 'accept-dicom-sr' : 'accept-candidate'}
+                  disabled={locked}
+                  onClick={accept}
+                >
+                  Accept
+                </button>
+              )}
+              {service.rejectCandidateItem && (
+                <button
+                  type="button"
+                  className="rr-candidate-reject"
+                  data-testid="reject-candidate"
+                  disabled={locked}
+                  onClick={reject}
+                >
+                  Reject
+                </button>
+              )}
+            </p>
+          </>
+        );
+      })()}
     </li>
   );
 }
@@ -1346,10 +1480,12 @@ export default function ReportDataView({
   service,
   currentImage,
   detectedDicomSrs = [],
+  candidateBridge,
 }: {
   service: ReportingDataService;
   currentImage?: CurrentImageSource;
   detectedDicomSrs?: DetectedDicomSr[];
+  candidateBridge?: CandidateViewportBridge;
 }) {
   useServiceVersion(service, EVENTS);
   const [error, setError] = useState<string | null>(null);
@@ -1373,11 +1509,44 @@ export default function ReportDataView({
   // 'idle' is the moment before the load starts: it shows the skeleton too, not a blank panel.
   const loading = state !== 'ready' && state !== 'error';
   const items = service.getItems();
-  const groups = groupItems(items);
+  const comparisonRows = typeof service.getPriorComparisonRows === 'function' ? service.getPriorComparisonRows() : [];
+  const comparisonKey = items
+    .map(item => [item.itemID, item.itemText, JSON.stringify([
+        (item as { review?: unknown }).review ?? null,
+        (item as { Review?: unknown }).Review ?? null,
+        (item as { reviewDecision?: unknown }).reviewDecision ?? null,
+        (item as { ReviewDecision?: unknown }).ReviewDecision ?? null,
+      ])].join('|'))
+    .join(';');
+  useEffect(() => {
+    if (state === 'ready' && typeof service.refreshPriorComparison === 'function') {
+      void service.refreshPriorComparison();
+    }
+    // Reload when the report data changes (items added, edited, accepted or rejected, priors attached).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [service, state, comparisonKey]);
+  const jumpToComparisonRow = (row: PriorComparisonRow) => {
+    const item = row.currentCandidateId ? items.find(i => i.itemID === row.currentCandidateId) : undefined;
+    const target = item ? candidateViewportTarget(item) : null;
+    if (target && candidateBridge) {
+      void candidateBridge.onJump(target);
+    }
+    if (row.currentCandidateId && typeof document !== 'undefined') {
+      const element = Array.from(document.querySelectorAll('[data-item-id]')).find(
+        el => el.getAttribute('data-item-id') === row.currentCandidateId
+      );
+      element?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }
+  };
+  const rejectedCandidates = items.filter(item => isExternalAiCandidateItem(item) && candidateReviewState(item) === 'rejected');
+  const activeItems = rejectedCandidates.length > 0
+    ? items.filter(item => !(isExternalAiCandidateItem(item) && candidateReviewState(item) === 'rejected'))
+    : items;
+  const groups = groupItems(activeItems);
   const extraTypes = otherTypes(groups);
   // One "Other" section for every type without its own, not one raw-type heading each.
-  const others = otherItems(items);
-  const view: ViewProps = { service, onError: setError, locked, requestRemove: setRemoval };
+  const others = otherItems(activeItems);
+  const view: ViewProps = { service, onError: setError, locked, requestRemove: setRemoval, candidateBridge };
 
   // The question is for an item that is still there, on a report that can still be changed (the
   // assistant may have deleted it meanwhile, or the report been signed in another window).
@@ -1447,6 +1616,7 @@ export default function ReportDataView({
             {LETTER_GROUPS.map(group => (
               <ItemGroup key={group.type} group={group} items={groups[group.type] ?? []} {...groupProps} />
             ))}
+            <LesionComparisonSection rows={comparisonRows} onJump={jumpToComparisonRow} />
             {DRAFT_GROUPS.map(group => {
               const own = groups[group.type] ?? [];
               switch (group.type) {
@@ -1463,6 +1633,37 @@ export default function ReportDataView({
               }
             })}
             {others.length > 0 && <ItemGroup key={OTHER_GROUP.type} group={OTHER_GROUP} items={others} listOnly {...groupProps} />}
+            {rejectedCandidates.length > 0 && (
+              <details className="rr-group rr-kit rr-rejected-candidates" data-testid="rejected-candidates-section">
+                <summary className="rr-group-title">
+                  Rejected candidates ({rejectedCandidates.length})
+                </summary>
+                <ul className="rr-list">
+                  {rejectedCandidates.map(item => {
+                    const summaryText = item.itemType === 'Measurement'
+                      ? describeMeasurement(parseMeasurement(item.itemText))
+                      : candidateDraftText(item) || item.itemText;
+                    return (
+                      <li key={itemKey(item)} className="rr-rejected-candidate-row" data-testid={`rejected-candidate-${item.itemID}`}>
+                        <span className="rr-tag rr-source-tag rr-dicom-sr-tag">{candidateProvenanceLabel(item)}</span>
+                        <span className="rr-rejected-candidate-text">{summaryText}</span>
+                        {service.restoreCandidateItem && (
+                          <button
+                            type="button"
+                            className="rr-dicom-sr-accept"
+                            data-testid="restore-candidate"
+                            disabled={locked}
+                            onClick={() => write('Failed to restore candidate.', () => service.restoreCandidateItem(item.itemID))}
+                          >
+                            Restore
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            )}
           </>
         )}
       </div>
