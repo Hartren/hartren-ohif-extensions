@@ -98,6 +98,35 @@ describe('OrderStatusPanel', () => {
     expect(screen.getByText(/CT ABDOMEN.*\(Result sent\)/)).toBeTruthy();
   });
 
+  it('several signed reports answered the orders: links each one, none picked silently', async () => {
+    const { view } = panel(
+      twoOrders({
+        orders: [
+          order({ confirmed: false, worklistStatus: 'resultSent', signedReportId: 'rep-a', signedSessionId: 'ses-a' }),
+          order({ orderKey: 'o:k2', procedureText: 'CT ABDOMEN', confirmed: false, worklistStatus: 'resultSent', signedReportId: 'rep-b', signedSessionId: 'ses-b' }),
+        ],
+      })
+    );
+    view();
+    await flush();
+    const links = screen.getAllByRole('link') as HTMLAnchorElement[];
+    expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Open the signed report (CT CHEST WITHOUT CONTRAST)', 'https://www.hartren.com/user/reportCreator?session=ses-a&report=rep-a'],
+      ['Open the signed report (CT ABDOMEN)', 'https://www.hartren.com/user/reportCreator?session=ses-b&report=rep-b'],
+    ]);
+  });
+
+  it('gives the disabled Addendum button one description, not a repeated tooltip', async () => {
+    const { view } = panel(answer({ canConfirm: true, orders: [order({ worklistStatus: 'resultSent' })] }));
+    const { container } = view();
+    await flush();
+    const button = screen.getByRole('button', { name: 'Addendum' });
+    expect(button.getAttribute('aria-describedby')).toBe('rr-addendum-why');
+    expect(button.hasAttribute('title')).toBe(false);
+    const reason = "Addendum isn't available here yet.";
+    expect(Array.from(container.querySelectorAll('*')).filter(el => el.children.length === 0 && el.textContent === reason)).toHaveLength(1);
+  });
+
   it('all sent by someone else: no link, still Addendum', async () => {
     const { view } = panel(answer({ canConfirm: true, orders: [order({ worklistStatus: 'resultSent' })] }));
     view();

@@ -244,6 +244,8 @@ const AssistantChatPanel = ({
         s.finishTyping();
         showOnly(s, mapped);
       }
+      // Set now, not only on the next render: a second event before the re-render compares against this session.
+      activeSessionRef.current = sessionId;
       setActiveSessionId(sessionId);
       setIsLoadingSession(false);
       // A session started outside the chat (Reporting's New report) is not in the list yet.

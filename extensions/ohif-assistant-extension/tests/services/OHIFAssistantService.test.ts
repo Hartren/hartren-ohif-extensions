@@ -1,4 +1,4 @@
-import OHIFAssistantService, { ASSISTANT_TURN_FAILED, EXECUTION_ERROR_MESSAGE } from '../../src/services/OHIFAssistantService/OHIFAssistantService';
+import OHIFAssistantService, { ASSISTANT_TURN_FAILED, EXECUTION_ERROR_MESSAGE, NOT_SENT_VIEWER_HIDDEN } from '../../src/services/OHIFAssistantService/OHIFAssistantService';
 import { created, control } from '../__mocks__/assistant';
 
 const aiListeners: Array<(message: any) => void> = [];
@@ -1531,6 +1531,34 @@ describe('OHIFAssistantService session after destroy', () => {
     expect(state.publishAiMessage).toHaveBeenCalledWith('');
   });
 
+  it('says "Not sent" in the chat when a typed message is dropped while the viewer is hidden', () => {
+    sessionStorage.setItem('_radt', 'user-token');
+    const svc = make();
+    expect(svc.getAgent()).toBeTruthy();
+    svc.destroy();
+    const state = servicesManager.services.assistantStateService as any;
+    state.publishAiMessage.mockClear();
+    state.publishTurnEnded = jest.fn();
+    try {
+      svc.addMessage('typed just before hide');
+      expect(created).toHaveLength(1);
+      // The dots still clear, then the chat gets the visible line as the turn's reply.
+      expect(state.publishAiMessage.mock.calls.map((c: any[]) => c[0])).toEqual(['', NOT_SENT_VIEWER_HIDDEN]);
+      expect(state.publishTurnEnded).toHaveBeenCalledTimes(2);
+      expect(state.publishTurnEnded.mock.calls[0][0]).toEqual(expect.objectContaining({ abandoned: true }));
+      expect(state.publishTurnEnded.mock.calls[1][0]).toEqual({
+        result: NOT_SENT_VIEWER_HIDDEN,
+        toolCalls: 0,
+        failed: false,
+        hadExecutionError: false,
+        forOpenChat: true,
+      });
+      expect(NOT_SENT_VIEWER_HIDDEN).toBe('Not sent: the viewer was hidden.');
+    } finally {
+      delete state.publishTurnEnded;
+    }
+  });
+
   it('sends a message typed after returning to the viewer', () => {
     sessionStorage.setItem('_radt', 'user-token');
     const svc = make();
@@ -1711,6 +1739,26 @@ describe('OHIFAssistantService: a final dictation failure ends listening', () =>
     agent.emitError({ code: 'tts-failed', message: 'Voice reply failed', final: true });
     expect(stop).not.toHaveBeenCalled();
     expect(agent.getState().isListening).toBe(true);
+  });
+
+  it('does not re-enter when stopListening itself reports another final error', async () => {
+    const { agent } = await listeningAgent();
+    const original = Object.getPrototypeOf(agent).stopListening;
+    let emitted = 0;
+    const stop = jest.fn(function (this: any, force?: boolean) {
+      original.call(this, force);
+      // A client that reports the failure again, synchronously, while it is being stopped.
+      if (emitted < 5) {
+        emitted += 1;
+        agent.emitError({ code: 'transcription-failed', message: 'x', final: true });
+      }
+    });
+    agent.stopListening = stop;
+    agent.emitError({ code: 'transcription-failed', message: 'x', final: true });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(emitted).toBe(1);
+    expect(agent.getState().isListening).toBe(false);
+    expect((servicesManager.services as any).uiNotificationService.show).toHaveBeenCalledTimes(1);
   });
 
   it('does not stop again when the speech client already ended listening itself', async () => {

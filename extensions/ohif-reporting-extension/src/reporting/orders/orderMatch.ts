@@ -1,4 +1,5 @@
 import { camelizeKeys } from '../utils/camelizeKeys';
+import { resolveReportingWebUrl } from '../../sdk/hartrenConfig';
 
 /**
  * The report's HL7 order(s), as `POST /api/orders/match` and `PUT /api/orders/links` answer.
@@ -150,14 +151,40 @@ export function preChecked(match: OrderMatch): Set<OrderKey> {
   return new Set((confirmed.length ? confirmed : open).map(order => order.orderKey));
 }
 
-/** Where the signed report opens in Reporting on the web (same host as TEMPLATE_BUILDER_URL). */
-import { resolveReportingWebUrl } from '../../sdk/hartrenConfig';
-
-export const REPORTING_WEB_URL = 'https://www.hartren.com/user/reportCreator';
-
+/** Where the signed report opens in Reporting on the web: the configured Reporting web URL. */
 export function signedReportUrl(order: Pick<OrderSummary, 'signedReportId' | 'signedSessionId'>): string | null {
   if (!order.signedReportId || !order.signedSessionId) {
     return null;
   }
   return `${resolveReportingWebUrl()}?session=${encodeURIComponent(order.signedSessionId)}&report=${encodeURIComponent(order.signedReportId)}`;
+}
+
+/** One of the signed-in user's signed reports, with the orders on this accession it answered. */
+export interface SignedReportLink {
+  url: string;
+  orders: OrderSummary[];
+}
+
+/**
+ * The signed-in user's signed reports behind the orders, one entry per distinct report, in the order the
+ * orders list them. When different reports answered different orders, each is listed, so none is picked silently.
+ */
+export function signedReportLinks(orders: readonly OrderSummary[]): SignedReportLink[] {
+  const links: SignedReportLink[] = [];
+  const byReport = new Map<string, SignedReportLink>();
+  for (const order of orders) {
+    const url = signedReportUrl(order);
+    if (!url || !order.signedReportId) {
+      continue;
+    }
+    const existing = byReport.get(order.signedReportId);
+    if (existing) {
+      existing.orders.push(order);
+      continue;
+    }
+    const link = { url, orders: [order] };
+    byReport.set(order.signedReportId, link);
+    links.push(link);
+  }
+  return links;
 }
