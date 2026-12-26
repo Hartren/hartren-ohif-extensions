@@ -10,12 +10,17 @@ import { subscribeToActiveViewportImage } from '../reporting/currentImage';
 import { readOhifLaunchContext } from './ohifLaunchContext';
 import type {
   AdapterCapabilities,
+  BoundingBox,
   CaptureOptions,
   ExternalAiGeometry,
   ImageRef,
   LaunchContext,
   RefinementHook,
+  RefinementPrompt,
+  RefinementRequest,
+  RefinementResult,
   SegRef,
+  SliceRange,
   StudyContext,
   Unsubscribe,
   ViewerAdapter,
@@ -47,6 +52,7 @@ interface OhifInstance {
   StudyDescription?: unknown;
   BodyPartExamined?: unknown;
   SOPInstanceUID?: unknown;
+  InstanceNumber?: unknown;
 }
 
 interface OhifDisplaySet {
@@ -143,6 +149,12 @@ interface OhifServices {
       getCurrentImageIdIndex?(): number;
       setImageIdIndex?(index: number): unknown;
       render?(): void;
+      element?: HTMLElement | null;
+      /** Cornerstone3D: world (patient) coordinates to canvas CSS pixels. */
+      worldToCanvas?(world: [number, number, number]): ArrayLike<number>;
+      getImageData?(): unknown;
+      getCanvas?(): HTMLCanvasElement | null | undefined;
+      canvas?: HTMLCanvasElement | null;
     } | null | undefined;
   };
   segmentationService?: OhifSegmentationService;
@@ -174,10 +186,37 @@ interface SegOverlayChange {
   readonly previousActiveSegment?: { readonly segmentationId: string; readonly segmentIndex: number };
 }
 
+interface BoxOverlayChange {
+  readonly kind: 'box';
+  readonly overlay: BoundingBox;
+  readonly viewportId?: string;
+  readonly cleanup?: () => void;
+}
+
+interface SliceRangeOverlayChange {
+  readonly kind: 'slice-range';
+  readonly overlay: SliceRange;
+  readonly viewportId?: string;
+  readonly startIndex: number;
+  readonly endIndex: number;
+  readonly currentIndex: number;
+  readonly cleanup?: () => void;
+}
+
 type ActiveOverlayState =
   | ({ readonly kind: 'seg' } & SegOverlayChange)
-  | { readonly kind: 'box'; readonly overlay: Extract<ExternalAiGeometry, { kind: 'box' }> }
-  | { readonly kind: 'slice-range'; readonly overlay: Extract<ExternalAiGeometry, { kind: 'slice-range' }> };
+  | BoxOverlayChange
+  | SliceRangeOverlayChange;
+
+/** Optional custom overlay renderer for box and slice-range geometry highlights. */
+export interface OhifOverlayRenderer {
+  showBox?(viewportId: string, box: BoundingBox): (() => void) | void;
+  showSliceRange?(
+    viewportId: string,
+    range: SliceRange,
+    resolved: { readonly startIndex: number; readonly endIndex: number; readonly currentIndex: number },
+  ): (() => void) | void;
+}
 
 const UID = /^[0-9]+(\.[0-9]+)*$/;
 const isUid = (value: unknown): value is string => typeof value === 'string' && value.length <= 64 && UID.test(value);
@@ -223,24 +262,34 @@ export interface OhifViewerAdapterOptions {
   readonly href?: () => string;
   /** The viewer's window, for hashchange. Defaults to window. */
   readonly window?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
+  /** Optional custom renderer for bounding-box and slice-range overlays. */
+  readonly overlayRenderer?: OhifOverlayRenderer;
+  /**
+   * Enables execution of registered refinement hooks (e.g. an Apache-2.0 MedSAM2-compatible provider).
+   * Off by default so refinement stays disabled unless explicitly opted in and a provider is registered.
+   */
+  readonly enableRefinement?: boolean;
 }
 
 export class OhifViewerAdapter implements ViewerAdapter {
   readonly id = 'ohif';
-  readonly capabilities: AdapterCapabilities = {
-    measurements: true,
-    focusMeasurement: true,
-    captureImage: true,
-    keyImages: false,
-    launchContext: true,
-    showImage: true,
-    showOverlay: true,
-    // Interactive refinement is not executed yet: registered hooks are stored for a later milestone.
-    refinement: false,
-  };
+  get capabilities(): AdapterCapabilities {
+    return {
+      measurements: true,
+      focusMeasurement: true,
+      captureImage: true,
+      keyImages: false,
+      launchContext: true,
+      showImage: true,
+      showOverlay: true,
+      refinement: this.refinementEnabled && this.refinementHooks.size > 0,
+    };
+  }
   private readonly servicesManager: OhifServicesManager;
   private readonly href: () => string;
   private readonly win: Pick<Window, 'addEventListener' | 'removeEventListener'> | undefined;
+  private readonly overlayRenderer: OhifOverlayRenderer | undefined;
+  private readonly refinementEnabled: boolean;
   private readonly refinementHooks = new Set<RefinementHook>();
   private activeOverlay: ActiveOverlayState | null = null;
   /** Bumped by every showOverlay/clearOverlay so a SEG load that finishes late does not re-apply. */
@@ -257,6 +306,8 @@ export class OhifViewerAdapter implements ViewerAdapter {
     this.servicesManager = servicesManager;
     this.href = options.href ?? (() => window.location.href);
     this.win = options.window ?? (typeof window === 'undefined' ? undefined : window);
+    this.overlayRenderer = options.overlayRenderer;
+    this.refinementEnabled = options.enableRefinement === true;
   }
 
   private get services(): OhifServices {
@@ -388,6 +439,15 @@ export class OhifViewerAdapter implements ViewerAdapter {
    * instance). Used when another app selects a finding over FHIRcast. An image this viewer does not have is ignored.
    */
   showImage(image: Partial<ImageRef>): Promise<void> | void {
+    const shown = this.navigateToImage(image);
+    return typeof shown === 'boolean' ? undefined : shown.then(() => undefined);
+  }
+
+  /**
+   * Navigates the active viewport to an image and reports whether the target series (and SOP instance, when named)
+   * was found in this viewer and requested on the active viewport. False means nothing was changed.
+   */
+  private navigateToImage(image: Partial<ImageRef>): boolean | Promise<boolean> {
     try {
       const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
       const inStudy = (set: OhifDisplaySet) => !image.studyInstanceUid || !isUid(set.StudyInstanceUID) || set.StudyInstanceUID === image.studyInstanceUid;
@@ -397,13 +457,13 @@ export class OhifViewerAdapter implements ViewerAdapter {
         sets.find(s => inStudy(s) && hasInstance(s));
       const uid = text(set?.displaySetInstanceUID);
       if (!set || !uid) {
-        return;
+        return false;
       }
       const instances = set.instances ?? [];
       const at = image.sopInstanceUid ? instances.findIndex(i => i.SOPInstanceUID === image.sopInstanceUid) : 0;
       // The series is here but the named instance is not: an image this viewer does not have, ignored.
       if (image.sopInstanceUid && at < 0) {
-        return;
+        return false;
       }
       // A single multi-frame instance: the frame is the image index.
       const frameIndex = instances.length <= 1 && image.frame && image.frame > 1 ? image.frame - 1 : 0;
@@ -411,13 +471,14 @@ export class OhifViewerAdapter implements ViewerAdapter {
       const grid = this.services.viewportGridService;
       const viewportId = this.activeViewportId();
       if (!viewportId) {
-        return;
+        return false;
       }
       const shown = grid?.getState?.()?.viewports?.get(viewportId)?.displaySetInstanceUIDs ?? [];
       const viewport = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId);
       if (shown.includes(uid) && viewport?.setImageIdIndex) {
         // Cornerstone3D can return a Promise; a rejection is ignored like any other failure here.
-        return settle(viewport.setImageIdIndex(index));
+        const settled = settle(viewport.setImageIdIndex(index));
+        return settled ? settled.then(() => true) : true;
       }
       const update: ViewportDisplaySetsUpdate = {
         viewportId,
@@ -425,11 +486,49 @@ export class OhifViewerAdapter implements ViewerAdapter {
         viewportOptions: { initialImageOptions: { index } },
       };
       if (grid?.setDisplaySetsForViewports) {
-        return settle(grid.setDisplaySetsForViewports([update]));
+        const settled = settle(grid.setDisplaySetsForViewports([update]));
+        return settled ? settled.then(() => true) : true;
       }
-      grid?.setDisplaySetsForViewport?.(update);
+      if (grid?.setDisplaySetsForViewport) {
+        grid.setDisplaySetsForViewport(update);
+        return true;
+      }
+      return false;
     } catch {
       // Ignored, as the contract says.
+      return false;
+    }
+  }
+
+  /**
+   * True when the active viewport shows the overlay's series and, when the viewport reports its current image
+   * index, that index is the overlay's SOP instance (and frame of a single multi-frame instance).
+   */
+  private isBoxTargetDisplayed(overlay: BoundingBox, viewportId: string): boolean {
+    try {
+      const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+      const set =
+        sets.find(s => s.SeriesInstanceUID === overlay.seriesInstanceUid) ??
+        sets.find(s => (s.instances ?? []).some(i => i.SOPInstanceUID === overlay.sopInstanceUid));
+      const uid = text(set?.displaySetInstanceUID);
+      if (!set || !uid) {
+        return false;
+      }
+      const shown = this.services.viewportGridService?.getState?.()?.viewports?.get(viewportId)?.displaySetInstanceUIDs;
+      if (shown && !shown.includes(uid)) {
+        return false;
+      }
+      const instances = set.instances ?? [];
+      const at = instances.findIndex(i => i.SOPInstanceUID === overlay.sopInstanceUid);
+      if (at < 0) {
+        return false;
+      }
+      const frameIndex = instances.length <= 1 && overlay.frameNumber && overlay.frameNumber > 1 ? overlay.frameNumber - 1 : 0;
+      const expected = at + frameIndex;
+      const current = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId)?.getCurrentImageIdIndex?.();
+      return typeof current !== 'number' || current === expected;
+    } catch {
+      return false;
     }
   }
 
@@ -448,8 +547,8 @@ export class OhifViewerAdapter implements ViewerAdapter {
     this.segOverlayInFlight = overlay.kind === 'seg' ? token : null;
     this.dropHandedOverRepresentation();
     try {
-      if (this.activeOverlay?.kind === 'seg') {
-        this.restoreSegOverlay(this.activeOverlay);
+      if (this.activeOverlay) {
+        this.restoreActiveOverlay(this.activeOverlay);
       }
       this.activeOverlay = null;
       switch (overlay.kind) {
@@ -458,11 +557,11 @@ export class OhifViewerAdapter implements ViewerAdapter {
           return;
         }
         case 'box': {
-          this.activeOverlay = { kind: 'box', overlay };
+          await this.showBoxOverlay(overlay, token);
           return;
         }
         case 'slice-range': {
-          this.activeOverlay = { kind: 'slice-range', overlay };
+          await this.showSliceRangeOverlay(overlay, token);
           return;
         }
         default: {
@@ -491,8 +590,8 @@ export class OhifViewerAdapter implements ViewerAdapter {
     try {
       const active = this.activeOverlay;
       this.activeOverlay = null;
-      if (active?.kind === 'seg') {
-        this.restoreSegOverlay(active);
+      if (active) {
+        this.restoreActiveOverlay(active);
       }
     } catch {
       // Ignored, as the contract says.
@@ -556,6 +655,175 @@ export class OhifViewerAdapter implements ViewerAdapter {
   /** Returns currently registered refinement hooks (read-only snapshot). */
   getRefinementHooks(): readonly RefinementHook[] {
     return Array.from(this.refinementHooks);
+  }
+
+  /**
+   * Invokes registered refinement providers when refinement is config-enabled and at least one
+   * provider is registered. Returns the first non-null RefinementResult, or null otherwise.
+   */
+  async invokeRefinement(
+    candidate: Pick<RefinementRequest, 'candidateId' | 'geometry' | 'image'>,
+    prompt?: RefinementPrompt,
+  ): Promise<RefinementResult | null> {
+    if (!this.refinementEnabled || this.refinementHooks.size === 0) {
+      return null;
+    }
+    const request: RefinementRequest = {
+      candidateId: candidate.candidateId,
+      geometry: candidate.geometry,
+      ...(candidate.image ? { image: candidate.image } : {}),
+      ...(prompt ? { prompt } : {}),
+    };
+    for (const hook of Array.from(this.refinementHooks)) {
+      try {
+        const result = await hook(request);
+        if (result !== null && result !== undefined) {
+          return result;
+        }
+      } catch {
+        // A failing provider never crashes the viewer or blocks other providers.
+      }
+    }
+    return null;
+  }
+
+  private restoreActiveOverlay(active: ActiveOverlayState): void {
+    switch (active.kind) {
+      case 'seg':
+        this.restoreSegOverlay(active);
+        return;
+      case 'box':
+      case 'slice-range': {
+        try {
+          active.cleanup?.();
+        } catch {
+          // Ignored.
+        }
+        const renderViewportId = active.viewportId ?? this.activeViewportId();
+        if (renderViewportId) {
+          this.services.cornerstoneViewportService?.getCornerstoneViewport?.(renderViewportId)?.render?.();
+        }
+        return;
+      }
+      default: {
+        const _exhaustive: never = active;
+        void _exhaustive;
+      }
+    }
+  }
+
+  private async showBoxOverlay(overlay: BoundingBox, token: number): Promise<void> {
+    if (
+      !Number.isFinite(overlay.x) ||
+      !Number.isFinite(overlay.y) ||
+      !Number.isFinite(overlay.width) ||
+      !Number.isFinite(overlay.height) ||
+      overlay.x < 0 ||
+      overlay.y < 0 ||
+      overlay.width <= 0 ||
+      overlay.height <= 0
+    ) {
+      return;
+    }
+    const navigated = await this.navigateToImage({
+      seriesInstanceUid: overlay.seriesInstanceUid,
+      sopInstanceUid: overlay.sopInstanceUid,
+      ...(overlay.frameNumber !== undefined ? { frame: overlay.frameNumber } : {}),
+    });
+    if (token !== this.overlayToken) {
+      return;
+    }
+    const viewportId = this.activeViewportId();
+    // Never draw the box over whatever image happens to be displayed when the target is missing.
+    if (!navigated || !viewportId || !this.isBoxTargetDisplayed(overlay, viewportId)) {
+      return;
+    }
+    let cleanup: (() => void) | undefined;
+    if (this.overlayRenderer?.showBox) {
+      const dispose = this.overlayRenderer.showBox(viewportId, overlay);
+      if (typeof dispose === 'function') {
+        cleanup = dispose;
+      }
+    } else {
+      const viewport = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId);
+      cleanup = attachDomBoxOverlay(viewport, overlay, () => this.isBoxTargetDisplayed(overlay, viewportId));
+    }
+    if (viewportId) {
+      this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId)?.render?.();
+    }
+    this.activeOverlay = {
+      kind: 'box',
+      overlay,
+      ...(viewportId ? { viewportId } : {}),
+      ...(cleanup ? { cleanup } : {}),
+    };
+  }
+
+  private async showSliceRangeOverlay(overlay: SliceRange, token: number): Promise<void> {
+    if (
+      !Number.isInteger(overlay.startInstanceNumber) ||
+      !Number.isInteger(overlay.endInstanceNumber) ||
+      overlay.startInstanceNumber < 1 ||
+      overlay.endInstanceNumber < overlay.startInstanceNumber
+    ) {
+      return;
+    }
+    const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+    const set = sets.find(s => s.SeriesInstanceUID === overlay.seriesInstanceUid);
+    const uid = text(set?.displaySetInstanceUID);
+    const viewportId = this.activeViewportId();
+    if (!set || !uid || !viewportId) {
+      return;
+    }
+    const instances = set.instances ?? [];
+    const { startIndex, endIndex } = resolveSliceRangeIndices(instances, overlay.startInstanceNumber, overlay.endInstanceNumber);
+    const targetIndex = Math.floor((startIndex + endIndex) / 2);
+
+    const grid = this.services.viewportGridService;
+    const shown = grid?.getState?.()?.viewports?.get(viewportId)?.displaySetInstanceUIDs ?? [];
+    const viewport = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId);
+    if (shown.includes(uid) && viewport?.setImageIdIndex) {
+      await settle(viewport.setImageIdIndex(targetIndex));
+    } else {
+      const update: ViewportDisplaySetsUpdate = {
+        viewportId,
+        displaySetInstanceUIDs: [uid],
+        viewportOptions: { initialImageOptions: { index: targetIndex } },
+      };
+      if (grid?.setDisplaySetsForViewports) {
+        await settle(grid.setDisplaySetsForViewports([update]));
+      } else {
+        grid?.setDisplaySetsForViewport?.(update);
+      }
+    }
+    if (token !== this.overlayToken) {
+      return;
+    }
+
+    let cleanup: (() => void) | undefined;
+    if (this.overlayRenderer?.showSliceRange) {
+      const dispose = this.overlayRenderer.showSliceRange(viewportId, overlay, {
+        startIndex,
+        endIndex,
+        currentIndex: targetIndex,
+      });
+      if (typeof dispose === 'function') {
+        cleanup = dispose;
+      }
+    } else {
+      const currentViewport = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId);
+      cleanup = attachDomSliceRangeOverlay(currentViewport?.element, overlay);
+    }
+    this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId)?.render?.();
+    this.activeOverlay = {
+      kind: 'slice-range',
+      overlay,
+      viewportId,
+      startIndex,
+      endIndex,
+      currentIndex: targetIndex,
+      ...(cleanup ? { cleanup } : {}),
+    };
   }
 
   private async showSegOverlay(overlay: SegRef, token: number): Promise<void> {
@@ -882,5 +1150,255 @@ function toViewerMeasurement(m: OhifMeasurement): ViewerMeasurement | null {
     image: { studyInstanceUid, seriesInstanceUid, sopInstanceUid, ...(frame !== undefined ? { frame } : {}) },
     kind,
     ...(label ? { label } : {}),
+  };
+}
+
+function parseInstanceNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && /^-?[0-9]+$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return undefined;
+}
+
+function resolveSliceRangeIndices(
+  instances: readonly OhifInstance[],
+  startInstanceNumber: number,
+  endInstanceNumber: number,
+): { startIndex: number; endIndex: number } {
+  if (instances.length === 0) {
+    return { startIndex: 0, endIndex: 0 };
+  }
+  const matching: number[] = [];
+  for (let i = 0; i < instances.length; i++) {
+    const num = parseInstanceNumber(instances[i]?.InstanceNumber);
+    if (num !== undefined && num >= startInstanceNumber && num <= endInstanceNumber) {
+      matching.push(i);
+    }
+  }
+  if (matching.length > 0) {
+    return { startIndex: matching[0], endIndex: matching[matching.length - 1] };
+  }
+  const maxIndex = instances.length - 1;
+  const startIndex = Math.max(0, Math.min(maxIndex, startInstanceNumber - 1));
+  const endIndex = Math.max(startIndex, Math.min(maxIndex, endInstanceNumber - 1));
+  return { startIndex, endIndex };
+}
+
+type CornerstoneViewportLike = NonNullable<
+  ReturnType<NonNullable<NonNullable<OhifServices['cornerstoneViewportService']>['getCornerstoneViewport']>>
+>;
+
+type Point3Tuple = [number, number, number];
+
+const BOX_REPOSITION_EVENTS = [
+  'CORNERSTONE_CAMERA_MODIFIED',
+  'CAMERA_MODIFIED',
+  'CORNERSTONE_IMAGE_RENDERED',
+  'IMAGE_RENDERED',
+] as const;
+
+function finitePoint(value: ArrayLike<number> | undefined | null): [number, number] | null {
+  if (!value || value.length < 2) {
+    return null;
+  }
+  const x = Number(value[0]);
+  const y = Number(value[1]);
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
+}
+
+/** Maps image pixel coordinates (column, row) of the displayed image to world coordinates. */
+function imageToWorldMapper(viewport: CornerstoneViewportLike): ((i: number, j: number) => Point3Tuple | null) | null {
+  let data: Record<string, unknown> | undefined;
+  try {
+    const raw = viewport.getImageData?.();
+    data = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined;
+  } catch {
+    data = undefined;
+  }
+  if (!data) {
+    return null;
+  }
+  const nested = data.imageData as { indexToWorld?: unknown } | undefined;
+  const indexToWorld =
+    typeof data.indexToWorld === 'function'
+      ? (data.indexToWorld as (p: Point3Tuple) => ArrayLike<number>)
+      : nested && typeof nested.indexToWorld === 'function'
+        ? (nested.indexToWorld as (p: Point3Tuple) => ArrayLike<number>)
+        : undefined;
+  if (indexToWorld) {
+    return (i, j) => {
+      const w = indexToWorld([i, j, 0]);
+      if (!w || w.length < 3) {
+        return null;
+      }
+      const out: Point3Tuple = [Number(w[0]), Number(w[1]), Number(w[2])];
+      return out.every(Number.isFinite) ? out : null;
+    };
+  }
+  const origin = data.origin as ArrayLike<number> | undefined;
+  const spacing = data.spacing as ArrayLike<number> | undefined;
+  const direction = data.direction as ArrayLike<number> | undefined;
+  if (!origin || origin.length < 3 || !spacing || spacing.length < 2 || !direction || direction.length < 6) {
+    return null;
+  }
+  const o = [Number(origin[0]), Number(origin[1]), Number(origin[2])];
+  const sx = Number(spacing[0]);
+  const sy = Number(spacing[1]);
+  const dir = Array.from({ length: 6 }, (_, k) => Number(direction[k]));
+  if (![...o, sx, sy, ...dir].every(Number.isFinite)) {
+    return null;
+  }
+  return (i, j) => [
+    o[0] + i * sx * dir[0] + j * sy * dir[3],
+    o[1] + i * sx * dir[1] + j * sy * dir[4],
+    o[2] + i * sx * dir[2] + j * sy * dir[5],
+  ];
+}
+
+/**
+ * Projects an image-space box to CSS pixels on the viewport element through Cornerstone's
+ * image-to-world and worldToCanvas transforms. Returns null when the viewport has no transform API.
+ */
+function projectBoxToCanvas(
+  viewport: CornerstoneViewportLike,
+  element: HTMLElement,
+  box: BoundingBox,
+): { left: number; top: number; width: number; height: number } | null {
+  if (typeof viewport.worldToCanvas !== 'function') {
+    return null;
+  }
+  const toWorld = imageToWorldMapper(viewport);
+  if (!toWorld) {
+    return null;
+  }
+  const corners: Array<[number, number]> = [
+    [box.x, box.y],
+    [box.x + box.width, box.y],
+    [box.x, box.y + box.height],
+    [box.x + box.width, box.y + box.height],
+  ];
+  const projected: Array<[number, number]> = [];
+  for (const [i, j] of corners) {
+    const world = toWorld(i, j);
+    if (!world) {
+      return null;
+    }
+    const canvas = finitePoint(viewport.worldToCanvas(world));
+    if (!canvas) {
+      return null;
+    }
+    projected.push(canvas);
+  }
+  // worldToCanvas yields canvas CSS pixels; offset by the canvas position inside the viewport element.
+  let offsetX = 0;
+  let offsetY = 0;
+  try {
+    const canvasEl = viewport.getCanvas?.() ?? viewport.canvas ?? element.querySelector?.('canvas') ?? null;
+    if (canvasEl && canvasEl !== (element as unknown) && typeof canvasEl.getBoundingClientRect === 'function') {
+      const c = canvasEl.getBoundingClientRect();
+      const e = element.getBoundingClientRect();
+      offsetX = c.left - e.left - (element.clientLeft || 0);
+      offsetY = c.top - e.top - (element.clientTop || 0);
+    }
+  } catch {
+    offsetX = 0;
+    offsetY = 0;
+  }
+  const xs = projected.map(p => p[0] + offsetX);
+  const ys = projected.map(p => p[1] + offsetY);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+}
+
+function attachDomBoxOverlay(
+  viewport: CornerstoneViewportLike | null | undefined,
+  box: BoundingBox,
+  isTargetDisplayed: () => boolean,
+): (() => void) | undefined {
+  const element = viewport?.element;
+  if (!viewport || !element || typeof document === 'undefined') {
+    return undefined;
+  }
+  // Without a coordinate transform the box cannot be placed correctly; draw nothing rather than misaligned pixels.
+  if (!projectBoxToCanvas(viewport, element, box)) {
+    return undefined;
+  }
+  const node = document.createElement('div');
+  node.setAttribute('data-hartren-overlay', 'box');
+  node.style.position = 'absolute';
+  node.style.pointerEvents = 'none';
+  node.style.border = '2px solid rgb(56, 189, 248)';
+  node.style.boxSizing = 'border-box';
+  element.appendChild(node);
+
+  const reposition = () => {
+    try {
+      const rect = isTargetDisplayed() ? projectBoxToCanvas(viewport, element, box) : null;
+      if (!rect) {
+        node.style.display = 'none';
+        return;
+      }
+      node.style.display = '';
+      node.style.left = `${rect.left}px`;
+      node.style.top = `${rect.top}px`;
+      node.style.width = `${rect.width}px`;
+      node.style.height = `${rect.height}px`;
+    } catch {
+      node.style.display = 'none';
+    }
+  };
+  reposition();
+
+  for (const name of BOX_REPOSITION_EVENTS) {
+    element.addEventListener(name, reposition);
+  }
+  const view = element.ownerDocument?.defaultView;
+  view?.addEventListener?.('resize', reposition);
+  let observer: { disconnect(): void } | undefined;
+  const ResizeObserverCtor = (view as unknown as { ResizeObserver?: new (cb: () => void) => { observe(t: Element): void; disconnect(): void } } | null | undefined)
+    ?.ResizeObserver ?? (typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined);
+  if (ResizeObserverCtor) {
+    try {
+      const ro = new ResizeObserverCtor(reposition);
+      ro.observe(element);
+      observer = ro;
+    } catch {
+      observer = undefined;
+    }
+  }
+
+  return () => {
+    for (const name of BOX_REPOSITION_EVENTS) {
+      element.removeEventListener(name, reposition);
+    }
+    view?.removeEventListener?.('resize', reposition);
+    observer?.disconnect();
+    node.remove();
+  };
+}
+
+function attachDomSliceRangeOverlay(element: HTMLElement | null | undefined, range: SliceRange): (() => void) | undefined {
+  if (!element || typeof document === 'undefined') {
+    return undefined;
+  }
+  const node = document.createElement('div');
+  node.setAttribute('data-hartren-overlay', 'slice-range');
+  node.style.position = 'absolute';
+  node.style.pointerEvents = 'none';
+  node.style.top = '8px';
+  node.style.right = '8px';
+  node.style.padding = '2px 8px';
+  node.style.borderRadius = '4px';
+  node.style.background = 'rgba(15, 23, 42, 0.75)';
+  node.style.color = 'rgb(248, 250, 252)';
+  node.style.fontSize = '12px';
+  node.textContent = `Slices ${range.startInstanceNumber}–${range.endInstanceNumber}`;
+  element.appendChild(node);
+  return () => {
+    node.remove();
   };
 }

@@ -104,10 +104,29 @@ export interface SliceRange {
 
 export type ExternalAiGeometry = SegRef | BoundingBox | SliceRange;
 
+/** Interactive prompt for a commercial-safe refinement provider (e.g. MedSAM2-compatible click or box prompt). */
+export type RefinementPrompt =
+  | {
+      readonly kind: 'point';
+      readonly x: number;
+      readonly y: number;
+      readonly label?: 'positive' | 'negative';
+      readonly frameNumber?: number;
+    }
+  | {
+      readonly kind: 'box';
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+      readonly frameNumber?: number;
+    };
+
 export interface RefinementRequest {
   readonly candidateId: string;
   readonly geometry: ExternalAiGeometry;
   readonly image?: ImageRef;
+  readonly prompt?: RefinementPrompt;
 }
 
 export interface RefinementResult {
@@ -139,4 +158,9 @@ export interface ViewerAdapter {
   clearOverlay?(): void | Promise<void>;
   /** Registers an interactive refinement hook and returns an unsubscribe callback. */
   registerRefinementHook?(hook: RefinementHook): Unsubscribe | void;
+  /** Invokes registered refinement providers for a candidate and optional click/box prompt. */
+  invokeRefinement?(
+    candidate: Pick<RefinementRequest, 'candidateId' | 'geometry' | 'image'>,
+    prompt?: RefinementPrompt,
+  ): Promise<RefinementResult | null>;
 }

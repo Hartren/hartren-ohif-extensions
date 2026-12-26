@@ -794,3 +794,348 @@ describe('OhifViewerAdapter UID validation', () => {
     });
   });
 });
+
+describe('OhifViewerAdapter Box, SliceRange, and RefinementHook support', () => {
+  function createRichViewer(options?: { enableRefinement?: boolean }) {
+    const setImageIdIndex = jest.fn();
+    const render = jest.fn();
+    const showBoxDispose = jest.fn();
+    const showRangeDispose = jest.fn();
+    const showBox = jest.fn(() => showBoxDispose);
+    const showSliceRange = jest.fn(() => showRangeDispose);
+
+    const ctDisplaySet = {
+      displaySetInstanceUID: 'ds-ct-1',
+      StudyInstanceUID: STUDY,
+      SeriesInstanceUID: SERIES_CT,
+      instances: [
+        { SOPInstanceUID: SOP_CT_1, InstanceNumber: 10 },
+        { SOPInstanceUID: '1.2.840.113619.2.55.3.100.1.2', InstanceNumber: 11 },
+        { SOPInstanceUID: '1.2.840.113619.2.55.3.100.1.3', InstanceNumber: 12 },
+        { SOPInstanceUID: '1.2.840.113619.2.55.3.100.1.4', InstanceNumber: 13 },
+        { SOPInstanceUID: '1.2.840.113619.2.55.3.100.1.5', InstanceNumber: 14 },
+      ],
+    };
+
+    const viewports = new Map([['vp-1', { displaySetInstanceUIDs: ['ds-ct-1'] }]]);
+    const services = {
+      displaySetService: {
+        getActiveDisplaySets: jest.fn(() => [ctDisplaySet]),
+      },
+      viewportGridService: {
+        getActiveViewportId: jest.fn(() => 'vp-1'),
+        getState: jest.fn(() => ({ activeViewportId: 'vp-1', viewports })),
+        setDisplaySetsForViewports: jest.fn(),
+      },
+      cornerstoneViewportService: {
+        getCornerstoneViewport: jest.fn(() => ({
+          setImageIdIndex,
+          render,
+        })),
+      },
+    };
+
+    const adapter = new OhifViewerAdapter(
+      { services },
+      {
+        overlayRenderer: { showBox, showSliceRange },
+        ...(options?.enableRefinement !== undefined ? { enableRefinement: options.enableRefinement } : {}),
+      },
+    );
+
+    return {
+      adapter,
+      mocks: { setImageIdIndex, render, showBox, showBoxDispose, showSliceRange, showRangeDispose },
+    };
+  }
+
+  it('renders and clears a Box overlay cleanly without breaking subsequent overlays', async () => {
+    const { adapter, mocks } = createRichViewer();
+    const box = {
+      kind: 'box' as const,
+      seriesInstanceUid: SERIES_CT,
+      sopInstanceUid: '1.2.840.113619.2.55.3.100.1.2',
+      x: 40,
+      y: 60,
+      width: 120,
+      height: 90,
+    };
+
+    await adapter.showOverlay(box);
+    expect(mocks.setImageIdIndex).toHaveBeenCalledWith(1);
+    expect(mocks.showBox).toHaveBeenCalledWith('vp-1', box);
+    expect(mocks.render).toHaveBeenCalled();
+
+    adapter.clearOverlay();
+    expect(mocks.showBoxDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores Box overlays with invalid bounds', async () => {
+    const { adapter, mocks } = createRichViewer();
+    await adapter.showOverlay({
+      kind: 'box',
+      seriesInstanceUid: SERIES_CT,
+      sopInstanceUid: SOP_CT_1,
+      x: 10,
+      y: 10,
+      width: 0,
+      height: 20,
+    });
+    expect(mocks.showBox).not.toHaveBeenCalled();
+  });
+
+  it('navigates to the midpoint of a SliceRange overlay and clears cleanly', async () => {
+    const { adapter, mocks } = createRichViewer();
+    const range = {
+      kind: 'slice-range' as const,
+      seriesInstanceUid: SERIES_CT,
+      startInstanceNumber: 11,
+      endInstanceNumber: 13,
+    };
+
+    await adapter.showOverlay(range);
+    // Instance numbers 11..13 map to indices 1..3; midpoint is index 2.
+    expect(mocks.setImageIdIndex).toHaveBeenCalledWith(2);
+    expect(mocks.showSliceRange).toHaveBeenCalledWith('vp-1', range, {
+      startIndex: 1,
+      endIndex: 3,
+      currentIndex: 2,
+    });
+    expect(mocks.render).toHaveBeenCalled();
+
+    adapter.clearOverlay();
+    expect(mocks.showRangeDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps refinement disabled by default and invokes registered providers when config-enabled', async () => {
+    // Off by default even if a hook is registered.
+    {
+      const { adapter } = createRichViewer();
+      const hook = jest.fn(() => ({
+        geometry: { kind: 'seg' as const, seriesInstanceUid: SERIES_SEG, segmentNumber: 1 },
+      }));
+      adapter.registerRefinementHook(hook);
+      expect(adapter.capabilities.refinement).toBe(false);
+      const res = await adapter.invokeRefinement(
+        { candidateId: 'cand-1', geometry: { kind: 'box', seriesInstanceUid: SERIES_CT, sopInstanceUid: SOP_CT_1, x: 1, y: 1, width: 10, height: 10 } },
+        { kind: 'point', x: 5, y: 5, label: 'positive' },
+      );
+      expect(res).toBeNull();
+      expect(hook).not.toHaveBeenCalled();
+    }
+
+    // Enabled via config, off until a provider is registered, then active until unsubscribed.
+    {
+      const { adapter, mocks } = createRichViewer({ enableRefinement: true });
+      expect(adapter.capabilities.refinement).toBe(false);
+
+      const failingHook = jest.fn(() => {
+        throw new Error('provider unavailable');
+      });
+      const refinedBox = {
+        kind: 'box' as const,
+        seriesInstanceUid: SERIES_CT,
+        sopInstanceUid: SOP_CT_1,
+        x: 12,
+        y: 14,
+        width: 55,
+        height: 45,
+      };
+      const workingHook = jest.fn(async () => ({
+        geometry: refinedBox,
+        measurements: [{ name: 'Long axis', value: 14.2, unit: 'mm' }],
+      }));
+
+      const unsubFail = adapter.registerRefinementHook(failingHook);
+      const unsubWork = adapter.registerRefinementHook(workingHook);
+      expect(adapter.capabilities.refinement).toBe(true);
+
+      const bridge = new CandidateViewportBridge(adapter);
+      const prompt = { kind: 'box' as const, x: 10, y: 10, width: 60, height: 50 };
+      const result = await bridge.onRefine(
+        { candidateId: 'cand-2', geometry: { kind: 'box', seriesInstanceUid: SERIES_CT, sopInstanceUid: SOP_CT_1, x: 10, y: 10, width: 60, height: 50 } },
+        prompt,
+      );
+
+      expect(failingHook).toHaveBeenCalledTimes(1);
+      expect(workingHook).toHaveBeenCalledWith(
+        expect.objectContaining({ candidateId: 'cand-2', prompt }),
+      );
+      expect(result?.geometry).toEqual(refinedBox);
+      // CandidateViewportBridge refreshes the overlay with the refined geometry.
+      expect(mocks.showBox).toHaveBeenCalledWith('vp-1', refinedBox);
+
+      unsubFail();
+      unsubWork();
+      expect(adapter.capabilities.refinement).toBe(false);
+      const afterUnsub = await adapter.invokeRefinement({
+        candidateId: 'cand-2',
+        geometry: refinedBox,
+      });
+      expect(afterUnsub).toBeNull();
+    }
+  });
+});
+
+describe('OhifViewerAdapter default Box overlay placement', () => {
+  type Listener = (event: Event) => void;
+
+  function createDomViewer(options?: { withTransform?: boolean; currentIndex?: number }) {
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+    const state = { scale: 2, offsetX: 10, offsetY: 20, index: options?.currentIndex ?? 0 };
+    const worldToCanvas = jest.fn((w: ArrayLike<number>) => [Number(w[0]) * state.scale + state.offsetX, Number(w[1]) * state.scale + state.offsetY]);
+    const indexToWorld = jest.fn((p: ArrayLike<number>) => [Number(p[0]), Number(p[1]), 0]);
+    const viewport: Record<string, unknown> = {
+      element,
+      setImageIdIndex: jest.fn((i: number) => {
+        state.index = i;
+      }),
+      getCurrentImageIdIndex: jest.fn(() => state.index),
+      render: jest.fn(),
+    };
+    if (options?.withTransform !== false) {
+      viewport.worldToCanvas = worldToCanvas;
+      viewport.getImageData = () => ({ imageData: { indexToWorld } });
+    }
+    const ctDisplaySet = {
+      displaySetInstanceUID: 'ds-ct-1',
+      StudyInstanceUID: STUDY,
+      SeriesInstanceUID: SERIES_CT,
+      instances: [
+        { SOPInstanceUID: SOP_CT_1, InstanceNumber: 10 },
+        { SOPInstanceUID: '1.2.840.113619.2.55.3.100.1.2', InstanceNumber: 11 },
+      ],
+    };
+    const viewports = new Map([['vp-1', { displaySetInstanceUIDs: ['ds-ct-1'] }]]);
+    const services = {
+      displaySetService: { getActiveDisplaySets: jest.fn(() => [ctDisplaySet]) },
+      viewportGridService: {
+        getActiveViewportId: jest.fn(() => 'vp-1'),
+        getState: jest.fn(() => ({ activeViewportId: 'vp-1', viewports })),
+        setDisplaySetsForViewports: jest.fn(),
+      },
+      cornerstoneViewportService: { getCornerstoneViewport: jest.fn(() => viewport) },
+    };
+    const adapter = new OhifViewerAdapter({ services });
+    return { adapter, element, state, viewport };
+  }
+
+  const box: BoundingBox = {
+    kind: 'box',
+    seriesInstanceUid: SERIES_CT,
+    sopInstanceUid: SOP_CT_1,
+    x: 10,
+    y: 20,
+    width: 30,
+    height: 40,
+  };
+
+  const overlayNode = (element: HTMLElement) => element.querySelector<HTMLElement>('[data-hartren-overlay="box"]');
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('projects image-space box coordinates to canvas coordinates and re-projects on camera and resize changes', async () => {
+    const { adapter, element, state } = createDomViewer();
+    const addSpy = jest.spyOn(element, 'addEventListener');
+    const removeSpy = jest.spyOn(element, 'removeEventListener');
+
+    await adapter.showOverlay(box);
+    const node = overlayNode(element);
+    expect(node).not.toBeNull();
+    // canvas = image * 2 + (10, 20): not the raw image pixels (10, 20, 30, 40).
+    expect(node!.style.left).toBe('30px');
+    expect(node!.style.top).toBe('60px');
+    expect(node!.style.width).toBe('60px');
+    expect(node!.style.height).toBe('80px');
+    expect(addSpy.mock.calls.map(c => c[0])).toEqual(expect.arrayContaining(['CORNERSTONE_CAMERA_MODIFIED', 'CORNERSTONE_IMAGE_RENDERED']));
+
+    // Zoom/pan: camera changes, the box follows.
+    state.scale = 3;
+    state.offsetX = 0;
+    state.offsetY = 5;
+    element.dispatchEvent(new Event('CORNERSTONE_CAMERA_MODIFIED'));
+    expect(node!.style.left).toBe('30px');
+    expect(node!.style.top).toBe('65px');
+    expect(node!.style.width).toBe('90px');
+    expect(node!.style.height).toBe('120px');
+
+    state.scale = 1;
+    window.dispatchEvent(new Event('resize'));
+    expect(node!.style.left).toBe('10px');
+    expect(node!.style.top).toBe('25px');
+    expect(node!.style.width).toBe('30px');
+    expect(node!.style.height).toBe('40px');
+
+    // Scrolling to another slice hides the box; returning shows it again.
+    state.index = 1;
+    element.dispatchEvent(new Event('CORNERSTONE_IMAGE_RENDERED'));
+    expect(node!.style.display).toBe('none');
+    state.index = 0;
+    element.dispatchEvent(new Event('CORNERSTONE_IMAGE_RENDERED'));
+    expect(node!.style.display).toBe('');
+
+    adapter.clearOverlay();
+    expect(overlayNode(element)).toBeNull();
+    const removed = removeSpy.mock.calls.map(c => c[0]);
+    expect(removed).toEqual(expect.arrayContaining(['CORNERSTONE_CAMERA_MODIFIED', 'CAMERA_MODIFIED', 'CORNERSTONE_IMAGE_RENDERED', 'IMAGE_RENDERED']));
+
+    // Listeners are gone: later camera events do not touch anything.
+    state.scale = 4;
+    element.dispatchEvent(new Event('CORNERSTONE_CAMERA_MODIFIED'));
+    expect(overlayNode(element)).toBeNull();
+  });
+
+  it('disconnects the ResizeObserver on clearOverlay', async () => {
+    const disconnect = jest.fn();
+    const observe = jest.fn();
+    const original = (globalThis as any).ResizeObserver;
+    (globalThis as any).ResizeObserver = class {
+      observe = observe;
+      disconnect = disconnect;
+    };
+    try {
+      const { adapter, element } = createDomViewer();
+      await adapter.showOverlay(box);
+      expect(observe).toHaveBeenCalledWith(element);
+      adapter.clearOverlay();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as any).ResizeObserver = original;
+    }
+  });
+
+  it('draws nothing when the viewport has no coordinate transform', async () => {
+    const { adapter, element } = createDomViewer({ withTransform: false });
+    await adapter.showOverlay(box);
+    expect(overlayNode(element)).toBeNull();
+    expect(() => adapter.clearOverlay()).not.toThrow();
+  });
+
+  it('does not draw a box when the target series or SOP instance is missing', async () => {
+    const { adapter, element } = createDomViewer();
+    await adapter.showOverlay({ ...box, seriesInstanceUid: '1.2.840.113619.2.55.3.100.77', sopInstanceUid: '1.2.840.113619.2.55.3.100.77.1' });
+    expect(overlayNode(element)).toBeNull();
+
+    await adapter.showOverlay({ ...box, sopInstanceUid: '1.2.840.113619.2.55.3.100.1.99' });
+    expect(overlayNode(element)).toBeNull();
+
+    // A valid target still draws afterwards.
+    await adapter.showOverlay(box);
+    expect(overlayNode(element)).not.toBeNull();
+
+    // Switching to a missing target clears the previous box instead of leaving it on screen.
+    await adapter.showOverlay({ ...box, sopInstanceUid: '1.2.840.113619.2.55.3.100.1.99' });
+    expect(overlayNode(element)).toBeNull();
+  });
+
+  it('does not draw a box when the viewport ends up on a different image', async () => {
+    const { adapter, element, viewport } = createDomViewer();
+    (viewport.setImageIdIndex as jest.Mock).mockImplementation(() => undefined);
+    (viewport.getCurrentImageIdIndex as jest.Mock).mockImplementation(() => 1);
+    await adapter.showOverlay(box);
+    expect(overlayNode(element)).toBeNull();
+  });
+});

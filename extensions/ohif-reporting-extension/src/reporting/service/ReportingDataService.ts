@@ -2249,7 +2249,15 @@ export default class ReportingDataService extends PubSubService {
 
   updateItem(
     itemID: string,
-    changes: { itemText?: string; itemType?: string; organ?: string; imageId?: string; source?: string; links?: EvidenceLinkChange[] }
+    changes: {
+      itemText?: string;
+      itemType?: string;
+      organ?: string;
+      imageId?: string;
+      source?: string;
+      links?: EvidenceLinkChange[];
+      review?: { state: string; reviewedBy?: string; reviewedAt?: string };
+    }
   ): Promise<ReportItem> {
     const existing = this.items.find(item => itemId(item) === String(itemID));
     return this.writeItem('write', async (session, reportId, epoch) => {
@@ -2589,10 +2597,27 @@ export default class ReportingDataService extends PubSubService {
     }
   }
 
-  /** Accepts an unverified DICOM SR candidate item, promoting its source to User. Never auto-signs. */
+  /** Accepts an unverified DICOM SR candidate item while preserving immutable provenance. Never auto-signs. */
   acceptDicomSrItem(itemID: string): Promise<ReportItem> {
+    return this.acceptCandidateItem(itemID);
+  }
+
+  /** Accepts an external image-AI or DICOM SR candidate item while preserving immutable provenance. Never auto-signs. */
+  acceptCandidateItem(itemID: string): Promise<ReportItem> {
     this.assertEditable();
-    return this.updateItem(itemID, { source: 'User' });
+    return this.updateItem(itemID, { review: { state: 'accepted' } });
+  }
+
+  /** Rejects an external image-AI or DICOM SR candidate item (reversible while draft). */
+  rejectCandidateItem(itemID: string): Promise<ReportItem> {
+    this.assertEditable();
+    return this.updateItem(itemID, { review: { state: 'rejected' } });
+  }
+
+  /** Restores a rejected external image-AI or DICOM SR candidate item back to pending. */
+  restoreCandidateItem(itemID: string): Promise<ReportItem> {
+    this.assertEditable();
+    return this.updateItem(itemID, { review: { state: 'pending' } });
   }
 
   /** Imports a parsed TID 1500 DICOM SR into Report Data as unverified candidate items. */

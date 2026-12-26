@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-reporting-extension",
-  "version": "0.3.0-dev.1",
+  "version": "0.3.0",
   "description": "Reporting extension for the OHIF viewer: Report data, report preview, Generate and Update from a template, Prelim, Sign and export.",
   "author": "Hartren LLC",
   "license": "MIT",
@@ -50,7 +50,7 @@
     "@hartren/auth": "0.3.1",
     "@hartren/reporting": "0.3.0-dev.1",
     "regenerator-runtime": "^0.14.1",
-    "@hartren/reporting-ui": "0.4.0-dev.1"
+    "@hartren/reporting-ui": "0.4.0-dev.3"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

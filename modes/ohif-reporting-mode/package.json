@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-reporting-mode",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "OHIF mode that mounts the Hartren Assistant and Reporting extensions.",
   "author": "Hartren LLC",
   "license": "MIT",

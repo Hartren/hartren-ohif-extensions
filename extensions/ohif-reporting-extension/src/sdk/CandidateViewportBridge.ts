@@ -5,7 +5,7 @@
  * `onJump` navigates to the candidate's image (when present) and highlights its geometry overlay
  * (when present and supported by the adapter). `onOverlay` toggles or clears the overlay independently.
  */
-import type { ExternalAiGeometry, ImageRef, ViewerAdapter } from './viewerAdapterContract';
+import type { ExternalAiGeometry, ImageRef, RefinementPrompt, RefinementRequest, RefinementResult, ViewerAdapter } from './viewerAdapterContract';
 
 /** Minimal candidate shape required to navigate to an image and display an overlay in the viewer. */
 export interface CandidateViewportTarget {
@@ -13,8 +13,8 @@ export interface CandidateViewportTarget {
   readonly geometry?: ExternalAiGeometry | null;
 }
 
-export type CandidateViewportAdapter = Pick<ViewerAdapter, 'showImage' | 'showOverlay' | 'clearOverlay'> & {
-  readonly capabilities?: Partial<Pick<ViewerAdapter['capabilities'], 'showImage' | 'showOverlay'>>;
+export type CandidateViewportAdapter = Pick<ViewerAdapter, 'showImage' | 'showOverlay' | 'clearOverlay' | 'invokeRefinement'> & {
+  readonly capabilities?: Partial<Pick<ViewerAdapter['capabilities'], 'showImage' | 'showOverlay' | 'refinement'>>;
 };
 
 export class CandidateViewportBridge {
@@ -72,6 +72,28 @@ export class CandidateViewportBridge {
     this.onOverlay(null);
   }
 
+  /**
+   * Invokes registered refinement providers when refinement is enabled on the adapter.
+   * When refinement returns updated geometry, refreshes the active overlay automatically.
+   */
+  async onRefine(
+    candidate: Pick<RefinementRequest, 'candidateId' | 'geometry' | 'image'>,
+    prompt?: RefinementPrompt,
+  ): Promise<RefinementResult | null> {
+    if (!this.canRefine()) {
+      return null;
+    }
+    try {
+      const result = await this.adapter.invokeRefinement?.(candidate, prompt);
+      if (result?.geometry && this.canShowOverlay()) {
+        await this.adapter.showOverlay?.(result.geometry);
+      }
+      return result ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   private canShowImage(): boolean {
     return typeof this.adapter.showImage === 'function' && this.adapter.capabilities?.showImage !== false;
   }
@@ -82,5 +104,9 @@ export class CandidateViewportBridge {
 
   private canClearOverlay(): boolean {
     return typeof this.adapter.clearOverlay === 'function' && this.adapter.capabilities?.showOverlay !== false;
+  }
+
+  private canRefine(): boolean {
+    return typeof this.adapter.invokeRefinement === 'function' && this.adapter.capabilities?.refinement === true;
   }
 }

@@ -16,7 +16,7 @@
     "@babel/preset-typescript": "^7.29.17",
     "@hartren/assistant-js": "4.0.0-sdk.2",
     "@hartren/reporting": "0.3.0-dev.1",
-    "@hartren/reporting-ui": "0.4.0-dev.1",
+    "@hartren/reporting-ui": "0.4.0-dev.3",
     "@svgr/core": "^8.1.0",
     "@svgr/plugin-jsx": "^8.1.0",
     "@testing-library/jest-dom": "^6.9.1",

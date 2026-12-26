@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-assistant-extension",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Assistant extension for the OHIF viewer: dictation, typed messages, audio upload and spoken replies for radiology reporting.",
   "author": "Hartren LLC",
   "license": "MIT",

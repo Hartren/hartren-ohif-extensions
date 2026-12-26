@@ -4,9 +4,13 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
-## Unreleased
+## 0.3.0 - 2026-12-25
 
 ### Added
+- **Candidate review in Report data.** External image-AI and DICOM SR candidates show a provenance badge (for example "From external AI" or "From DICOM SR" with the model name and version) and Accept / Reject controls. Rejected candidates move to a collapsed Rejected candidates section with Restore.
+- **Candidate jump and overlay.** `CandidateViewportBridge` and `OhifViewerAdapter` are wired into the Reporting panel, so clicking a candidate jumps the active viewport to its series, instance and frame and highlights its geometry overlay (`box`, `seg` or `slice-range`). The overlay is removed on unmount and when a candidate is rejected.
+- **Box and slice-range overlays.** `OhifViewerAdapter.showOverlay` and `clearOverlay` support `BoundingBox` (`kind: 'box'`) and `SliceRange` (`kind: 'slice-range'`) overlays alongside `SegRef`, navigating to the target image or the middle slice of the range. The default box overlay projects image-space box corners to viewport canvas coordinates and re-projects on camera, image and resize changes. A box whose image is not the one displayed is not drawn. An optional `overlayRenderer` can draw the overlay instead.
+- **Optional refinement hook.** `invokeRefinement(candidate, prompt?)` and `CandidateViewportBridge.onRefine` run a registered refinement provider. Refinement is off by default and does nothing when it is disabled or no provider is registered.
 - **External image-AI viewer bridge and SEG overlay support.** `OhifViewerAdapter` now advertises the `showOverlay` capability (`refinement` stays `false` until interactive refinement runs) and implements `showOverlay` (highlighting loaded DICOM SEG segmentations via `segmentationService` by series, SOP instance, segment number, or tracking identifier, with graceful no-op handling for bounding-box and slice-range overlays), `clearOverlay`, and `registerRefinementHook`. Added `CandidateViewportBridge` to connect candidate jump and overlay actions to `ViewerAdapter`.
 - **Automatic prior reports.** Prior reports from the matching HL7 order, and FHIR priors for an active SMART on FHIR launch, load into Report data's Prior reports when a study or order opens. `reporting.autoLoadPriors` turns this off. `reporting.priorLookbackYears` sets how far back the FHIR lookup searches, and `reporting.getSmartPriorsContext` lets the host supply the SMART launch credentials.
 - **Assistant safety-filter message.** A turn that fails because the AI service's safety filter blocked it shows that message in the chat instead of the generic failure line.
@@ -15,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Confirmation before Generate with no findings.** Clicking Generate when Report data holds no dictated clinical findings asks for confirmation first ("No findings dictated"). Cancel, Escape, or a backdrop click leaves the report unchanged; confirming generates the report with the template defaults, which are labeled as template defaults.
 
 ### Changed
+- The Reporting extension and the CI test install use `@hartren/reporting-ui` 0.4.0-dev.3, which adds `--hartren-*` theming with a built-in light preset and `theme-tokens` overrides, custom branding (`brand-logo`, `brand-name` and a `brand` slot) for `<hartren-reporting>`, the admin-only batch `.zip` template import, and the fix for the reporting panel header date overlapping the status pill at narrow container widths.
 
 - Uses `@hartren/reporting-ui` 0.2.2.
 - The report preview formatting toolbar is hidden unless the host sets `hartren.reporting.showFormattingToolbar: true` (or top-level `hartren.showFormattingToolbar: true`).
@@ -36,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - OHIF 3.14 support alongside OHIF 3.13. The installer no longer writes a "version" into its `pluginConfig.json` entries, because OHIF 3.14 rejects that field; running the installer again updates entries an older installer wrote. The chatbot, speaker, muted speaker and generate-report icons are inline React components instead of named `ReactComponent` SVG imports, which OHIF 3.14 cannot load. The two extensions accept React 18 and React 19 (`react`/`react-dom` peer range `>=18.3.1 <20`).
 
 ### Fixed
+- **Typing in the report document no longer triggers viewer shortcuts.** The viewer binds its shortcuts on the document and skips keys whose target is an editable element. A key whose target is a non-editable node inside the report document (`.rr-doc`, for example a section title marked `contenteditable="false"`), or a target inside a closed shadow root, was treated as a viewport key, so letters such as `r`, `l` or `c` ran viewport commands and were cancelled instead of being typed. The Reporting extension now checks the whole composed path of each key event and pauses the viewer's shortcuts for that key when it starts in `.rr-doc` or in an editable field of the Reporting panel, including editable content inside a shadow root. The key event is not stopped or cancelled, so the editor and its own shortcuts keep working, and viewport shortcuts work again for keys pressed outside editable areas.
+- Switching the active report or study now clears the previous candidate overlay from the viewport. The Reporting panel stays mounted across session changes, so the overlay is cleared whenever the session changes, not only on unmount or candidate rejection.
+- Candidate finding text is no longer wrapped in a jump button, so the markup has no nested button and clicking "Show more" expands the text without jumping the viewport. The candidate provenance badge (or a "Show in viewer" link when there is no badge) jumps to the candidate.
 - **External image-AI SEG overlay.** When two SEG overlay requests overlap while the segmentation representation is loading, the older request no longer removes a representation that the newer overlay on the same segmentation is using, and `clearOverlay` still removes it afterwards. When an overlay reveals a segment that was hidden on a representation that was already on the viewport, `clearOverlay` hides that segment again.
 - **Generate with no usable session.** Generate tells the user why nothing happened when there is no usable report session.
 - **Automatic microphone start.** When the host starts the microphone on load, a failure of that start no longer shows a dictation error toast.
@@ -66,15 +74,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A measurement link on a finding no longer shows the saved amount when the live measurement's value was cleared.
 - A measurement link on a finding (suggested or confirmed) now shows the live measurement, so editing the measurement in the viewer updates the link's label. The finding's text is not changed.
-
-## 0.3.0-dev.1 - 2026-12-25
-
-Prerelease for dev testing, published under the `dev` npm tag.
-
-### Changed
-
-- Uses `@hartren/reporting` 0.3.0-dev.1 and `@hartren/reporting-ui` 0.4.0-dev.1.
-- Includes the changes listed under Unreleased above, among them the external image-AI viewer bridge and SEG overlay support.
 
 ## Q2 release - 2026-12-10
 

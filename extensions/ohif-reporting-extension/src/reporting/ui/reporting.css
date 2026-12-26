@@ -2127,3 +2127,12 @@
 .rr-dicom-sr-tag { background: rgba(196,165,116,.22); color: #E2C58E; }
 .rr-dicom-sr-accept { border: 1px solid rgba(196,165,116,.45); background: rgba(196,165,116,.14); color: #E2C58E; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
 .rr-dicom-sr-accept:hover:not(:disabled) { background: rgba(196,165,116,.28); }
+
+.rr-candidate-jump { border: 1px solid rgba(196,165,116,.5); cursor: pointer; font: inherit; }
+.rr-candidate-jump:hover { background: rgba(196,165,116,.34); }
+.rr-candidate-reject { border: 1px solid rgba(220,110,110,.45); background: rgba(220,110,110,.12); color: #f2a6a6; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.rr-candidate-reject:hover:not(:disabled) { background: rgba(220,110,110,.25); }
+.rr-candidate-draft-text { margin: 4px 0 0; font-size: 12px; opacity: .88; grid-column: 1 / -1; }
+.rr-rejected-candidates { margin-top: 10px; opacity: .85; }
+.rr-rejected-candidate-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
+.rr-rejected-candidate-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
