@@ -140,6 +140,7 @@ interface OhifServices {
   viewportGridService?: PubSub & {
     getState?(): { activeViewportId?: string | null; viewports?: Map<string, { displaySetInstanceUIDs?: string[] }> };
     getActiveViewportId?(): string | null | undefined;
+    setActiveViewportId?(viewportId: string): void;
     setDisplaySetsForViewport?(update: ViewportDisplaySetsUpdate): void;
     /** The multi-viewport form, which (unlike setDisplaySetsForViewport) returns the loading promise. */
     setDisplaySetsForViewports?(updates: ViewportDisplaySetsUpdate[]): Promise<void> | void;
@@ -447,6 +448,48 @@ export class OhifViewerAdapter implements ViewerAdapter {
    * Navigates the active viewport to an image and reports whether the target series (and SOP instance, when named)
    * was found in this viewer and requested on the active viewport. False means nothing was changed.
    */
+  /**
+   * Finds the open viewport that already displays the target displaySet or study (preferring CT),
+   * falling back to the currently active viewport only when no open viewport shows that study.
+   */
+  private findTargetViewportId(displaySetUid?: string, studyInstanceUid?: string): string | undefined {
+    const grid = this.services.viewportGridService;
+    const viewports = grid?.getState?.()?.viewports;
+    if (viewports && viewports.size > 0) {
+      if (displaySetUid) {
+        for (const [vpId, vpState] of viewports.entries()) {
+          if (vpState?.displaySetInstanceUIDs?.includes(displaySetUid)) {
+            return vpId;
+          }
+        }
+      }
+      if (studyInstanceUid) {
+        const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+        const byUid = new Map<string, OhifDisplaySet>();
+        for (const s of sets) {
+          const u = text(s.displaySetInstanceUID);
+          if (u) byUid.set(u, s);
+        }
+        let firstStudyMatch: string | undefined;
+        for (const [vpId, vpState] of viewports.entries()) {
+          const uids = vpState?.displaySetInstanceUIDs ?? [];
+          for (const u of uids) {
+            const ds = byUid.get(u) ?? this.services.displaySetService?.getDisplaySetByUID?.(u);
+            if (!ds || text(ds.StudyInstanceUID) !== studyInstanceUid) continue;
+            if (!firstStudyMatch) firstStudyMatch = vpId;
+            if (text(ds.Modality)?.toUpperCase() === 'CT') {
+              return vpId;
+            }
+          }
+        }
+        if (firstStudyMatch) {
+          return firstStudyMatch;
+        }
+      }
+    }
+    return this.activeViewportId();
+  }
+
   private navigateToImage(image: Partial<ImageRef>): boolean | Promise<boolean> {
     try {
       const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
@@ -469,9 +512,13 @@ export class OhifViewerAdapter implements ViewerAdapter {
       const frameIndex = instances.length <= 1 && image.frame && image.frame > 1 ? image.frame - 1 : 0;
       const index = Math.max(0, at) + frameIndex;
       const grid = this.services.viewportGridService;
-      const viewportId = this.activeViewportId();
+      const targetStudyUid = text(set.StudyInstanceUID) ?? image.studyInstanceUid;
+      const viewportId = this.findTargetViewportId(uid, targetStudyUid);
       if (!viewportId) {
         return false;
+      }
+      if (viewportId !== this.activeViewportId()) {
+        grid?.setActiveViewportId?.(viewportId);
       }
       const shown = grid?.getState?.()?.viewports?.get(viewportId)?.displaySetInstanceUIDs ?? [];
       const viewport = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId);
@@ -837,7 +884,15 @@ export class OhifViewerAdapter implements ViewerAdapter {
       this.dropUnclaimedHandover(token);
       return;
     }
-    const viewportId = this.activeViewportId();
+    const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+    const segDs = sets.find(
+      s =>
+        (overlay.seriesInstanceUid && text(s.SeriesInstanceUID) === overlay.seriesInstanceUid) ||
+        text(s.displaySetInstanceUID) === match.segmentationId,
+    );
+    const refDisplaySetUid = text((segDs as Record<string, unknown> | undefined)?.referencedDisplaySetInstanceUID);
+    const segStudyUid = text(segDs?.StudyInstanceUID);
+    const viewportId = this.findTargetViewportId(refDisplaySetUid, segStudyUid);
     const previousActiveSegmentationId = viewportId ? this.previousActiveSegmentationId(segService, viewportId) : undefined;
     const previousActiveSegment = viewportId ? this.previousActiveSegment(segService, viewportId) : undefined;
     let addedRepresentation = false;

@@ -61,9 +61,43 @@
   flex: 0 0 48px;
 }
 
+/* 440px by default; --rpt-docked-width is the width the user set with the resize handle. */
 .rpt-column[data-mode='docked'] {
   flex: 0 0 440px;
+  flex-basis: var(--rpt-docked-width, 440px);
   max-width: 60%;
+}
+
+/* The drag handle on the edge between the image and the docked column. Hidden where the docked column
+   covers the stage (narrow stage, phones), and never rendered in rail or expanded mode. */
+.rpt-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+.rpt-resize::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 3px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 999px;
+  background: var(--rpt-line-strong);
+}
+.rpt-resize:hover::after,
+.rpt-resize:focus-visible::after {
+  background: var(--rpt-gold);
+}
+.rpt-resize:focus-visible {
+  outline: 2px solid var(--rpt-gold);
+  outline-offset: -2px;
 }
 
 .rpt-column[data-mode='expanded'] {
@@ -93,6 +127,11 @@
     display: none;
   }
 }
+@container rpt-stage (max-width: 733px) {
+  .rpt-resize {
+    display: none;
+  }
+}
 
 /* Phones (`html.rpt-compact`, the Assistant mode's phone breakpoint): Reporting covers the viewer.
    The cover declarations match the narrow-stage rule above (tests/ReportingColumn/coverRules.test.ts). */
@@ -107,6 +146,9 @@ html.rpt-compact .rpt-column[data-mode='expanded'] {
 }
 /* Phones: docked already covers the viewer, so Expand would change nothing visible. */
 html.rpt-compact .rpt-column[data-mode='docked'] .rpt-toggle {
+  display: none;
+}
+html.rpt-compact .rpt-resize {
   display: none;
 }
 
@@ -1091,4 +1133,16 @@ html.rpt-compact .rpt-column[data-mode='docked'] .rpt-toggle {
 
 .rpt-save-status[data-state='failed']:hover {
   background: rgba(242, 120, 120, 0.12);
+}
+
+/* Optional notice banner (shown only when noticeBanner is a non-empty string). */
+.rpt-notice-banner {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rpt-gold, #c4a574) 35%, transparent);
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 10%, var(--rpt-header, #1c2430));
+  color: var(--rpt-gold, #c4a574);
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
 }

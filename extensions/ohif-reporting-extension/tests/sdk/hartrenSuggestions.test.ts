@@ -3,10 +3,10 @@ import { resolveHartrenConfig, resolveSuggestions } from '../../src/sdk/hartrenC
 describe('configurable Assistant suggestions and formatting toolbar', () => {
   const win = (hartren: Record<string, unknown>) => ({ location: { search: '' }, config: { hartren } });
 
-  it('defaults to no suggestions and a hidden formatting toolbar', () => {
+  it('defaults to no suggestions and a shown formatting toolbar', () => {
     const resolved = resolveHartrenConfig(win({}));
     expect(resolved.reporting.suggestions).toEqual([]);
-    expect(resolved.reporting.showFormattingToolbar).toBe(false);
+    expect(resolved.reporting.showFormattingToolbar).toBe(true);
   });
 
   it('reads suggestions and showFormattingToolbar from window.config.hartren.reporting', () => {
@@ -33,8 +33,13 @@ describe('configurable Assistant suggestions and formatting toolbar', () => {
     expect(resolveSuggestions(undefined)).toEqual([]);
   });
 
-  it('does not turn the toolbar on for non-boolean values', () => {
-    expect(resolveHartrenConfig(win({ showFormattingToolbar: 'yes' })).reporting.showFormattingToolbar).toBe(false);
+  it('hides the toolbar only for an explicit false, nested or top-level', () => {
+    expect(resolveHartrenConfig(win({ showFormattingToolbar: 'yes' })).reporting.showFormattingToolbar).toBe(true);
+    expect(resolveHartrenConfig(win({ showFormattingToolbar: false })).reporting.showFormattingToolbar).toBe(false);
+    expect(resolveHartrenConfig(win({ reporting: { showFormattingToolbar: false } })).reporting.showFormattingToolbar).toBe(false);
+    expect(
+      resolveHartrenConfig(win({ showFormattingToolbar: false, reporting: { showFormattingToolbar: true } })).reporting.showFormattingToolbar
+    ).toBe(true);
   });
 });
 
@@ -43,7 +48,7 @@ describe('report preview formatting toolbar', () => {
   const path = require('path');
   const source = fs.readFileSync(path.join(__dirname, '../../src/reporting/ui/RichEditor.tsx'), 'utf8');
 
-  it('is rendered only when the host turns showFormattingToolbar on', () => {
+  it('is rendered unless the host sets showFormattingToolbar to false', () => {
     expect(source).toMatch(/resolveHartrenConfig\(\)\.reporting\.showFormattingToolbar && \(/);
     expect(source.indexOf('showFormattingToolbar && (')).toBeLessThan(source.indexOf('role="toolbar"'));
   });

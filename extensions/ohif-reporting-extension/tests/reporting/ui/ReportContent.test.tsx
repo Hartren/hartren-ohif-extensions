@@ -80,7 +80,7 @@ const report = () => screen.getByRole('textbox', { name: 'Report' });
 
 beforeEach(() => {
   mockFeatures.SHOW_JUMP_BAR = true;
-  // The formatting toolbar is hidden by default; these tests exercise it turned on.
+  // The formatting toolbar is shown by default; set explicitly so these tests do not depend on the default.
   (window as any).config = { ...((window as any).config ?? {}), hartren: { reporting: { showFormattingToolbar: true } } };
 });
 afterEach(() => {
@@ -2364,3 +2364,44 @@ describe('per-section Copy on the report', () => {
   });
 });
 
+describe('formatting toolbar visibility', () => {
+  const setToolbar = (value?: boolean) => {
+    (window as any).config = value === undefined ? {} : { hartren: { reporting: { showFormattingToolbar: value } } };
+  };
+
+  it('is shown when the host sets nothing', async () => {
+    setToolbar(undefined);
+    await mount();
+    const toolbar = screen.getByRole('toolbar', { name: 'Formatting' });
+    for (const name of ['Bold', 'Italic', 'Underline', 'Bulleted list', 'Numbered list', 'Outdent', 'Indent']) {
+      expect((within(toolbar).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
+  it('is hidden when the host sets showFormattingToolbar: false', async () => {
+    setToolbar(false);
+    await mount();
+    expect(screen.queryByRole('toolbar', { name: 'Formatting' })).toBeNull();
+    expect(report().getAttribute('contenteditable')).toBe('true');
+  });
+
+  it('is shown but disabled on a signed report', async () => {
+    setToolbar(undefined);
+    await mount(
+      fakeApi({
+        getReport: jest.fn(async () => ({
+          reportID: 'r1',
+          items: fixtureItems.map(item => ({ ...item })),
+          templateId: 'user/brain',
+          letterHtml: '<div><section data-section-name="Findings"><h4>Findings</h4><p>Signed text.</p></section></div>',
+          letterStatus: 'Signed',
+          letterUpdatedAt: '2026-10-14T10:00:00Z',
+        })),
+      })
+    );
+    const toolbar = screen.getByRole('toolbar', { name: 'Formatting' });
+    for (const name of ['Bold', 'Italic', 'Underline', 'Bulleted list']) {
+      expect((within(toolbar).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
+});

@@ -4,6 +4,7 @@ import { id } from './id';
 import { assistantToolbarButton } from './assistantButton';
 import legacyInitToolGroups from './initToolGroups';
 import { getLayoutPanelsConfig, watchCompactScreen, watchPhoneToolbar } from './utils';
+import { watchCrossStudySliceSync } from './crossStudySliceSync';
 import {
   cornerstone,
   basicLayout,
@@ -13,9 +14,10 @@ import {
   extensionDependencies as basicDependencies,
 } from '@ohif/mode-basic';
 
-/** Undo watchCompactScreen and watchPhoneToolbar when the mode is left. */
+/** Undo watchCompactScreen, watchPhoneToolbar, and cross-study slice scroll sync when the mode is left. */
 let stopWatchingScreen: (() => void) | null = null;
 let stopWatchingToolbar: (() => void) | null = null;
+let stopWatchingCompareSync: (() => void) | null = null;
 
 const tracked = {
   measurements: '@ohif/extension-measurement-tracking.panelModule.trackedMeasurements',
@@ -68,7 +70,7 @@ const modeInstance = {
   displayName: i18n.t('Modes:Reporting Viewer'),
   routes: [hartrenRoute],
   extensions: extensionDependencies,
-  hangingProtocol: ['default'],
+  hangingProtocol: ['@ohif/hpCompare', 'default'],
   toolbarButtons: [
     ...basicModeInstance.toolbarButtons,
     assistantToolbarButton,
@@ -89,7 +91,7 @@ const modeInstance = {
     {
       primary: [
         'MeasurementTools', 'Zoom', 'Pan', 'TrackballRotate', 'WindowLevel',
-        'Capture', 'Layout', 'Crosshairs', 'Assistant', 'GenerateReport', 'MoreTools',
+        'Capture', 'Layout', 'Crosshairs', 'ImageSliceSync', 'Assistant', 'GenerateReport', 'MoreTools',
       ],
     },
   ],
@@ -101,8 +103,12 @@ const modeInstance = {
     // A phone gets a shorter toolbar. It follows rotation and resizes, from the toolbar just registered.
     stopWatchingToolbar?.();
     stopWatchingToolbar = watchPhoneToolbar(args.servicesManager.services.toolbarService);
+    stopWatchingCompareSync?.();
+    stopWatchingCompareSync = watchCrossStudySliceSync(args.servicesManager);
   },
   onModeExit(args) {
+    stopWatchingCompareSync?.();
+    stopWatchingCompareSync = null;
     stopWatchingToolbar?.();
     stopWatchingToolbar = null;
     basicModeInstance.onModeExit?.call(this, args);

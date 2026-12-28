@@ -4,6 +4,31 @@ All notable changes to `@hartren/ohif-reporting-extension` are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). This extension shares its version number with `@hartren/ohif-assistant-extension` and `@hartren/ohif-reporting-mode`; the repository [changelog](https://github.com/Hartren/hartren-ohif-extensions/blob/main/CHANGELOG.md) lists every change across the three packages.
 
+## [0.3.2] - 2026-12-28
+
+### Added
+
+- Prior lesion comparison: unmatched rows in Report data now show the server's ranked suggested prior matches (prior lesion label, site, confidence and reasons, with an ambiguous marker when suggestions tie or compete) with **Link to prior** and **Not a match** actions, and a manual **Link to prior…** picker built from the prior lesions the server offers. Rows matched by a confirmed link show **Unlink**. Decisions are saved with `POST /api/StructuredReport/prior-comparison/link`, and the table is updated from the returned comparison; a saving state and a clear message for refused decisions (including a signed report) are shown. Actions are hidden while the report is locked.
+- DICOM SR TID 1500 import keeps the structured Finding Site coded concept (`{ scheme, code, meaning }`, read from the code sequence) as `findingSiteCode` on imported measurement items, with the site and laterality as separate fields.
+- New helpers `findingSiteCodeOfItem`, `priorComparisonCandidateFromItem` and `priorComparisonCandidatesFromItems` build prior-comparison candidates from report items and forward `findingSiteCode` when an item carries it.
+- Reporting panel: the docked column can be resized by dragging the handle on its left edge, or with the arrow keys while the handle has focus (Left widens, Right narrows, Home and End go to the minimum and maximum). The width stays between 320px and the smaller of 60% of the stage and the stage minus 320px for the image, and is remembered in the browser. Double-click resets the default 440px. Expand, Dock and the rail are unchanged, and the handle is hidden where the docked column covers the stage (narrow stage and phones).
+- DICOM SR TID 1500 import now reads model provenance (`Algorithm Name` `111001`, `Algorithm Version` `111003`, and `Algorithm Manufacturer` `122405`, falling back to `ContributingEquipmentSequence` or `ManufacturerModelName`/`SoftwareVersions`) and shows it with `From DICOM SR` on candidate items. Every imported candidate starts as `pending`, so nothing is accepted automatically.
+- DICOM SR import resolves referenced image slices and DICOM SEG segment references (`ReferencedSegmentNumber` through `PerFrameFunctionalGroupsSequence` / `DerivationImageSequence`) against loaded display sets, so selecting an SR candidate moves the viewer to its slice and highlights its segment.
+- Optional `noticeBanner` string on `window.config.hartren` (also read from `reporting.noticeBanner`). A non-empty trimmed string is shown at the top of the Reporting panel; when it is omitted or blank, nothing is shown. The extension does not supply banner text and does not read URL query parameters for this notice.
+- `ohif-reporting-mode` enables `@ohif/hpCompare` ahead of `default`, so opening two studies side by side (`StudyInstanceUIDs=<current>,<prior>`) uses the two-study compare layout, while single-study launches keep using `default`. Current and prior DICOM SR detection uses the open report's study UID, so selecting the prior viewport does not change SR classification.
+
+### Changed
+
+- The report preview formatting toolbar is shown by default. A host can still hide it with `showFormattingToolbar: false` (nested under `reporting` or at the top level of `window.config.hartren`). On a signed or read-only report the toolbar controls are disabled.
+- DICOM SR measurement names use the plain concept meaning, and each measurement also carries its `conceptCode` (scheme, code, and meaning) when the SR provides one.
+
+### Fixed
+
+- Slice scrolling in a two-study comparison layout now links the studies. Once the viewports of a layout showing two or more studies are rendered, Image Slice Sync turns on automatically, and scrolling one study moves the other study by the same number of slices (kept within its slice range). Viewports that share a frame of reference, such as CT and PET of the same study, keep OHIF's position-based sync. The Image Slice Sync toolbar button still turns sync off and on, and a user who turns it off is not overridden.
+- Field labels (the `<label>` field headers, such as Technique or the added Other findings label) are locked on screen like section titles: they get `contenteditable="false"` (never saved), and Backspace, Delete, typing, cut or paste that would remove, merge or overwrite a field label is refused. A label that wraps its own control is left alone. Field values stay editable while the report is unsigned, and section titles stay locked.
+- Loading a DICOM SR into Priors or Report data skips an SR that is already loaded, and the SR list keeps showing its loaded state ("Loaded into Priors" or "Already loaded") after the panel re-renders.
+- Selecting an SR candidate or SEG overlay targets the open viewport that already shows that display set or study (preferring CT) instead of whichever viewport is active, and keeps the other viewports as they are.
+
 ## [0.3.1] - 2026-12-26
 
 ### Fixed

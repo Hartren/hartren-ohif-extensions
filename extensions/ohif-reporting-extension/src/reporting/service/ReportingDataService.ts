@@ -34,7 +34,9 @@ import {
   DICOM_SR_SOURCE,
   buildDicomSrReportItems,
   filterNewDicomSrItems,
+  normalizeDicomSrPriorText,
   parseDicomSrFile,
+  resolveDicomSrReferences,
   type ParsedDicomSr,
 } from '../dicomSr';
 import type { PriorFileLike } from '../priorReport';
@@ -83,6 +85,7 @@ import {
   hasReviewedCurrentCandidate,
   parsePriorComparisonRows,
   type PriorComparisonRow,
+  type PriorLesionLinkRequest,
 } from '../priorComparison';
 import { StaleTracker } from './StaleTracker';
 import { errorLabel } from '../../utils/errorLabel';
@@ -240,6 +243,8 @@ export interface ReportingDataServiceDeps {
   api: ReportApiClient;
   /** Reads the study that is open in the viewer, for `{{D:...}}` placeholders. */
   getStudyMetadata?: () => StudyMetadata | null | undefined;
+  /** Reads the display sets loaded in the viewer, to resolve SR references on manually uploaded .dcm files. */
+  getDisplaySets?: () => readonly unknown[];
   /** The template uid the site asked this study to open in, if any (`template=<uid>`). */
   getPreferredTemplateId?: () => string | null | undefined;
   now?: () => Date;
@@ -362,6 +367,7 @@ export default class ReportingDataService extends PubSubService {
   /** The open report's HL7 order(s). */
   private readonly orders: OrderStatus;
   private readonly getStudyMetadata?: () => StudyMetadata | null | undefined;
+  private readonly getDisplaySets?: () => readonly unknown[];
   private readonly getPreferredTemplateId?: () => string | null | undefined;
   private readonly autoLoadPriorsOption?: boolean;
   private readonly priorLookbackYearsOption?: number;
@@ -514,6 +520,7 @@ export default class ReportingDataService extends PubSubService {
     super(ReportingDataService.EVENTS);
     this.api = deps.api;
     this.getStudyMetadata = deps.getStudyMetadata;
+    this.getDisplaySets = deps.getDisplaySets;
     this.getPreferredTemplateId = deps.getPreferredTemplateId;
     this.autoLoadPriorsOption = deps.autoLoadPriors;
     this.priorLookbackYearsOption = deps.priorLookbackYears;
@@ -2175,6 +2182,44 @@ export default class ReportingDataService extends PubSubService {
     }
   }
 
+  /** Report id of the stored prior comparison rows, or null. */
+  getPriorComparisonReportId(): string | null {
+    const reportId = this.getReportId();
+    return reportId !== null && this.priorComparisonReportId === reportId ? reportId : null;
+  }
+
+  /**
+   * Records a reader's prior-link decision on the open report and returns the updated comparison.
+   * When the response carries rows, they replace the stored rows; otherwise the comparison is reloaded.
+   */
+  async setPriorLesionLink(request: PriorLesionLinkRequest): Promise<unknown> {
+    const session = this.session;
+    const reportId = this.getReportId();
+    if (!session?.sessionId || !reportId) {
+      throw new Error('The prior link could not be saved.');
+    }
+    const response = await this.api.setPriorLesionLink(session.sessionId, { ...request, reportId });
+    if (session.sessionId !== this.session?.sessionId || reportId !== this.getReportId()) {
+      return response;
+    }
+    const rows = parsePriorComparisonRows(response);
+    if (rows.length === 0) {
+      await this.refreshPriorComparison();
+      return response;
+    }
+    // Supersede any comparison refresh still in flight so it cannot overwrite the updated rows.
+    this.priorComparisonSeq += 1;
+    const changed = JSON.stringify(rows) !== JSON.stringify(this.priorComparisonRows);
+    this.priorComparisonRows = rows;
+    this.priorComparisonReportId = reportId;
+    this.priorComparisonItemsKey = this.comparisonItemsKey();
+    this.priorComparisonFresh = true;
+    if (changed) {
+      this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
+    }
+    return response;
+  }
+
   /**
    * Asks the radiologist whether the Assistant may delete `item`. The Report data view shows the
    * question (the same dialog as its own delete buttons); nothing is deleted here. Resolves true
@@ -2309,7 +2354,19 @@ export default class ReportingDataService extends PubSubService {
   }
 
   createItem(
-    input: { itemType: string; itemText: string; organ?: string; imageId?: string; source?: string; toolName?: string },
+    input: {
+      itemType: string;
+      itemText: string;
+      organ?: string;
+      imageId?: string;
+      source?: string;
+      toolName?: string;
+      provenance?: Record<string, unknown>;
+      review?: Record<string, unknown>;
+      tracking?: Record<string, unknown>;
+      image?: Record<string, unknown>;
+      geometry?: Record<string, unknown>;
+    },
     options: { fromAssistant?: boolean; preview?: Blob } = {}
   ): Promise<ReportItem> {
     return this.writeItem('create', async (session, reportId, epoch) => {
@@ -2412,6 +2469,11 @@ export default class ReportingDataService extends PubSubService {
 
   /** The report's StudyID when it is a DICOM UID, else null. Manual links need this and a matching row. */
   getReportStudy(): string | null {
+    return this.reportStudy;
+  }
+
+  /** The open report's Study Instance UID when known, or null. */
+  getStudyId(): string | null {
     return this.reportStudy;
   }
 
@@ -2719,26 +2781,44 @@ export default class ReportingDataService extends PubSubService {
         itemType: candidate.itemType,
         itemText: candidate.itemText,
         source: candidate.source,
+        review: candidate.review,
+        ...(candidate.provenance ? { provenance: { ...candidate.provenance } } : {}),
+        ...(candidate.tracking ? { tracking: { ...candidate.tracking } } : {}),
+        ...(candidate.image ? { image: { ...candidate.image } } : {}),
+        ...(candidate.geometry ? { geometry: { ...candidate.geometry } } : {}),
       });
       added.push(created);
     }
     return { added, skipped: candidates.length - fresh.length };
   }
 
-  /** Imports a parsed TID 1500 or TID 2000 DICOM SR into Priors. */
-  async importDicomSrToPriors(parsed: ParsedDicomSr): Promise<ReportItem> {
+  /** Imports a parsed TID 1500 or TID 2000 DICOM SR into Priors, skipping exact duplicates. */
+  async importDicomSrToPriors(parsed: ParsedDicomSr): Promise<{ item: ReportItem; alreadyLoaded: boolean }> {
     this.assertEditable();
-    return this.createItem({
+    const target = normalizeDicomSrPriorText(parsed.priorText);
+    const existing = this.items.find(
+      it => it.itemType === 'PriorReport' && normalizeDicomSrPriorText(it.itemText ?? '') === target,
+    );
+    if (existing) {
+      return { item: existing, alreadyLoaded: true };
+    }
+    const created = await this.createItem({
       itemType: 'PriorReport',
       itemText: parsed.priorText,
       source: DICOM_SR_SOURCE,
     });
+    return { item: created, alreadyLoaded: false };
   }
 
   /** Parses a user-uploaded .dcm file and imports its TID 1500 candidates into Report Data. */
   async importDicomSrFileToReportData(file: File): Promise<{ added: ReportItem[]; skipped: number; template: ParsedDicomSr['template'] }> {
     this.assertEditable();
-    const parsed = await parseDicomSrFile(file);
+    let parsed = await parseDicomSrFile(file);
+    // Resolve image/SEG references against the loaded display sets, as auto-detected SR display sets do.
+    const displaySets = this.getDisplaySets?.() ?? [];
+    if (displaySets.length > 0) {
+      parsed = resolveDicomSrReferences(parsed, displaySets);
+    }
     if (parsed.template === 'TID2000' && parsed.measurements.length === 0 && parsed.findings.length === 0) {
       return { added: [], skipped: 0, template: 'TID2000' };
     }
