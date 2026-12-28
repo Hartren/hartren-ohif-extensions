@@ -4,6 +4,7 @@ import TenantPicker from './TenantPicker';
 import { getPopupViewerAuth } from '../../../ohif-assistant-extension/src/utils/popupSignIn';
 import { popupSignInView, waitsForPopupSignIn } from './popupSignInView';
 import { useReportingState } from '../hooks/useReportingState';
+import { ColumnResizeHandle, useDockedWidth } from './ColumnResizeHandle';
 import {
   confirmGenerate,
   exportReport,
@@ -298,6 +299,8 @@ function LockIcon() {
 }
 
 export default function ReportingColumn({ servicesManager }) {
+  const columnRef = useRef<HTMLElement | null>(null);
+  const docked = useDockedWidth(columnRef);
   const { reportingStateService, reportingDataService, ohifAssistantService, assistantStateService } =
     servicesManager.services;
   const currentImage = useMemo(
@@ -328,13 +331,17 @@ export default function ReportingColumn({ servicesManager }) {
 
   // One data service serves every session; the binding in reportingActions points it at the active one.
   const [sessionId, setSessionId] = useState<string | null>(() => ohifAssistantService.getSessionId());
+  const noticeBanner = resolveHartrenConfig().noticeBanner;
+  const resolveCurrentStudyUid = () =>
+    reportingDataService.getStudyId?.() ?? getActiveStudyMetadata(servicesManager)?.studyInstanceUID;
+
   const [detectedDicomSrs, setDetectedDicomSrs] = useState<DetectedDicomSr[]>(() =>
-    detectOhifDicomSrDisplaySets(servicesManager, getActiveStudyMetadata(servicesManager)?.studyInstanceUID)
+    detectOhifDicomSrDisplaySets(servicesManager, resolveCurrentStudyUid())
   );
 
   useEffect(() => {
     const refresh = () => {
-      const currentUid = getActiveStudyMetadata(servicesManager)?.studyInstanceUID;
+      const currentUid = resolveCurrentStudyUid();
       setDetectedDicomSrs(detectOhifDicomSrDisplaySets(servicesManager, currentUid));
     };
     refresh();
@@ -352,6 +359,13 @@ export default function ReportingColumn({ servicesManager }) {
     }
     if (viewportGridService?.EVENTS?.ACTIVE_VIEWPORT_ID_CHANGED && typeof viewportGridService?.subscribe === 'function') {
       subs.push(viewportGridService.subscribe(viewportGridService.EVENTS.ACTIVE_VIEWPORT_ID_CHANGED, refresh));
+    }
+    // The report's own study UID is only known once the report has loaded. Until then the active viewport's
+    // study stands in, so refresh when the report finishes loading (or its items reload) to keep the
+    // current/prior SR labels right when a prior viewport was active first.
+    if (typeof reportingDataService?.subscribe === 'function') {
+      subs.push(reportingDataService.subscribe(REPORTING_EVENTS.INIT_STATE_CHANGED, refresh));
+      subs.push(reportingDataService.subscribe(REPORTING_EVENTS.ITEMS_CHANGED, refresh));
     }
     return () => {
       for (const s of subs) s?.unsubscribe?.();
@@ -606,7 +620,26 @@ export default function ReportingColumn({ servicesManager }) {
   const signedAt = signed ? formatLetterTime(state.letterUpdatedAt) : '';
 
   return (
-    <aside className="rpt-column" data-mode={state.mode} aria-label="Reporting">
+    <aside
+      ref={columnRef}
+      className="rpt-column"
+      data-mode={state.mode}
+      aria-label="Reporting"
+      style={
+        state.mode === 'docked' && docked.width != null
+          ? ({ '--rpt-docked-width': docked.width + 'px' } as React.CSSProperties)
+          : undefined
+      }
+    >
+      {state.mode === 'docked' && (
+        <ColumnResizeHandle
+          width={docked.current}
+          stageWidth={docked.stageWidth}
+          measureStage={docked.measureStage}
+          onChange={next => docked.choose(next)}
+          onReset={() => docked.choose(null)}
+        />
+      )}
       {isRail && (
         <button
           type="button"
@@ -686,6 +719,12 @@ export default function ReportingColumn({ servicesManager }) {
               </button>
             </div>
           </header>
+
+          {noticeBanner && (
+            <div className="rpt-notice-banner" role="note" data-testid="reporting-notice-banner">
+              {noticeBanner}
+            </div>
+          )}
 
           {/* FHIRcast: which hub Reporting follows. Nothing while following is off. */}
           <FhircastStatus servicesManager={servicesManager} />

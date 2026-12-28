@@ -2142,3 +2142,12 @@
 .lesion-comparison-table th, .lesion-comparison-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
 .lesion-comparison-table tbody tr { cursor: pointer; }
 .lesion-comparison-table tbody tr:hover, .lesion-comparison-table tbody tr:focus-visible { background: rgba(255, 255, 255, 0.06); }
+
+.lesion-prior-suggestions td { font-size: 12px; padding: 4px 8px 8px 16px; }
+.lesion-suggestion-list ul { list-style: none; margin: 2px 0; padding: 0; }
+.lesion-suggestion-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0; }
+.lesion-suggestion-detail { opacity: 0.8; }
+.lesion-link-button { margin-left: 6px; font-size: 12px; cursor: pointer; }
+.lesion-link-button:disabled { cursor: default; opacity: 0.6; }
+.lesion-manual-link { margin-top: 4px; }
+.lesion-link-error { display: block; margin-top: 4px; color: #e57373; }

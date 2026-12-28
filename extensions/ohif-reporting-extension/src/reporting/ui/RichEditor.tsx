@@ -636,7 +636,7 @@ export default function RichEditor({ service }: Props) {
 
   return (
     <div className="rr-editor" data-locked={locked ? 'true' : undefined}>
-      {/* Hidden unless the host sets showFormattingToolbar: true. */}
+      {/* Shown unless the host sets showFormattingToolbar: false. */}
       {resolveHartrenConfig().reporting.showFormattingToolbar && (<>
       <div className="rr-toolbar-row">
       <div className="rr-toolbar" role="toolbar" aria-label="Formatting" aria-controls="rr-document" ref={toolbarRef}>

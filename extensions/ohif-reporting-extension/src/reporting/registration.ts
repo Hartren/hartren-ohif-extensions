@@ -37,6 +37,12 @@ export const reportingDataServiceRegistration = {
     return new ReportingDataService({
       api,
       getStudyMetadata: () => getActiveStudyMetadata(servicesManager),
+      getDisplaySets: () => {
+        const displaySetService =
+          servicesManager?.services?.displaySetService ?? servicesManager?.services?.DisplaySetService;
+        const sets = displaySetService?.getActiveDisplaySets?.();
+        return Array.isArray(sets) ? sets : [];
+      },
       // `template=<uid>` from the viewer's address, only for the study it came with.
       getPreferredTemplateId: () => {
         const study = servicesManager.services.ohifAssistantService?.getClientId?.();

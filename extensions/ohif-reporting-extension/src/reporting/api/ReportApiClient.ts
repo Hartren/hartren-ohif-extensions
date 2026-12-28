@@ -11,6 +11,7 @@ import type { OrderQueryResult, OrderSettings } from '../orders/orderQuery';
 import { parseOrderPriors, parseSmartPriors } from '../autoLoadPriors';
 import type { OrderPriorsResult, SmartPriorsRequest, SmartPriorsResult } from '../autoLoadPriors';
 import { ReportApiError } from './ReportApiError';
+import type { PriorLesionLinkRequest } from '../priorComparison';
 import type { DicomSrExportResponse, DicomSrMetadataPayload, DicomSrStowRsResponse } from '../dicomSrDisplaySet';
 import { isSavedTemplateResponse, savedTemplateOwner, templateRequestId } from '../template/templateOwner';
 
@@ -181,7 +182,19 @@ export class ReportApiClient {
   async createItem(
     session: string,
     reportId: string,
-    item: { itemType: string; itemText: string; organ?: string; imageId?: string; source?: string; toolName?: string }
+    item: {
+      itemType: string;
+      itemText: string;
+      organ?: string;
+      imageId?: string;
+      source?: string;
+      toolName?: string;
+      provenance?: Record<string, unknown>;
+      review?: Record<string, unknown>;
+      tracking?: Record<string, unknown>;
+      image?: Record<string, unknown>;
+      geometry?: Record<string, unknown>;
+    }
   ): Promise<ReportItem> {
     const { organ, imageId, ...rest } = item;
     const body: Record<string, unknown> = { ...rest };
@@ -330,6 +343,19 @@ export class ReportApiClient {
     const response = await this.send('/StructuredReport/prior-comparison', {
       method: 'POST',
       body: JSON.stringify({ currentReportId: reportId }),
+    });
+    return await this.readJson(response);
+  }
+
+  /**
+   * POST /StructuredReport/prior-comparison/link: records a reader's prior-link decision for one current
+   * lesion (linked, notAMatch or unlink) and returns the report's prior comparison after the change.
+   * Failures are thrown as ReportApiError with the HTTP status (400 refused, 404, 409 signed report).
+   */
+  async setPriorLesionLink(session: string, request: PriorLesionLinkRequest): Promise<unknown> {
+    const response = await this.send('/StructuredReport/prior-comparison/link?' + query({ session }), {
+      method: 'POST',
+      body: JSON.stringify(request),
     });
     return await this.readJson(response);
   }
