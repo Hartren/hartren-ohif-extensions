@@ -181,7 +181,19 @@ export class ReportApiClient {
   async createItem(
     session: string,
     reportId: string,
-    item: { itemType: string; itemText: string; organ?: string; imageId?: string; source?: string; toolName?: string }
+    item: {
+      itemType: string;
+      itemText: string;
+      organ?: string;
+      imageId?: string;
+      source?: string;
+      toolName?: string;
+      provenance?: Record<string, unknown>;
+      review?: Record<string, unknown>;
+      tracking?: Record<string, unknown>;
+      image?: Record<string, unknown>;
+      geometry?: Record<string, unknown>;
+    }
   ): Promise<ReportItem> {
     const { organ, imageId, ...rest } = item;
     const body: Record<string, unknown> = { ...rest };

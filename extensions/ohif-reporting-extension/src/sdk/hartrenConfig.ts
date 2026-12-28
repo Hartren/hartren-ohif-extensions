@@ -49,6 +49,12 @@ export interface HartrenReportingConfig {
    * Can also be set at the top level of `window.config.hartren`.
    */
   showFormattingToolbar?: boolean;
+  /**
+   * Optional notice shown at the top of the Reporting panel. A trimmed non-empty string is rendered;
+   * omitted, blank, or non-string values render nothing. The host supplies the text.
+   * Can also be set at the top level of `window.config.hartren`.
+   */
+  noticeBanner?: string;
 }
 
 export interface HartrenLabelsConfig {
@@ -99,6 +105,8 @@ export interface HartrenExtensionConfig {
   suggestions?: readonly string[];
   /** Show the report preview formatting toolbar (same as `reporting.showFormattingToolbar`). */
   showFormattingToolbar?: boolean;
+  /** Optional notice shown at the top of the Reporting panel (same as `reporting.noticeBanner`). */
+  noticeBanner?: string;
   /** Optional UI label overrides. */
   labels?: HartrenLabelsConfig;
 }
@@ -108,6 +116,7 @@ export interface ResolvedHartrenExtensionConfig {
   readonly sessionStartMode: SessionStartMode;
   readonly fhircast: boolean;
   readonly allowSign: boolean;
+  readonly noticeBanner: string | undefined;
   readonly showInvestigationalUseDialog: boolean | undefined;
   readonly hostMicControl: boolean;
   readonly webUrl: string;
@@ -341,11 +350,20 @@ export function resolveHartrenConfig(
     startNewReportLabel: nonEmptyString(rawLabels.startNewReportLabel) ?? DEFAULT_START_NEW_REPORT_LABEL,
   };
 
+  // Host-supplied notice text only. Query parameters are not read here.
+  const noticeBanner =
+    raw.noticeBanner !== undefined
+      ? nonEmptyString(raw.noticeBanner)
+      : rawReporting.noticeBanner !== undefined
+        ? nonEmptyString(rawReporting.noticeBanner)
+        : nonEmptyString(legacyReporting.noticeBanner);
+
   return {
     preset,
     sessionStartMode,
     fhircast,
     allowSign,
+    noticeBanner,
     showInvestigationalUseDialog,
     hostMicControl,
     webUrl,

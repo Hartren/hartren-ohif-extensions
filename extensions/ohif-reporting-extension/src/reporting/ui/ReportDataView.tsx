@@ -29,7 +29,10 @@ import { PRIOR_ACCEPT, priorReportLabel } from '../priorReport';
 import { priorReportSourceLabel, priorReportSourceMark } from '../autoLoadPriors';
 import {
   DICOM_SR_BADGE_LABEL,
+  buildDicomSrReportItems,
+  filterNewDicomSrItems,
   isDicomSrItem,
+  normalizeDicomSrPriorText,
   type DetectedDicomSr,
 } from '../dicomSr';
 import {
@@ -1401,6 +1404,21 @@ function DicomSrDetectedBanner({
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const [loaded, setLoaded] = useState<Record<string, string>>({});
   const [busy, write] = useWrite(onError);
+  const existingItems = service.getItems();
+
+  const isEntryAlreadyLoaded = (entry: DetectedDicomSr, isCurrent: boolean): boolean => {
+    if (isCurrent) {
+      const candidates = buildDicomSrReportItems(entry.parsed);
+      return candidates.length > 0 && filterNewDicomSrItems(candidates, existingItems).length === 0;
+    }
+    const target = normalizeDicomSrPriorText(entry.parsed.priorText);
+    return (
+      target.length > 0 &&
+      existingItems.some(
+        it => it.itemType === 'PriorReport' && normalizeDicomSrPriorText(it.itemText ?? '') === target,
+      )
+    );
+  };
 
   const visible = detected.filter(entry => !dismissed[entry.id]);
   if (visible.length === 0) {
@@ -1416,6 +1434,10 @@ function DicomSrDetectedBanner({
           const summaryParts: string[] = [
             entry.relation === 'prior' ? `Prior ${entry.template === 'TID1500' ? 'TID 1500' : 'TID 2000'}` : entry.template === 'TID1500' ? 'TID 1500' : 'TID 2000',
           ];
+          const srLabel = entry.parsed.documentTitle || entry.seriesDescription;
+          if (srLabel) {
+            summaryParts.push(srLabel);
+          }
           if (entry.measurementCount > 0) {
             summaryParts.push(`${entry.measurementCount} ${entry.measurementCount === 1 ? 'measurement' : 'measurements'}`);
           }
@@ -1425,11 +1447,12 @@ function DicomSrDetectedBanner({
           if (entry.studyDate) {
             summaryParts.push(entry.studyDate);
           }
+          const statusLabel = loaded[entry.id] ?? (isEntryAlreadyLoaded(entry, isCurrent) ? 'Already loaded' : null);
           return (
             <li key={entry.id} className="rr-dicom-sr-offer">
               <span className="rr-dicom-sr-summary">{summaryParts.join(' · ')}</span>
-              {loaded[entry.id] ? (
-                <span className="rr-dicom-sr-loaded" role="status">{loaded[entry.id]}</span>
+              {statusLabel ? (
+                <span className="rr-dicom-sr-loaded" role="status">{statusLabel}</span>
               ) : (
                 <span className="rr-dicom-sr-offer-actions">
                   <button
@@ -1450,8 +1473,11 @@ function DicomSrDetectedBanner({
                         });
                       } else {
                         write('Failed to load DICOM SR into Priors.', async () => {
-                          await service.importDicomSrToPriors(entry.parsed);
-                          setLoaded(prev => ({ ...prev, [entry.id]: 'Loaded into Priors' }));
+                          const res = await service.importDicomSrToPriors(entry.parsed);
+                          setLoaded(prev => ({
+                            ...prev,
+                            [entry.id]: res.alreadyLoaded ? 'Already loaded' : 'Loaded into Priors',
+                          }));
                         });
                       }
                     }}

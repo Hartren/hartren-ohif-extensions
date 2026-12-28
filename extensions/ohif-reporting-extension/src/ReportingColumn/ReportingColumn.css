@@ -1092,3 +1092,15 @@ html.rpt-compact .rpt-column[data-mode='docked'] .rpt-toggle {
 .rpt-save-status[data-state='failed']:hover {
   background: rgba(242, 120, 120, 0.12);
 }
+
+/* Optional notice banner (shown only when noticeBanner is a non-empty string). */
+.rpt-notice-banner {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rpt-gold, #c4a574) 35%, transparent);
+  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 10%, var(--rpt-header, #1c2430));
+  color: var(--rpt-gold, #c4a574);
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}

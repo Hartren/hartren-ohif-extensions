@@ -4,6 +4,27 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.2-dev.2] - 2026-12-27
+
+Dev prerelease.
+
+### Added
+
+- DICOM SR TID 1500 import now reads model provenance (`Algorithm Name` `111001`, `Algorithm Version` `111003`, and `Algorithm Manufacturer` `122405`, falling back to `ContributingEquipmentSequence` or `ManufacturerModelName`/`SoftwareVersions`) and shows it with `From DICOM SR` on candidate items. Every imported candidate starts as `pending`, so nothing is accepted automatically.
+- DICOM SR import resolves referenced image slices and DICOM SEG segment references (`ReferencedSegmentNumber` through `PerFrameFunctionalGroupsSequence` / `DerivationImageSequence`) against loaded display sets, so selecting an SR candidate moves the viewer to its slice and highlights its segment.
+- Optional `noticeBanner` string on `window.config.hartren` (also read from `reporting.noticeBanner`). A non-empty trimmed string is shown at the top of the Reporting panel; when it is omitted or blank, nothing is shown. The extension does not supply banner text and does not read URL query parameters for this notice.
+- `ohif-reporting-mode` enables `@ohif/hpCompare` ahead of `default`, so opening two studies side by side (`StudyInstanceUIDs=<current>,<prior>`) uses the two-study compare layout, while single-study launches keep using `default`. Current and prior DICOM SR detection uses the open report's study UID, so selecting the prior viewport does not change SR classification.
+- The mode adds OHIF's Image slice sync control to the toolbar and turns on image slice scroll sync across CT viewports once when the compare layout activates. If it is switched off from the toolbar, it stays off for the session.
+
+### Changed
+
+- DICOM SR measurement names use the plain concept meaning, and each measurement also carries its `conceptCode` (scheme, code, and meaning) when the SR provides one.
+
+### Fixed
+
+- Loading a DICOM SR into Priors or Report data skips an SR that is already loaded, and the SR list keeps showing its loaded state ("Loaded into Priors" or "Already loaded") after the panel re-renders.
+- Selecting an SR candidate or SEG overlay targets the open viewport that already shows that display set or study (preferring CT) instead of whichever viewport is active, and keeps the other viewports as they are.
+
 ## [0.3.1] - 2026-12-26
 
 ### Fixed

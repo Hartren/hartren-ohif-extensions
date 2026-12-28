@@ -37,13 +37,12 @@ export function candidateProvenanceLabel(item: ReportItem): string {
     | undefined;
   const modelName = String(rawProv?.modelName ?? rawProv?.ModelName ?? '').trim();
   const modelVersion = String(rawProv?.modelVersion ?? rawProv?.ModelVersion ?? '').trim();
-  const base = modelName
-    ? modelVersion
-      ? `${modelName} ${modelVersion}`
-      : modelName
-    : isDicomSrItem(item)
-      ? DICOM_SR_BADGE_LABEL
-      : 'External AI';
+  const modelLabel = modelName ? (modelVersion ? `${modelName} ${modelVersion}` : modelName) : '';
+  const base = isDicomSrItem(item)
+    ? modelLabel
+      ? `${DICOM_SR_BADGE_LABEL} · ${modelLabel}`
+      : DICOM_SR_BADGE_LABEL
+    : modelLabel || 'External AI';
 
   const state = candidateReviewState(item);
   if (state === 'accepted') return `${base} · Accepted`;
@@ -124,18 +123,32 @@ function readGeometry(item: ReportItem): ExternalAiGeometry | null {
   return null;
 }
 
+function parseMeasurementPayload(item: ReportItem): Record<string, unknown> | undefined {
+  if (item.itemType !== 'Measurement' || typeof item.itemText !== 'string') return undefined;
+  const trimmed = item.itemText.trim();
+  if (!trimmed.startsWith('{')) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function readImageRef(item: ReportItem, geometry: ExternalAiGeometry | null): Partial<ImageRef> | undefined {
   const raw = (item.image ?? (item as Record<string, unknown>).Image) as Record<string, unknown> | undefined;
-  const studyInstanceUid = String(raw?.studyInstanceUid ?? raw?.StudyInstanceUid ?? raw?.studyUid ?? raw?.StudyUid ?? '').trim() || undefined;
+  const payload = raw ? undefined : parseMeasurementPayload(item);
+  const src = raw ?? payload;
+  const studyInstanceUid = String(src?.studyInstanceUid ?? src?.StudyInstanceUid ?? src?.studyUid ?? src?.StudyUid ?? '').trim() || undefined;
   const seriesInstanceUid =
-    String(raw?.seriesInstanceUid ?? raw?.SeriesInstanceUid ?? raw?.seriesUid ?? raw?.SeriesUid ?? '').trim() ||
-    geometry?.seriesInstanceUid ||
+    String(src?.seriesInstanceUid ?? src?.SeriesInstanceUid ?? src?.seriesUid ?? src?.SeriesUid ?? '').trim() ||
+    (geometry && geometry.kind !== 'seg' ? geometry.seriesInstanceUid : undefined) ||
     undefined;
   const sopInstanceUid =
-    String(raw?.sopInstanceUid ?? raw?.SopInstanceUid ?? raw?.sopUid ?? raw?.SopUid ?? '').trim() ||
-    (geometry && 'sopInstanceUid' in geometry ? geometry.sopInstanceUid : undefined) ||
+    String(src?.sopInstanceUid ?? src?.SopInstanceUid ?? src?.sopUid ?? src?.SopUid ?? '').trim() ||
+    (geometry && geometry.kind !== 'seg' && 'sopInstanceUid' in geometry ? geometry.sopInstanceUid : undefined) ||
     undefined;
-  const rawFrame = raw?.frame ?? raw?.Frame ?? (geometry?.kind === 'box' ? geometry.frameNumber : undefined);
+  const rawFrame = src?.frame ?? src?.Frame ?? (geometry?.kind === 'box' ? geometry.frameNumber : undefined);
   const frame = rawFrame !== undefined && rawFrame !== null && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : undefined;
 
   if (!seriesInstanceUid && !sopInstanceUid) {

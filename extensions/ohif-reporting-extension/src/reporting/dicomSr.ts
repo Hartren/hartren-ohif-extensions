@@ -19,6 +19,8 @@ export const DICOM_SR_SOP_CLASS_UIDS: ReadonlySet<string> = new Set([
   "1.2.840.10008.5.1.4.1.1.88.34", // Comprehensive 3D SR
 ]);
 
+export const DICOM_SEG_SOP_CLASS_UID = "1.2.840.10008.5.1.4.1.1.66.4";
+
 export type DicomSrTemplate = "TID1500" | "TID2000";
 
 export type DicomSrErrorCode =
@@ -46,10 +48,38 @@ export class DicomSrError extends Error {
   }
 }
 
+export interface DicomSrProvenance {
+  modelName: string;
+  modelVersion?: string;
+  producer?: string;
+  source: typeof DICOM_SR_SOURCE;
+}
+
+export interface DicomSrImageRef {
+  studyInstanceUid?: string;
+  seriesInstanceUid?: string;
+  sopInstanceUid?: string;
+  frame?: number;
+}
+
+export interface DicomSrSegGeometry {
+  kind: "seg";
+  seriesInstanceUid: string;
+  sopInstanceUid?: string;
+  segmentNumber?: number;
+}
+
+export interface DicomSrConceptCode {
+  scheme: string;
+  code: string;
+  meaning?: string;
+}
+
 export interface DicomSrMeasurement {
   name: string;
   value: string;
   unit: string;
+  conceptCode?: DicomSrConceptCode;
   findingSite?: string;
   laterality?: string;
   trackingId?: string;
@@ -58,12 +88,29 @@ export interface DicomSrMeasurement {
   seriesUid?: string;
   sopUid?: string;
   frame?: number;
+  segSeriesUid?: string;
+  segSopUid?: string;
+  segmentNumber?: number;
+  modelName?: string;
+  modelVersion?: string;
+  producer?: string;
 }
 
 export interface DicomSrFinding {
   text: string;
   findingSite?: string;
   trackingId?: string;
+  trackingUid?: string;
+  studyUid?: string;
+  seriesUid?: string;
+  sopUid?: string;
+  frame?: number;
+  segSeriesUid?: string;
+  segSopUid?: string;
+  segmentNumber?: number;
+  modelName?: string;
+  modelVersion?: string;
+  producer?: string;
 }
 
 export interface DicomSrSection {
@@ -81,6 +128,9 @@ export interface ParsedDicomSr {
   studyDescription?: string;
   seriesDescription?: string;
   documentTitle?: string;
+  modelName?: string;
+  modelVersion?: string;
+  producer?: string;
   measurements: DicomSrMeasurement[];
   findings: DicomSrFinding[];
   sections: DicomSrSection[];
@@ -91,6 +141,11 @@ export interface DicomSrCandidateItem {
   itemType: "Measurement" | "Finding";
   itemText: string;
   source: typeof DICOM_SR_SOURCE;
+  provenance?: DicomSrProvenance;
+  review: { state: "pending" };
+  tracking?: { trackingId?: string; trackingUniqueIdentifier?: string };
+  image?: DicomSrImageRef;
+  geometry?: DicomSrSegGeometry;
 }
 
 // ---- Low-level DICOM Part 10 / Dataset binary parser ----------------------------------------
@@ -103,16 +158,20 @@ const TAG_NAMES: Readonly<Record<string, string>> = {
   "00080018": "SOPInstanceUID",
   "00080020": "StudyDate",
   "00080060": "Modality",
+  "00080070": "Manufacturer",
   "00080100": "CodeValue",
   "00080102": "CodingSchemeDesignator",
   "00080104": "CodeMeaning",
   "00081030": "StudyDescription",
   "0008103E": "SeriesDescription",
+  "00081090": "ManufacturerModelName",
   "00081150": "ReferencedSOPClassUID",
   "00081155": "ReferencedSOPInstanceUID",
   "00081160": "ReferencedFrameNumber",
   "00081199": "ReferencedSOPSequence",
   "0020000D": "StudyInstanceUID",
+  "00181020": "SoftwareVersions",
+  "0018A001": "ContributingEquipmentSequence",
   "0020000E": "SeriesInstanceUID",
   "004008EA": "MeasurementUnitsCodeSequence",
   "0040A010": "RelationshipType",
@@ -128,6 +187,7 @@ const TAG_NAMES: Readonly<Record<string, string>> = {
   "0040A504": "ContentTemplateSequence",
   "0040A730": "ContentSequence",
   "0040DB00": "TemplateIdentifier",
+  "0062000B": "ReferencedSegmentNumber",
   "00700022": "GraphicData",
   "00700023": "GraphicType",
 };
@@ -138,6 +198,7 @@ const MAX_SQ_DEPTH = 64;
 const KNOWN_SQ_TAGS: ReadonlySet<string> = new Set([
   "00081115", // ReferencedSeriesSequence
   "00081199",
+  "0018A001", // ContributingEquipmentSequence
   "004008EA",
   "0040A043",
   "0040A168",
@@ -524,14 +585,23 @@ function parseFrameNumber(raw: unknown): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-function extractImageReference(node: Record<string, unknown>): { sopUid?: string; frame?: number } {
+interface ExtractedImageReference {
+  sopClassUid?: string;
+  sopUid?: string;
+  frame?: number;
+  segmentNumber?: number;
+}
+
+function extractImageReference(node: Record<string, unknown>): ExtractedImageReference {
   const refSeq = asSequence(getField(node, "ReferencedSOPSequence", "00081199"));
   if (refSeq.length > 0) {
     const first = refSeq[0];
+    const sopClassUid = firstString(getField(first, "ReferencedSOPClassUID", "00081150")) || undefined;
     const sopUid = firstString(getField(first, "ReferencedSOPInstanceUID", "00081155")) || undefined;
     const frame = parseFrameNumber(getField(first, "ReferencedFrameNumber", "00081160"));
-    if (sopUid || frame !== undefined) {
-      return { sopUid, frame };
+    const segmentNumber = parseFrameNumber(getField(first, "ReferencedSegmentNumber", "0062000B"));
+    if (sopUid || frame !== undefined || segmentNumber !== undefined) {
+      return { sopClassUid, sopUid, frame, segmentNumber };
     }
   }
   const children = asSequence(getField(node, "ContentSequence", "0040A730"));
@@ -539,10 +609,45 @@ function extractImageReference(node: Record<string, unknown>): { sopUid?: string
     const childType = firstString(getField(child, "ValueType", "0040A040")).toUpperCase();
     if (childType === "IMAGE" || childType === "SCOORD" || childType === "SCOORD3D") {
       const ref = extractImageReference(child);
-      if (ref.sopUid || ref.frame !== undefined) return ref;
+      if (ref.sopUid || ref.frame !== undefined || ref.segmentNumber !== undefined) return ref;
     }
   }
   return {};
+}
+
+function cleanSoftwareVersion(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const firstPart = trimmed.split(";")[0]?.trim() ?? "";
+  return firstPart || trimmed;
+}
+
+function extractDocumentProvenance(dataset: Record<string, unknown>): {
+  modelName?: string;
+  modelVersion?: string;
+  producer?: string;
+} {
+  const contrib = asSequence(getField(dataset, "ContributingEquipmentSequence", "0018A001"));
+  for (const item of contrib) {
+    const modelName = firstString(getField(item, "ManufacturerModelName", "00081090")) || undefined;
+    const modelVersion = cleanSoftwareVersion(firstString(getField(item, "SoftwareVersions", "00181020")));
+    const producer = firstString(getField(item, "Manufacturer", "00080070")) || undefined;
+    if (modelName) {
+      return {
+        modelName,
+        ...(modelVersion ? { modelVersion } : {}),
+        ...(producer ? { producer } : {}),
+      };
+    }
+  }
+  const modelName = firstString(getField(dataset, "ManufacturerModelName", "00081090")) || undefined;
+  const modelVersion = cleanSoftwareVersion(firstString(getField(dataset, "SoftwareVersions", "00181020")));
+  const producer = firstString(getField(dataset, "Manufacturer", "00080070")) || undefined;
+  return {
+    ...(modelName ? { modelName } : {}),
+    ...(modelVersion ? { modelVersion } : {}),
+    ...(producer ? { producer } : {}),
+  };
 }
 
 // ---- Template detection & content tree traversal --------------------------------------------
@@ -555,6 +660,10 @@ const LATERALITY_CODES = new Set(["G-C171", "272741003"]);
 const MEASUREMENT_GROUP_CODES = new Set(["125007"]);
 const QUALITATIVE_CONTAINER_CODES = new Set(["C0034375", "126011"]);
 const NARRATIVE_FINDING_CODES = new Set(["121071", "121073", "121077"]);
+const ALGORITHM_NAME_CODES = new Set(["111001"]);
+const ALGORITHM_VERSION_CODES = new Set(["111003"]);
+const ALGORITHM_MANUFACTURER_CODES = new Set(["122405"]);
+const SOURCE_SERIES_FOR_SEG_CODES = new Set(["121232"]);
 
 function isCodeMatch(code: CodeItem | null, values: ReadonlySet<string>, meaningPattern?: RegExp): boolean {
   if (!code) return false;
@@ -596,27 +705,15 @@ interface GroupContext {
   laterality?: string;
   sopUid?: string;
   frame?: number;
+  segSeriesUid?: string;
+  segSopUid?: string;
+  /** (121232, DCM, "Source Series for Segmentation"): the source imaging (CT/PET/MR) series, not the SEG series. */
+  sourceSeriesUid?: string;
+  segmentNumber?: number;
+  modelName?: string;
+  modelVersion?: string;
+  producer?: string;
   inQualitative?: boolean;
-}
-
-function composeMeasurementName(conceptMeaning: string, ctx: GroupContext): string {
-  const parts: string[] = [];
-  if (ctx.laterality && (!ctx.findingSite || !ctx.findingSite.toLowerCase().includes(ctx.laterality.toLowerCase()))) {
-    parts.push(ctx.laterality);
-  }
-  if (ctx.findingSite) parts.push(ctx.findingSite);
-  if (ctx.finding && (!ctx.findingSite || ctx.finding.toLowerCase() !== ctx.findingSite.toLowerCase())) {
-    parts.push(ctx.finding);
-  }
-  const base = conceptMeaning.trim() || "Measurement";
-  if (parts.length === 0) {
-    return ctx.trackingId ? `${ctx.trackingId} ${base}` : base;
-  }
-  const prefix = parts.join(" ");
-  if (prefix.toLowerCase().includes(base.toLowerCase())) {
-    return prefix;
-  }
-  return `${prefix} ${base}`;
 }
 
 function extractTid1500(
@@ -655,10 +752,30 @@ function extractTid1500(
     } else if (vt === "CODE" && isCodeMatch(concept, LATERALITY_CODES, /^laterality$/i)) {
       const codeVal = readCodeSequence(node, "ConceptCodeSequence", "0040A168");
       if (codeVal?.meaning) localCtx.laterality = codeVal.meaning;
+    } else if (vt === "TEXT" && isCodeMatch(concept, ALGORITHM_NAME_CODES, /^algorithm name$/i)) {
+      const algName = firstString(getField(node, "TextValue", "0040A160"));
+      if (algName) localCtx.modelName = algName;
+    } else if (vt === "TEXT" && isCodeMatch(concept, ALGORITHM_VERSION_CODES, /^algorithm version$/i)) {
+      const algVer = firstString(getField(node, "TextValue", "0040A160"));
+      if (algVer) localCtx.modelVersion = algVer;
+    } else if (vt === "TEXT" && isCodeMatch(concept, ALGORITHM_MANUFACTURER_CODES, /^algorithm manufacturer$/i)) {
+      const algMfg = firstString(getField(node, "TextValue", "0040A160"));
+      if (algMfg) localCtx.producer = algMfg;
+    } else if (vt === "UIDREF" && isCodeMatch(concept, SOURCE_SERIES_FOR_SEG_CODES, /^source series for segmentation$/i)) {
+      // 121232 names the imaging series the segmentation was derived from (CT/PET/MR), never the SEG series.
+      // The SEG series itself is resolved later from the matched SEG display set (via ReferencedSOPInstanceUID).
+      const srcSeriesUid = firstString(getField(node, "UID", "0040A124"));
+      if (srcSeriesUid && !localCtx.sourceSeriesUid) localCtx.sourceSeriesUid = srcSeriesUid;
     } else if (vt === "IMAGE" || vt === "SCOORD" || vt === "SCOORD3D") {
       const ref = extractImageReference(node);
-      if (ref.sopUid && !localCtx.sopUid) localCtx.sopUid = ref.sopUid;
-      if (ref.frame !== undefined && localCtx.frame === undefined) localCtx.frame = ref.frame;
+      const isSegRef = ref.sopClassUid === DICOM_SEG_SOP_CLASS_UID || ref.segmentNumber !== undefined;
+      if (isSegRef) {
+        if (ref.sopUid && !localCtx.segSopUid) localCtx.segSopUid = ref.sopUid;
+        if (ref.segmentNumber !== undefined && localCtx.segmentNumber === undefined) localCtx.segmentNumber = ref.segmentNumber;
+      } else {
+        if (ref.sopUid && !localCtx.sopUid) localCtx.sopUid = ref.sopUid;
+        if (ref.frame !== undefined && localCtx.frame === undefined) localCtx.frame = ref.frame;
+      }
     }
   }
 
@@ -671,7 +788,12 @@ function extractTid1500(
       const isMeasGroup = isCodeMatch(concept, MEASUREMENT_GROUP_CODES, /^measurement group$/i);
       const isQualitative = isCodeMatch(concept, QUALITATIVE_CONTAINER_CODES, /^qualitative evaluations$/i);
       const nextCtx: GroupContext = isMeasGroup
-        ? { inQualitative: false }
+        ? {
+            inQualitative: false,
+            ...(localCtx.modelName ? { modelName: localCtx.modelName } : {}),
+            ...(localCtx.modelVersion ? { modelVersion: localCtx.modelVersion } : {}),
+            ...(localCtx.producer ? { producer: localCtx.producer } : {}),
+          }
         : { ...localCtx, inQualitative: localCtx.inQualitative || isQualitative };
       if (children.length > 0) {
         extractTid1500(children, studyUid, seriesUid, measurements, findings, sections, nextCtx);
@@ -686,29 +808,70 @@ function extractTid1500(
       const unitCode = mv ? readCodeSequence(mv, "MeasurementUnitsCodeSequence", "004008EA") : null;
       const unit = unitCode ? normalizeUnit(unitCode.value, unitCode.meaning) : "";
       const imgRef = extractImageReference(node);
-      const sopUid = imgRef.sopUid ?? localCtx.sopUid;
-      const frame = imgRef.frame ?? localCtx.frame;
+      const isSegRef = imgRef.sopClassUid === DICOM_SEG_SOP_CLASS_UID || imgRef.segmentNumber !== undefined;
+      const sopUid = isSegRef ? localCtx.sopUid : (imgRef.sopUid ?? localCtx.sopUid);
+      const frame = isSegRef ? localCtx.frame : (imgRef.frame ?? localCtx.frame);
+      const segSopUid = isSegRef ? (imgRef.sopUid ?? localCtx.segSopUid) : localCtx.segSopUid;
+      const segmentNumber = isSegRef ? (imgRef.segmentNumber ?? localCtx.segmentNumber) : localCtx.segmentNumber;
+
+      // Also check child concept modifiers for per-measurement Algorithm Name/Version
+      let measModelName = localCtx.modelName;
+      let measModelVersion = localCtx.modelVersion;
+      let measProducer = localCtx.producer;
+      for (const child of children) {
+        const cvt = firstString(getField(child, "ValueType", "0040A040")).toUpperCase();
+        if (cvt !== "TEXT") continue;
+        const cConcept = readCodeSequence(child, "ConceptNameCodeSequence", "0040A043");
+        const cText = firstString(getField(child, "TextValue", "0040A160"));
+        if (!cText) continue;
+        if (isCodeMatch(cConcept, ALGORITHM_NAME_CODES, /^algorithm name$/i)) measModelName = cText;
+        else if (isCodeMatch(cConcept, ALGORITHM_VERSION_CODES, /^algorithm version$/i)) measModelVersion = cText;
+        else if (isCodeMatch(cConcept, ALGORITHM_MANUFACTURER_CODES, /^algorithm manufacturer$/i)) measProducer = cText;
+      }
 
       if (rawValue) {
+        const plainName = (concept?.meaning || "").trim() || "Measurement";
+        const conceptCode: DicomSrConceptCode | undefined =
+          concept?.scheme && concept?.value
+            ? {
+                scheme: concept.scheme,
+                code: concept.value,
+                ...(concept.meaning ? { meaning: concept.meaning } : {}),
+              }
+            : undefined;
         measurements.push({
-          name: composeMeasurementName(concept?.meaning || "", localCtx),
+          name: plainName,
           value: rawValue,
           unit,
+          ...(conceptCode ? { conceptCode } : {}),
           ...(localCtx.findingSite ? { findingSite: localCtx.findingSite } : {}),
           ...(localCtx.laterality ? { laterality: localCtx.laterality } : {}),
           ...(localCtx.trackingId ? { trackingId: localCtx.trackingId } : {}),
           ...(localCtx.trackingUid ? { trackingUid: localCtx.trackingUid } : {}),
           ...(studyUid ? { studyUid } : {}),
-          ...(seriesUid ? { seriesUid } : {}),
+          ...(seriesUid || localCtx.sourceSeriesUid ? { seriesUid: seriesUid || localCtx.sourceSeriesUid } : {}),
           ...(sopUid ? { sopUid } : {}),
           ...(frame !== undefined ? { frame } : {}),
+          ...(localCtx.segSeriesUid ? { segSeriesUid: localCtx.segSeriesUid } : {}),
+          ...(segSopUid ? { segSopUid } : {}),
+          ...(segmentNumber !== undefined ? { segmentNumber } : {}),
+          ...(measModelName ? { modelName: measModelName } : {}),
+          ...(measModelVersion ? { modelVersion: measModelVersion } : {}),
+          ...(measProducer ? { producer: measProducer } : {}),
         });
       }
       continue;
     }
 
     if (vt === "TEXT") {
-      if (isCodeMatch(concept, TRACKING_ID_CODES, /^tracking identifier$/i)) continue;
+      if (
+        isCodeMatch(concept, TRACKING_ID_CODES, /^tracking identifier$/i) ||
+        isCodeMatch(concept, ALGORITHM_NAME_CODES, /^algorithm name$/i) ||
+        isCodeMatch(concept, ALGORITHM_VERSION_CODES, /^algorithm version$/i) ||
+        isCodeMatch(concept, ALGORITHM_MANUFACTURER_CODES, /^algorithm manufacturer$/i)
+      ) {
+        continue;
+      }
       const text = firstString(getField(node, "TextValue", "0040A160"));
       if (!text) continue;
       const isNarrative = isCodeMatch(concept, NARRATIVE_FINDING_CODES, /finding|impression|conclusion/i);
@@ -722,6 +885,17 @@ function extractTid1500(
           text: formatted,
           ...(localCtx.findingSite ? { findingSite: localCtx.findingSite } : {}),
           ...(localCtx.trackingId ? { trackingId: localCtx.trackingId } : {}),
+          ...(localCtx.trackingUid ? { trackingUid: localCtx.trackingUid } : {}),
+          ...(studyUid ? { studyUid } : {}),
+          ...(localCtx.sourceSeriesUid ? { seriesUid: localCtx.sourceSeriesUid } : {}),
+          ...(localCtx.sopUid ? { sopUid: localCtx.sopUid } : {}),
+          ...(localCtx.frame !== undefined ? { frame: localCtx.frame } : {}),
+          ...(localCtx.segSeriesUid ? { segSeriesUid: localCtx.segSeriesUid } : {}),
+          ...(localCtx.segSopUid ? { segSopUid: localCtx.segSopUid } : {}),
+          ...(localCtx.segmentNumber !== undefined ? { segmentNumber: localCtx.segmentNumber } : {}),
+          ...(localCtx.modelName ? { modelName: localCtx.modelName } : {}),
+          ...(localCtx.modelVersion ? { modelVersion: localCtx.modelVersion } : {}),
+          ...(localCtx.producer ? { producer: localCtx.producer } : {}),
         });
         sections.push({ heading, lines: [formatted] });
       }
@@ -791,6 +965,11 @@ function extractTid2000(nodes: Record<string, unknown>[], sections: DicomSrSecti
       sections.push({ heading: currentHeading, lines: bucketLines });
     }
   }
+}
+
+
+export function normalizeDicomSrPriorText(text: string): string {
+  return text.replace(/\r\n/g, "\n").trim();
 }
 
 export function formatDicomSrPriorText(parsed: Omit<ParsedDicomSr, "priorText">, maxChars = 200000): string {
@@ -868,13 +1047,18 @@ export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
   const seriesDescription = firstString(getField(input, "SeriesDescription", "0008103E")) || undefined;
   const titleCode = readCodeSequence(input, "ConceptNameCodeSequence", "0040A043");
   const documentTitle = titleCode?.meaning || undefined;
+  const docProv = extractDocumentProvenance(input);
 
   const measurements: DicomSrMeasurement[] = [];
   const findings: DicomSrFinding[] = [];
   const sections: DicomSrSection[] = [];
 
   if (template === "TID1500") {
-    extractTid1500(contentSeq, studyInstanceUid, seriesInstanceUid, measurements, findings, sections);
+    extractTid1500(contentSeq, studyInstanceUid, undefined, measurements, findings, sections, {
+      ...(docProv.modelName ? { modelName: docProv.modelName } : {}),
+      ...(docProv.modelVersion ? { modelVersion: docProv.modelVersion } : {}),
+      ...(docProv.producer ? { producer: docProv.producer } : {}),
+    });
   } else {
     extractTid2000(contentSeq, sections, documentTitle || "Report");
   }
@@ -882,6 +1066,19 @@ export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
   if (measurements.length === 0 && findings.length === 0 && sections.length === 0) {
     throw new DicomSrError("empty_sr");
   }
+
+  const resolvedModelName =
+    measurements.find((m) => m.modelName)?.modelName ??
+    findings.find((f) => f.modelName)?.modelName ??
+    docProv.modelName;
+  const resolvedModelVersion =
+    measurements.find((m) => m.modelVersion)?.modelVersion ??
+    findings.find((f) => f.modelVersion)?.modelVersion ??
+    docProv.modelVersion;
+  const resolvedProducer =
+    measurements.find((m) => m.producer)?.producer ??
+    findings.find((f) => f.producer)?.producer ??
+    docProv.producer;
 
   const base: Omit<ParsedDicomSr, "priorText"> = {
     template,
@@ -893,6 +1090,9 @@ export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
     ...(studyDescription ? { studyDescription } : {}),
     ...(seriesDescription ? { seriesDescription } : {}),
     ...(documentTitle ? { documentTitle } : {}),
+    ...(resolvedModelName ? { modelName: resolvedModelName } : {}),
+    ...(resolvedModelVersion ? { modelVersion: resolvedModelVersion } : {}),
+    ...(resolvedProducer ? { producer: resolvedProducer } : {}),
     measurements,
     findings,
     sections,
@@ -933,6 +1133,51 @@ export function isDicomSrItem(item: { source?: string | null; Source?: string | 
 /**
  * Builds Report Data candidate items (Measurements + qualitative Findings) from a parsed TID 1500 SR.
  */
+function buildProvenance(
+  item: { modelName?: string; modelVersion?: string; producer?: string },
+  parsed: ParsedDicomSr,
+): DicomSrProvenance | undefined {
+  const modelName = item.modelName ?? parsed.modelName;
+  if (!modelName) return undefined;
+  const modelVersion = item.modelVersion ?? parsed.modelVersion;
+  const producer = item.producer ?? parsed.producer;
+  return {
+    modelName,
+    ...(modelVersion ? { modelVersion } : {}),
+    ...(producer ? { producer } : {}),
+    source: DICOM_SR_SOURCE,
+  };
+}
+
+function buildImageRef(item: {
+  studyUid?: string;
+  seriesUid?: string;
+  sopUid?: string;
+  frame?: number;
+}): DicomSrImageRef | undefined {
+  if (!item.seriesUid && !item.sopUid) return undefined;
+  return {
+    ...(item.studyUid ? { studyInstanceUid: item.studyUid } : {}),
+    ...(item.seriesUid ? { seriesInstanceUid: item.seriesUid } : {}),
+    ...(item.sopUid ? { sopInstanceUid: item.sopUid } : {}),
+    ...(item.frame !== undefined ? { frame: item.frame } : {}),
+  };
+}
+
+function buildSegGeometry(item: {
+  segSeriesUid?: string;
+  segSopUid?: string;
+  segmentNumber?: number;
+}): DicomSrSegGeometry | undefined {
+  if (!item.segSeriesUid) return undefined;
+  return {
+    kind: "seg",
+    seriesInstanceUid: item.segSeriesUid,
+    ...(item.segSopUid ? { sopInstanceUid: item.segSopUid } : {}),
+    ...(item.segmentNumber !== undefined ? { segmentNumber: item.segmentNumber } : {}),
+  };
+}
+
 export function buildDicomSrReportItems(parsed: ParsedDicomSr): DicomSrCandidateItem[] {
   const items: DicomSrCandidateItem[] = [];
 
@@ -942,6 +1187,7 @@ export function buildDicomSrReportItems(parsed: ParsedDicomSr): DicomSrCandidate
       name: m.name,
       value: m.value,
       unit: m.unit,
+      ...(m.conceptCode ? { conceptCode: m.conceptCode } : {}),
       ...(locationParts.length > 0 ? { location: locationParts.join(" ") } : {}),
       ...(m.studyUid ? { studyUid: m.studyUid } : {}),
       ...(m.seriesUid ? { seriesUid: m.seriesUid } : {}),
@@ -950,20 +1196,50 @@ export function buildDicomSrReportItems(parsed: ParsedDicomSr): DicomSrCandidate
       ...(m.trackingId ? { trackingId: m.trackingId } : {}),
       ...(m.trackingUid ? { trackingUid: m.trackingUid } : {}),
     };
+    const provenance = buildProvenance(m, parsed);
+    const image = buildImageRef(m);
+    const geometry = buildSegGeometry(m);
+    const tracking =
+      m.trackingId || m.trackingUid
+        ? {
+            ...(m.trackingId ? { trackingId: m.trackingId } : {}),
+            ...(m.trackingUid ? { trackingUniqueIdentifier: m.trackingUid } : {}),
+          }
+        : undefined;
     items.push({
       itemType: "Measurement",
       itemText: JSON.stringify(payload),
       source: DICOM_SR_SOURCE,
+      review: { state: "pending" },
+      ...(provenance ? { provenance } : {}),
+      ...(tracking ? { tracking } : {}),
+      ...(image ? { image } : {}),
+      ...(geometry ? { geometry } : {}),
     });
   }
 
   for (const f of parsed.findings) {
     const text = f.text.trim();
     if (!text) continue;
+    const provenance = buildProvenance(f, parsed);
+    const image = buildImageRef(f);
+    const geometry = buildSegGeometry(f);
+    const tracking =
+      f.trackingId || f.trackingUid
+        ? {
+            ...(f.trackingId ? { trackingId: f.trackingId } : {}),
+            ...(f.trackingUid ? { trackingUniqueIdentifier: f.trackingUid } : {}),
+          }
+        : undefined;
     items.push({
       itemType: "Finding",
       itemText: text,
       source: DICOM_SR_SOURCE,
+      review: { state: "pending" },
+      ...(provenance ? { provenance } : {}),
+      ...(tracking ? { tracking } : {}),
+      ...(image ? { image } : {}),
+      ...(geometry ? { geometry } : {}),
     });
   }
 
@@ -1020,6 +1296,187 @@ export function filterNewDicomSrItems(
 }
 
 // ---- OHIF displaySet auto-detection ---------------------------------------------------------
+
+interface ResolvedSegFrame {
+  sopUid: string;
+  frame?: number;
+}
+
+interface SegIndexEntry {
+  segSeriesUid?: string;
+  segSopUid?: string;
+  framesBySegment: Map<number, ResolvedSegFrame[]>;
+  allFrames: ResolvedSegFrame[];
+}
+
+function readDerivationSource(fg: Record<string, unknown>): ResolvedSegFrame | null {
+  const derivSeq = asSequence(getField(fg, "DerivationImageSequence", "00089124"));
+  for (const d of derivSeq) {
+    const srcSeq = asSequence(getField(d, "SourceImageSequence", "00082112"));
+    if (srcSeq.length > 0) {
+      const refSopUid = firstString(getField(srcSeq[0], "ReferencedSOPInstanceUID", "00081155")) || undefined;
+      const refFrame = parseFrameNumber(getField(srcSeq[0], "ReferencedFrameNumber", "00081160"));
+      if (refSopUid) return { sopUid: refSopUid, ...(refFrame !== undefined ? { frame: refFrame } : {}) };
+    }
+  }
+  return null;
+}
+
+function indexSegDisplaySet(entry: Record<string, unknown>, instance: Record<string, unknown>): SegIndexEntry | null {
+  const perFrame = asSequence(getField(instance, "PerFrameFunctionalGroupsSequence", "52009230"));
+  const shared = asSequence(getField(instance, "SharedFunctionalGroupsSequence", "52009229"));
+  const segSeriesUid =
+    firstString(entry.SeriesInstanceUID ?? getField(instance, "SeriesInstanceUID", "0020000E")) || undefined;
+  const segSopUid = firstString(getField(instance, "SOPInstanceUID", "00080018")) || undefined;
+  if (!segSeriesUid && !segSopUid) return null;
+
+  const framesBySegment = new Map<number, ResolvedSegFrame[]>();
+  const allFrames: ResolvedSegFrame[] = [];
+
+  // DerivationImageSequence / SourceImageSequence may live per frame or, when shared by every frame, in
+  // SharedFunctionalGroupsSequence.
+  const sharedSource = shared.length > 0 ? readDerivationSource(shared[0]) : null;
+
+  for (const fg of perFrame) {
+    const segIdSeq = asSequence(getField(fg, "SegmentIdentificationSequence", "0062000A"));
+    const segNum =
+      segIdSeq.length > 0 ? parseFrameNumber(getField(segIdSeq[0], "ReferencedSegmentNumber", "0062000B")) : undefined;
+
+    const ref = readDerivationSource(fg) ?? sharedSource;
+    if (!ref) continue;
+    allFrames.push(ref);
+    if (segNum !== undefined) {
+      const bucket = framesBySegment.get(segNum);
+      if (bucket) bucket.push(ref);
+      else framesBySegment.set(segNum, [ref]);
+    }
+  }
+
+  if (perFrame.length === 0 && sharedSource) {
+    allFrames.push(sharedSource);
+  }
+
+  return { segSeriesUid, segSopUid, framesBySegment, allFrames };
+}
+
+/**
+ * Resolves image and DICOM SEG references on parsed SR measurements/findings against the
+ * loaded OHIF display sets so clicking a candidate jumps directly to its referenced slice/frame.
+ */
+export function resolveDicomSrReferences(parsed: ParsedDicomSr, displaySets: readonly unknown[]): ParsedDicomSr {
+  if (displaySets.length === 0) return parsed;
+
+  const sopToSeries = new Map<string, { studyUid?: string; seriesUid?: string }>();
+  const segBySop = new Map<string, SegIndexEntry>();
+  const segBySeries = new Map<string, SegIndexEntry>();
+
+  for (const raw of displaySets) {
+    if (!isRecord(raw)) continue;
+    const instances = Array.isArray(raw.instances) ? raw.instances.filter(isRecord) : [];
+    const primary = (isRecord(raw.instance) ? raw.instance : instances[0]) ?? null;
+    const modality = firstString(raw.Modality ?? primary?.Modality).toUpperCase();
+    const sopClass = firstString(raw.SOPClassUID ?? primary?.SOPClassUID);
+    const handlerId = firstString(raw.SOPClassHandlerId).toLowerCase();
+
+    const isSeg = modality === "SEG" || sopClass === DICOM_SEG_SOP_CLASS_UID || handlerId.includes("seg");
+    if (isSeg && primary) {
+      const indexed = indexSegDisplaySet(raw, primary);
+      if (indexed) {
+        if (indexed.segSopUid) segBySop.set(indexed.segSopUid, indexed);
+        if (indexed.segSeriesUid) segBySeries.set(indexed.segSeriesUid, indexed);
+      }
+      continue;
+    }
+
+    const isSr = modality === "SR" || DICOM_SR_SOP_CLASS_UIDS.has(sopClass) || handlerId.includes("sr");
+    if (isSr) continue;
+
+    const dsStudyUid = firstString(raw.StudyInstanceUID ?? primary?.StudyInstanceUID) || undefined;
+    const dsSeriesUid = firstString(raw.SeriesInstanceUID ?? primary?.SeriesInstanceUID) || undefined;
+    const allInst = instances.length > 0 ? instances : primary ? [primary] : [];
+    for (const inst of allInst) {
+      const instSop = firstString(getField(inst, "SOPInstanceUID", "00080018"));
+      if (instSop && !sopToSeries.has(instSop)) {
+        sopToSeries.set(instSop, {
+          studyUid: firstString(getField(inst, "StudyInstanceUID", "0020000D")) || dsStudyUid,
+          seriesUid: firstString(getField(inst, "SeriesInstanceUID", "0020000E")) || dsSeriesUid,
+        });
+      }
+    }
+  }
+
+  const resolveItem = <
+    T extends {
+      studyUid?: string;
+      seriesUid?: string;
+      sopUid?: string;
+      frame?: number;
+      segSeriesUid?: string;
+      segSopUid?: string;
+      segmentNumber?: number;
+    },
+  >(
+    item: T,
+  ): T => {
+    let studyUid = item.studyUid;
+    let seriesUid = item.seriesUid;
+    let sopUid = item.sopUid;
+    let frame = item.frame;
+    let segSeriesUid = item.segSeriesUid;
+    let segSopUid = item.segSopUid;
+
+    // 1. If the SR references a SEG SOP (or SEG series), resolve its target slice via PerFrameFunctionalGroupsSequence
+    const segEntry =
+      (segSopUid ? segBySop.get(segSopUid) : undefined) ??
+      (segSeriesUid ? segBySeries.get(segSeriesUid) : undefined);
+
+    if (segEntry) {
+      // The SEG highlight must point at the SEG's own series, taken from the matched SEG display set.
+      if (segEntry.segSeriesUid) segSeriesUid = segEntry.segSeriesUid;
+      if (!segSopUid && segEntry.segSopUid) segSopUid = segEntry.segSopUid;
+      if (!sopUid) {
+        let frames =
+          item.segmentNumber !== undefined
+            ? (segEntry.framesBySegment.get(item.segmentNumber) ?? [])
+            : segEntry.allFrames;
+        if (frames.length === 0) frames = segEntry.allFrames;
+        if (frames.length > 0) {
+          const mid = frames[Math.floor(frames.length / 2)];
+          sopUid = mid.sopUid;
+          if (frame === undefined && mid.frame !== undefined) frame = mid.frame;
+        }
+      }
+    }
+
+    // 2. Resolve the referenced CT/PET/MR SOP Instance UID to its actual imaging SeriesInstanceUID.
+    //    When that SOP is not loaded, the 121232 source series (already on seriesUid) stays as the fallback.
+    if (sopUid) {
+      const target = sopToSeries.get(sopUid);
+      if (target) {
+        if (target.seriesUid) seriesUid = target.seriesUid;
+        if (target.studyUid) studyUid = target.studyUid;
+      }
+    }
+
+    return {
+      ...item,
+      ...(studyUid ? { studyUid } : {}),
+      ...(seriesUid ? { seriesUid } : {}),
+      ...(sopUid ? { sopUid } : {}),
+      ...(frame !== undefined ? { frame } : {}),
+      ...(segSeriesUid ? { segSeriesUid } : {}),
+      ...(segSopUid ? { segSopUid } : {}),
+    };
+  };
+
+  return {
+    ...parsed,
+    measurements: parsed.measurements.map(resolveItem),
+    findings: parsed.findings.map(resolveItem),
+  };
+}
+
+
 
 export interface DetectedDicomSr {
   id: string;
@@ -1085,7 +1542,7 @@ export function detectOhifDicomSrDisplaySets(
 
     let parsed: ParsedDicomSr;
     try {
-      parsed = parseDicomSrDataset(merged);
+      parsed = resolveDicomSrReferences(parseDicomSrDataset(merged), rawSets);
     } catch {
       continue;
     }
