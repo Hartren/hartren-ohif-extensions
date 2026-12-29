@@ -4,6 +4,17 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.3] - 2026-12-29
+
+Dev prerelease.
+
+### Changed
+- Both extension packages pin `@hartren/reporting-ui` to exactly `0.5.0-dev.3`.
+- The confirmation for switching to a suggested template says that dictated findings are kept. Switching from the template dropdown keeps its existing confirmation.
+
+### Fixed
+- AI highlights in the report preview no longer nest inside generated fields, cover the first word of new list items, and fade unchanged words steadily. Editing a highlighted passage clears it and keeps the caret in place.
+
 ## [0.3.3-dev.2] - 2026-12-28
 
 Dev prerelease.

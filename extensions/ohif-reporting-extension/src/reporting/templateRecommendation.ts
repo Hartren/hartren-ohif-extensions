@@ -5,6 +5,7 @@ export {
   normalizeTemplateRecommendResponse,
   groupTemplatesForPicker,
   templateRecommendationBanner,
+  templateRecommendationSwitchCopy,
 } from '@hartren/reporting-ui';
 
 export type {
@@ -14,4 +15,5 @@ export type {
   TemplateRecommendRequest,
   TemplateRecommendResponse,
   GroupedPickerTemplates,
+  TemplateRecommendationSwitchCopy,
 } from '@hartren/reporting-ui';

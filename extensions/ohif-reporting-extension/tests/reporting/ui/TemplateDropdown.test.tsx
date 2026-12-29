@@ -224,6 +224,31 @@ describe('TemplateDropdown warns before a switch that would clear the report', (
 });
 
 describe('TemplateDropdown suggestion banner', () => {
+  it.each([
+    [true, /report data will be kept, and the report will be generated again/, 'Switch and regenerate'],
+    [false, /report data will be kept\. Text entered directly in the report will be cleared/, 'Switch template'],
+  ])('confirms a suggested switch with its own wording (generated: %s)', (rendered, body, label) => {
+    const service = Object.assign(fakeService([ORG, ORG2, MINE], 'org-1'), {
+      getTemplateRecommendations: () => ({
+        dismissed: false,
+        recommendations: [{ templateId: 'mine', name: 'Mine', confidence: 'high' as const }],
+      }),
+      shouldWarnBeforeTemplateSwitch: jest.fn(() => true),
+      hasRendered: () => rendered,
+      switchToRecommendedTemplate: jest.fn(async () => true),
+    });
+    render(<TemplateDropdown service={service} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    const dialog = screen.getByRole('dialog', { name: 'Switch template?' });
+    expect(dialog.textContent).toMatch(body);
+    expect(screen.queryByRole('button', { name: 'Switch and clear' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my report' }));
+    expect(service.switchToRecommendedTemplate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(service.switchToRecommendedTemplate).toHaveBeenCalledWith('mine', { confirmed: true });
+  });
+
   it('hides the banner when the top suggestion is selected and keeps that suggestion in the dropdown', () => {
     const service = fakeService([ORG, ORG2, MINE], 'org-1') as any;
     service.getTemplateRecommendations = () => ({

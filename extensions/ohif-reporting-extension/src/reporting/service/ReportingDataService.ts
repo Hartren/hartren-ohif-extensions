@@ -3515,7 +3515,7 @@ export default class ReportingDataService extends PubSubService {
 
   /**
    * Switches to a suggested template. When switching would replace a generated, loaded or edited
-   * report, the caller must first ask with the same confirmation as the template dropdown and pass
+   * report, the caller must first ask for confirmation and pass
    * confirmed: true; otherwise nothing changes. Report data (dictated findings) is kept, and a
    * report that was already generated is generated again into the new template.
    */

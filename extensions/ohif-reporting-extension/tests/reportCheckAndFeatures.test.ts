@@ -144,6 +144,33 @@ describe('Viewer Auto Template Recommendation', () => {
 });
 
 describe('Viewer AI Content Highlight', () => {
+  it('highlights nested generated fields and lists once and fades each word independently', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<section id="Impression" data-section-name="Impression" class="form-section"><div data-field-id="0">' +
+      '<div id="impression" data-field-id="impression" data-field-type="GENERATIVE"><div data-generative=""></div></div></div>' +
+      '<div class="rr-other-findings"><label>Other findings</label><div id="Other" data-field-type="GENERATIVE"><div data-generative=""></div></div></div></section>';
+    const box = root.querySelector('#impression [data-generative]') as HTMLElement;
+    const other = root.querySelector('#Other [data-generative]') as HTMLElement;
+    const marks = (el: Element) => Array.from(el.querySelectorAll('[data-ai-hl]')).map(s => s.getAttribute('data-ai-hl') + ':' + s.textContent);
+
+    let snap = captureAiHighlightSnapshot(root);
+    box.innerHTML = '<p>Emphysema in both lungs.</p>';
+    applyAiHighlightsAfterGenerate(root, snap);
+    expect(marks(box)).toEqual(['1:Emphysema in both lungs.']);
+
+    snap = captureAiHighlightSnapshot(root);
+    box.innerHTML = '<ul><li>Emphysema in both lungs.</li><li>Granuloma in the spleen.</li></ul>';
+    other.innerHTML = '<div><ul><li>Mild scoliosis.</li></ul></div>';
+    applyAiHighlightsAfterGenerate(root, snap);
+    expect(marks(box)).toEqual(['2:Emphysema in both lungs.', '1:Granuloma in the spleen.']);
+    expect(marks(other)).toEqual(['1:Mild scoliosis.']);
+
+    expect(clearAiHighlightAtNode(box.querySelector('[data-ai-hl]')?.firstChild)).toBe(true);
+    expect(marks(box)).toEqual(['1:Granuloma in the spleen.']);
+    expect(buildExportHtml(root.innerHTML)).not.toMatch(/ai-hl/);
+  });
+
   it('decays 100% -> 50% -> 25% -> cleared, preserves untouched template text, clears on edit, and strips on export', () => {
     const root = document.createElement('div');
     root.innerHTML = '<section data-section-name="findings"><p>Heart size is normal.</p><p data-field-id="f1"></p></section>';

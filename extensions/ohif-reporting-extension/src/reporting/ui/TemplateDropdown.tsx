@@ -9,7 +9,7 @@ import {
   TEMPLATE_SWITCH_WARNING,
 } from './labels';
 import { useServiceVersion } from './useServiceVersion';
-import { groupTemplatesForPicker, templateRecommendationBanner } from '../templateRecommendation';
+import { groupTemplatesForPicker, templateRecommendationBanner, templateRecommendationSwitchCopy } from '../templateRecommendation';
 import {
   effectiveDefaultTemplate,
   filterTemplatesByOwner,
@@ -83,7 +83,7 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
   // The saved letter's template could not be found: say so until a template is picked.
   const missing = service.getTemplateWarning?.() ?? null;
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
-  // A suggested template whose switch waits for the same confirmation as the dropdown.
+  // A suggested template whose switch waits for confirmation.
   const [pendingSuggestionId, setPendingSuggestionId] = useState<string | null>(null);
   const recState = service.getTemplateRecommendations?.() ?? { recommendations: [], dismissed: false };
   const grouped = useMemo(
@@ -97,6 +97,9 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
         : templateRecommendationBanner(templates, recState.recommendations, selected).slice(0, 3),
     [recState.dismissed, templates, recState.recommendations, selected],
   );
+  const suggestionCopy = pendingSuggestionId
+    ? templateRecommendationSwitchCopy({ regenerates: service.hasRendered() })
+    : null;
 
   return (
     <div className="rr-template-row">
@@ -239,12 +242,12 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
           </button>
         </p>
       )}
-      {pendingSuggestionId && (
+      {pendingSuggestionId && suggestionCopy && (
         <ConfirmDialog
           title={TEMPLATE_SWITCH_TITLE}
-          body={TEMPLATE_SWITCH_WARNING}
+          body={suggestionCopy.body}
           cancelLabel={KEEP_MY_REPORT_LABEL}
-          confirmLabel={SWITCH_AND_CLEAR_LABEL}
+          confirmLabel={suggestionCopy.confirmLabel}
           tone="danger"
           onCancel={() => setPendingSuggestionId(null)}
           onConfirm={() => {

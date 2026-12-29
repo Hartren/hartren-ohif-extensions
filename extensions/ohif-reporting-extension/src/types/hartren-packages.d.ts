@@ -114,13 +114,23 @@ declare module '@hartren/reporting-ui' {
     recommendations: readonly TemplateRecommendation[],
     selected: T | null | undefined,
   ): T[];
+  export interface TemplateRecommendationSwitchCopy {
+    body: string;
+    confirmLabel: string;
+  }
+  export function templateRecommendationSwitchCopy(opts: { regenerates: boolean }): TemplateRecommendationSwitchCopy;
 
   export const AI_HIGHLIGHT_ATTR: string;
   export const AI_HIGHLIGHT_CLASS: string;
   export const MAX_AI_HIGHLIGHT_LEVEL: number;
+  export interface BlockHighlightSnapshot {
+    words: string[];
+    levels: number[];
+  }
   export interface FieldHighlightSnapshot {
     text: string;
     wordLevels: Map<string, number>;
+    blocks?: BlockHighlightSnapshot[];
   }
   export function captureAiHighlightSnapshot(root: ParentNode | null | undefined): Map<string, FieldHighlightSnapshot>;
   export function diffWordTokens(beforeText: string, afterText: string): Array<{ token: string; changed: boolean }>;
