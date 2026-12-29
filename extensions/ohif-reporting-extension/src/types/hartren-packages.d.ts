@@ -141,4 +141,46 @@ declare module '@hartren/reporting-ui' {
   export function clearAiHighlightAtNode(node: Node | null | undefined): boolean;
   export function stripAiHighlightSpans(root: ParentNode | null | undefined): void;
   export function stripAiHighlightHtml(html: string): string;
+
+  // DICOM SR geometry helpers shared with the standalone Reporting UI.
+  export type SrPoint2D = [number, number];
+  export type SrPoint3D = [number, number, number];
+  export type SrGraphicType2D = 'POINT' | 'MULTIPOINT' | 'POLYLINE' | 'CIRCLE' | 'ELLIPSE';
+  export type SrGraphicType3D = 'POINT' | 'MULTIPOINT' | 'POLYLINE' | 'POLYGON' | 'ELLIPSE' | 'ELLIPSOID';
+  interface SrGeometryRefs {
+    sopClassUid?: string;
+    frameOfReferenceUid?: string;
+    offImage?: true;
+    frameNumber?: number;
+    segments?: 2;
+  }
+  export interface SrImageGeometry extends SrGeometryRefs {
+    kind: 'image';
+    graphicType: SrGraphicType2D;
+    points: SrPoint2D[];
+  }
+  export interface SrPatientGeometry extends SrGeometryRefs {
+    kind: 'patient';
+    graphicType: SrGraphicType3D;
+    points: SrPoint3D[];
+  }
+  export interface SrReferenceGeometry extends SrGeometryRefs {
+    kind: 'reference';
+  }
+  export type SrGeometry = SrImageGeometry | SrPatientGeometry | SrReferenceGeometry;
+  export const SR_GEOMETRY_MAX_POINTS: number;
+  export function readSrGeometry(raw: unknown): SrGeometry | undefined;
+  export interface SrEvidence {
+    studyUid?: string;
+    seriesUid: string;
+  }
+  export function readSrEvidence(dataset: Record<string, unknown>): Map<string, SrEvidence>;
+  export function readSrMeasurementGeometry(
+    num: Record<string, unknown>,
+    group: readonly Record<string, unknown>[],
+    sopUid: string | undefined,
+  ): SrGeometry | undefined;
+  export function writesFindingsAsComments(root: readonly Record<string, unknown>[]): boolean;
+  export const isSrComment: (node: Record<string, unknown>) => boolean;
+  export function findingComments(group: readonly Record<string, unknown>[]): Set<Record<string, unknown>>;
 }

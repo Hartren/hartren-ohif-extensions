@@ -17,6 +17,12 @@ import {
   type TurnResult,
 } from './reporting/assistantEdits';
 import { errorLabel } from './utils/errorLabel';
+import { ReportApiError } from './reporting/api/ReportApiError';
+
+/** Same text the Reporting UI shows when a DICOM SR export fails because the report has no DICOM study. */
+const STUDY_INSTANCE_UID_REQUIRED = 'study_instance_uid_required';
+const DICOM_SR_NO_STUDY_MESSAGE =
+  'DICOM SR export needs a DICOM study. This report has no valid Study Instance UID.';
 import { getViewerAuth } from './ReportingColumn/viewerAuth';
 import { ALREADY_SIGNED_MESSAGE, signBlockedMessage } from './services/ReportingStateService/reportingState';
 import { resolveHartrenConfig, signDisabledReason } from './sdk/hartrenConfig';
@@ -458,8 +464,13 @@ export async function exportReport(
         return false;
       }
       return true;
-    } catch {
-      notifyReporting(servicesManager, 'error', 'The DICOM SR could not be exported.');
+    } catch (error) {
+      const noStudy = error instanceof ReportApiError && error.status === 400 && error.code === STUDY_INSTANCE_UID_REQUIRED;
+      notifyReporting(
+        servicesManager,
+        'error',
+        noStudy ? DICOM_SR_NO_STUDY_MESSAGE : 'The DICOM SR could not be exported.'
+      );
       return false;
     }
   }

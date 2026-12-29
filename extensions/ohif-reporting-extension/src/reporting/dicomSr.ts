@@ -7,6 +7,16 @@
  * raw files never leave the browser and no patient data is logged.
  */
 
+import {
+  findingComments,
+  isSrComment,
+  readSrEvidence,
+  readSrMeasurementGeometry,
+  writesFindingsAsComments,
+  type SrEvidence,
+  type SrGeometry,
+} from "@hartren/reporting-ui";
+
 export const DICOM_SR_MAX_BYTES = 10 * 1024 * 1024;
 export const DICOM_SR_ACCEPT = ".dcm,application/dicom";
 export const DICOM_SR_SOURCE = "DicomSr";
@@ -102,6 +112,7 @@ export interface DicomSrMeasurement {
   modelName?: string;
   modelVersion?: string;
   producer?: string;
+  srGeometry?: SrGeometry;
 }
 
 export interface DicomSrFinding {
@@ -198,6 +209,7 @@ const TAG_NAMES: Readonly<Record<string, string>> = {
   "0062000B": "ReferencedSegmentNumber",
   "00700022": "GraphicData",
   "00700023": "GraphicType",
+  "30060024": "ReferencedFrameOfReferenceUID",
 };
 
 /** Deepest SQ nesting read before a file is rejected, so crafted files cannot overflow the stack. */
@@ -411,6 +423,11 @@ function readDatasetElements(
         dataset[key] = view.getUint32(offset, opts.littleEndian);
       } else if (vr === "SL" && length >= 4) {
         dataset[key] = view.getInt32(offset, opts.littleEndian);
+      } else if (tag === "00700022" && length >= 4) {
+        // Graphic Data is a list of FL values; keep the whole list.
+        const values: number[] = [];
+        for (let i = 0; i + 4 <= length; i += 4) values.push(view.getFloat32(offset + i, opts.littleEndian));
+        dataset[key] = values;
       } else if (vr === "FL" && length >= 4) {
         dataset[key] = view.getFloat32(offset, opts.littleEndian);
       } else if (vr === "FD" && length >= 8) {
@@ -723,6 +740,13 @@ interface GroupContext {
   modelVersion?: string;
   producer?: string;
   inQualitative?: boolean;
+  inMeasurementGroup?: boolean;
+  doc?: SrDocumentContext;
+}
+
+interface SrDocumentContext {
+  evidence: Map<string, SrEvidence>;
+  findingsAsComments: boolean;
 }
 
 function extractTid1500(
@@ -796,6 +820,8 @@ function extractTid1500(
     }
   }
 
+  const groupComments = localCtx.inMeasurementGroup && localCtx.doc?.findingsAsComments ? findingComments(nodes) : undefined;
+
   for (const node of nodes) {
     const vt = firstString(getField(node, "ValueType", "0040A040")).toUpperCase();
     const concept = readCodeSequence(node, "ConceptNameCodeSequence", "0040A043");
@@ -807,6 +833,8 @@ function extractTid1500(
       const nextCtx: GroupContext = isMeasGroup
         ? {
             inQualitative: false,
+            inMeasurementGroup: true,
+            doc: localCtx.doc,
             ...(localCtx.modelName ? { modelName: localCtx.modelName } : {}),
             ...(localCtx.modelVersion ? { modelVersion: localCtx.modelVersion } : {}),
             ...(localCtx.producer ? { producer: localCtx.producer } : {}),
@@ -856,6 +884,13 @@ function extractTid1500(
                 ...(concept.meaning ? { meaning: concept.meaning } : {}),
               }
             : undefined;
+        const evidence = sopUid ? localCtx.doc?.evidence.get(sopUid) : undefined;
+        const measStudyUid = evidence?.studyUid ?? studyUid;
+        const measSeriesUid = evidence?.seriesUid || seriesUid || localCtx.sourceSeriesUid;
+        // Geometry is kept only when the series is known from the evidence sequence.
+        const srGeometry = evidence || (!sopUid && !segSopUid)
+          ? readSrMeasurementGeometry(node, localCtx.inMeasurementGroup ? nodes : [], sopUid)
+          : undefined;
         measurements.push({
           name: plainName,
           value: rawValue,
@@ -866,10 +901,11 @@ function extractTid1500(
           ...(localCtx.laterality ? { laterality: localCtx.laterality } : {}),
           ...(localCtx.trackingId ? { trackingId: localCtx.trackingId } : {}),
           ...(localCtx.trackingUid ? { trackingUid: localCtx.trackingUid } : {}),
-          ...(studyUid ? { studyUid } : {}),
-          ...(seriesUid || localCtx.sourceSeriesUid ? { seriesUid: seriesUid || localCtx.sourceSeriesUid } : {}),
+          ...(measStudyUid ? { studyUid: measStudyUid } : {}),
+          ...(measSeriesUid ? { seriesUid: measSeriesUid } : {}),
           ...(sopUid ? { sopUid } : {}),
           ...(frame !== undefined ? { frame } : {}),
+          ...(srGeometry ? { srGeometry } : {}),
           ...(localCtx.segSeriesUid ? { segSeriesUid: localCtx.segSeriesUid } : {}),
           ...(segSopUid ? { segSopUid } : {}),
           ...(segmentNumber !== undefined ? { segmentNumber } : {}),
@@ -892,9 +928,12 @@ function extractTid1500(
       }
       const text = firstString(getField(node, "TextValue", "0040A160"));
       if (!text) continue;
-      const isNarrative = isCodeMatch(concept, NARRATIVE_FINDING_CODES, /finding|impression|conclusion/i);
+      const isFindingComment = !!groupComments?.has(node) ||
+        (!!localCtx.inQualitative && !!localCtx.doc?.findingsAsComments && isSrComment(node));
+      const isNarrative = isFindingComment || isCodeMatch(concept, NARRATIVE_FINDING_CODES, /finding|impression|conclusion/i);
       if (localCtx.inQualitative || isNarrative) {
-        const heading = concept?.meaning || "Finding";
+        const findingEvidence = localCtx.sopUid ? localCtx.doc?.evidence.get(localCtx.sopUid) : undefined;
+        const heading = isFindingComment ? "Finding" : concept?.meaning || "Finding";
         const formatted =
           localCtx.findingSite && !text.toLowerCase().includes(localCtx.findingSite.toLowerCase())
             ? `${localCtx.findingSite}: ${text}`
@@ -904,8 +943,8 @@ function extractTid1500(
           ...(localCtx.findingSite ? { findingSite: localCtx.findingSite } : {}),
           ...(localCtx.trackingId ? { trackingId: localCtx.trackingId } : {}),
           ...(localCtx.trackingUid ? { trackingUid: localCtx.trackingUid } : {}),
-          ...(studyUid ? { studyUid } : {}),
-          ...(localCtx.sourceSeriesUid ? { seriesUid: localCtx.sourceSeriesUid } : {}),
+          ...(studyUid ? { studyUid: findingEvidence?.studyUid ?? studyUid } : {}),
+          ...(findingEvidence || localCtx.sourceSeriesUid ? { seriesUid: findingEvidence?.seriesUid ?? localCtx.sourceSeriesUid } : {}),
           ...(localCtx.sopUid ? { sopUid: localCtx.sopUid } : {}),
           ...(localCtx.frame !== undefined ? { frame: localCtx.frame } : {}),
           ...(localCtx.segSeriesUid ? { segSeriesUid: localCtx.segSeriesUid } : {}),
@@ -1073,6 +1112,7 @@ export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
 
   if (template === "TID1500") {
     extractTid1500(contentSeq, studyInstanceUid, undefined, measurements, findings, sections, {
+      doc: { evidence: readSrEvidence(input), findingsAsComments: writesFindingsAsComments(contentSeq) },
       ...(docProv.modelName ? { modelName: docProv.modelName } : {}),
       ...(docProv.modelVersion ? { modelVersion: docProv.modelVersion } : {}),
       ...(docProv.producer ? { producer: docProv.producer } : {}),
@@ -1216,6 +1256,7 @@ export function buildDicomSrReportItems(parsed: ParsedDicomSr): DicomSrCandidate
       ...(m.frame !== undefined ? { frame: m.frame } : {}),
       ...(m.trackingId ? { trackingId: m.trackingId } : {}),
       ...(m.trackingUid ? { trackingUid: m.trackingUid } : {}),
+      ...(m.srGeometry ? { srGeometry: m.srGeometry } : {}),
     };
     const provenance = buildProvenance(m, parsed);
     const image = buildImageRef(m);

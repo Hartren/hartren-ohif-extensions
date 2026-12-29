@@ -4,6 +4,23 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.6] - 2026-12-29
+
+Dev prerelease.
+
+### Added
+
+- Viewer measurement sync stores the geometry a DICOM SR export needs: 2D pixel coordinates on the source image, the graphic type, the frame of a multi-frame image, and the SOP Class UID and Frame of Reference UID of the measurement's own series. Measurements that are not on one image keep 3D patient coordinates. The geometry survives edits and resyncs, and the existing 3D points are unchanged.
+- DICOM SR export requests include the series and Frame of Reference of each loaded image.
+
+### Fixed
+
+- DICOM SR import uses the geometry helpers exported by @hartren/reporting-ui instead of a copied file.
+- DICOM SR import reads finding text that Hartren exports now write as a Comment item, and still reads earlier exports. It takes each image's series from the evidence sequence and keeps the measurement geometry so it can be exported again.
+- Stored measurement geometry reads the frame from the measurement metadata when the measurement itself has none, the same way the synced frame is read.
+- A DICOM SR download that fails because the report has no DICOM study says so, instead of showing the generic export failure message.
+- The Reporting UI dependency is 0.5.0-dev.4, which exports the shared DICOM SR geometry helpers.
+
 ## [0.3.3-dev.5] - 2026-12-29
 
 Dev prerelease.

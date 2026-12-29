@@ -1,5 +1,6 @@
 import type { ReportItem } from './types';
 import { readFindingSiteCode, type StoredFindingSiteCode } from './findingSiteCode';
+import { readSrGeometry, type SrGeometry } from '@hartren/reporting-ui';
 
 /**
  * How the report's items are grouped in the Report data view. The item types are the ones the Hartren API
@@ -171,6 +172,8 @@ export interface MeasurementSource {
   findingSiteCode?: StoredFindingSiteCode;
   /** The annotation's points in patient space (mm), rounded. */
   coordinates?: number[][] | null;
+  /** Shape and image identity for DICOM SR export. Hidden like the identity keys. */
+  srGeometry?: SrGeometry;
 }
 
 export interface Measurement extends MeasurementSource {
@@ -262,6 +265,10 @@ export function parseMeasurement(text: string): Measurement {
       if (findingSiteCode) {
         measurement.findingSiteCode = findingSiteCode;
       }
+      const srGeometry = readSrGeometry(parsed.srGeometry);
+      if (srGeometry) {
+        measurement.srGeometry = srGeometry;
+      }
       const location = strOptional(parsed.location);
       if (location) {
         measurement.location = location;
@@ -310,6 +317,10 @@ export function formatMeasurement(measurement: Measurement): string | null {
   const findingSiteCode = readFindingSiteCode(measurement.findingSiteCode);
   if (findingSiteCode) {
     stored.findingSiteCode = findingSiteCode;
+  }
+  const srGeometry = readSrGeometry(measurement.srGeometry);
+  if (srGeometry) {
+    stored.srGeometry = srGeometry;
   }
   // Never write unlinked: a hand edit must not unlink the row from the viewer.
   return JSON.stringify(stored);
