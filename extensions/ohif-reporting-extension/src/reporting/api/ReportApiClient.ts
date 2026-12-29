@@ -583,4 +583,24 @@ export class ReportApiClient {
     report.items = Array.isArray(report.items) ? report.items.filter(item => item && typeof item === 'object') : [];
     return report;
   }
+
+  // ---- report check & template recommendation ----------------------------------------------
+
+  /** Advisory AI check of the stored report for contradictions, laterality, missed findings/measurements, and impression gaps. */
+  async checkReport(session: string, reportId: string): Promise<unknown> {
+    const response = await this.send(
+      `/StructuredReport/CheckReport?${query({ session, structuredReportId: reportId })}`,
+      { method: 'POST' }
+    );
+    return this.readJson(response);
+  }
+
+  /** Recommends up to 3 published templates matching non-PHI study metadata and/or technique text. */
+  async recommendTemplates(payload: Record<string, unknown>): Promise<unknown> {
+    const response = await this.send('/StructuredReportTemplate/Recommend', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return this.readJson(response);
+  }
 }

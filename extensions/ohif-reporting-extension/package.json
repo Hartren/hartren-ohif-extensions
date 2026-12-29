@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-reporting-extension",
-  "version": "0.3.2",
+  "version": "0.3.3-dev.1",
   "description": "Reporting extension for the OHIF viewer: Report data, report preview, Generate and Update from a template, Prelim, Sign and export.",
   "author": "Hartren LLC",
   "license": "MIT",
@@ -31,18 +31,18 @@
     "node": ">=24"
   },
   "peerDependencies": {
-    "@cornerstonejs/tools": "5.6.8",
-    "@ohif/core": ">=3.13.0 <3.14.0",
-    "@ohif/extension-cornerstone": ">=3.13.0 <3.14.0",
-    "@ohif/extension-default": ">=3.13.0 <3.14.0",
-    "@ohif/i18n": ">=3.13.0 <3.14.0",
-    "@ohif/ui-next": ">=3.13.0 <3.14.0",
+    "@cornerstonejs/tools": ">=5.6.8 <=5.29.8",
+    "@ohif/core": ">=3.13.0 <3.15.0",
+    "@ohif/extension-cornerstone": ">=3.13.0 <3.15.0",
+    "@ohif/extension-default": ">=3.13.0 <3.15.0",
+    "@ohif/i18n": ">=3.13.0 <3.15.0",
+    "@ohif/ui-next": ">=3.13.0 <3.15.0",
     "prop-types": "^15.6.2",
     "react": ">=18.3.1 <20",
     "react-dom": ">=18.3.1 <20",
     "react-i18next": "^12.2.2",
-    "react-router": "^6.8.1",
-    "react-router-dom": "^6.8.1"
+    "react-router": "^6.8.1 || ^7.0.0",
+    "react-router-dom": "^6.8.1 || ^7.0.0"
   },
   "dependencies": {
     "@babel/runtime": "^7.20.13",
@@ -50,7 +50,7 @@
     "@hartren/auth": "0.3.1",
     "@hartren/reporting": "0.3.0",
     "regenerator-runtime": "^0.14.1",
-    "@hartren/reporting-ui": "0.4.1"
+    "@hartren/reporting-ui": "0.5.0-dev.1"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

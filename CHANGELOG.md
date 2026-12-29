@@ -4,6 +4,37 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.1] - 2026-12-28
+
+Dev prerelease.
+
+### Added
+
+- Viewer Report Check: Layer 1 flags unreferenced synced measurements in the Sign dialog. A measurement is synced when its stored JSON has a non-empty `sourceUid`, and measurements from another study are ignored. Linked finding links count as referenced.
+- An on-demand **Check report** action shows the advisory **Possible issues for your review** panel with jump-to-section links.
+- A per-browser **Auto-check before Sign** option, default off. It never blocks Sign.
+- The Assistant `checkReport` command uses the same check.
+- Template recommendation on new reports uses the non-PHI study context (`Modality`, `ModalitiesInStudy`, `BodyPartExamined`, `StudyDescription`, `SeriesDescription`, and `RequestedProcedureDescription`) and Technique text. The template dropdown shows a **Suggested** section first, and a dismissible suggestion offers Switch and Dismiss.
+- AI content highlighting in the viewer editor. Highlights decay across later Generates, and a span clears when it is edited. Highlight markup is stripped from saved drafts, copy, print/PDF, HTML export, structured export, FHIRcast, and signed reports.
+- `extractNonPhiStudyContext` in `studyMetadata.ts` returns only the whitelisted non-PHI DICOM fields used for template recommendation.
+
+### Changed
+
+- The viewer Reporting panel imports Report Check, template recommendation, and AI highlight logic from `@hartren/reporting-ui`. Both extension packages pin `@hartren/reporting-ui` to exactly `0.5.0-dev.1`.
+- `@ohif/*` peer dependencies across the three packages are `>=3.13.0 <3.15.0`. `react-router` and `react-router-dom` peers are `^6.8.1 || ^7.0.0`.
+- The Reporting extension `@cornerstonejs/tools` peer is `>=5.6.8 <=5.29.8`.
+- Hartren libraries, including `@hartren/auth`, stay external in the UMD build.
+- The shared package version is `0.3.3-dev.1`.
+
+### Fixed
+
+- A failed **Check report** response, including a non-2xx status such as 502, shows "Couldn't check the report right now." It is not shown as no issues and is not cached.
+- The suggestion **Switch** asks for the same confirmation as the template dropdown before replacing a generated, loaded, or edited report. Cancelling leaves the report unchanged. Confirming switches and generates again, keeping the report data.
+- A **Check report** result is discarded when the letter or report data changed while the check ran, and a shown result is cleared once the report is edited, so a stale result does not appear in the Sign dialog.
+- Switching to a suggested template regenerates only when the report has already been generated.
+- `OhifViewerAdapter.getStudyContext()` handles array values for `ModalitiesInStudy` and uses the primary imaging modality.
+- `initToolGroups` does not register `toolNames.SegmentationDisplay` when an OHIF 3.14 host does not define that passive tool. OHIF 3.13 behavior is unchanged.
+
 ## [0.3.2] - 2026-12-28
 
 ### Added

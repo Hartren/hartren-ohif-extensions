@@ -40,7 +40,27 @@ import {
   type ParsedDicomSr,
 } from '../dicomSr';
 import type { PriorFileLike } from '../priorReport';
-import { studyHeaderOf, studyLineOf, withOrderHeader } from '../studyMetadata';
+import { extractNonPhiStudyContext, studyHeaderOf, studyLineOf, withOrderHeader } from '../studyMetadata';
+import {
+  AUTO_CHECK_BEFORE_SIGN_KEY,
+  findUnreferencedSyncedMeasurements,
+  isReportCheckPayload,
+  isReportCheckResultCurrent,
+  normalizeReportCheckResult,
+  type ReportCheckResult,
+  type UnreferencedMeasurement,
+} from '../reportCheck';
+import {
+  extractRecommendSignal,
+  hasRecommendSignal,
+  normalizeTemplateRecommendResponse,
+  shouldTriggerTemplateRecommendation,
+  type TemplateRecommendation,
+} from '../templateRecommendation';
+import {
+  applyAiHighlightsAfterGenerate,
+  captureAiHighlightSnapshot,
+} from '../aiHighlight';
 import {
   buildStructuredReportExport,
   hasStructuredContent,
@@ -450,6 +470,17 @@ export default class ReportingDataService extends PubSubService {
   private previewEdited = false;
   /** Edit was pressed and confirmed: the preview takes typing until Generate or another report. */
   private previewUnlocked = true;
+  private reportCheckResult: ReportCheckResult | null = null;
+  private reportCheckLoading = false;
+  private reportCheckDismissed = false;
+  private reportCheckError = '';
+  private reportCheckCache: { key: string; result: ReportCheckResult } | null = null;
+  /** Content fingerprint the displayed check result belongs to; null when none is displayed. */
+  private reportCheckShownFingerprint: string | null = null;
+  private templateRecommendations: TemplateRecommendation[] = [];
+  private templateRecDismissed = false;
+  private manualTemplatePick = false;
+  private templateRecRequestedKey = '';
   private saving = false;
   private lastLetterKey = '';
   /**
@@ -664,6 +695,16 @@ export default class ReportingDataService extends PubSubService {
     this.handEdited = false;
     this.previewEdited = false;
     this.previewUnlocked = true;
+    this.reportCheckResult = null;
+    this.reportCheckLoading = false;
+    this.reportCheckDismissed = false;
+    this.reportCheckError = '';
+    this.reportCheckCache = null;
+    this.reportCheckShownFingerprint = null;
+    this.templateRecommendations = [];
+    this.templateRecDismissed = false;
+    this.manualTemplatePick = false;
+    this.templateRecRequestedKey = '';
     this.releaseImages();
     this.initPromise = null;
     this.initFailure = null;
@@ -819,6 +860,7 @@ export default class ReportingDataService extends PubSubService {
         if (this.isAutoLoadPriorsEnabled() && !this.isLocked()) {
           void this.autoLoadSmartPriorsFromContext(epoch);
         }
+        void this.triggerTemplateRecommendation();
       } catch (error) {
         if (epoch !== this.epoch) {
           return;
@@ -1194,6 +1236,13 @@ export default class ReportingDataService extends PubSubService {
     this.handEdited = true;
     this.previewEdited = true;
     this.scheduleAutosave();
+    if (this.reportCheckShownFingerprint !== null) {
+      const before = this.reportCheckResult;
+      this.dropStaleReportCheck();
+      if (before !== this.reportCheckResult) {
+        this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+      }
+    }
   }
 
   /**
@@ -3154,6 +3203,9 @@ export default class ReportingDataService extends PubSubService {
       }
 
       editor.setLoading(false);
+      const preHighlightSnapshot = this.isAiHighlightEnabled()
+        ? captureAiHighlightSnapshot(editor.getRoot())
+        : null;
       const outcome = editor.applyResults(results);
 
       const itemsById = new Map(this.items.map(item => [itemId(item), item]));
@@ -3211,10 +3263,21 @@ export default class ReportingDataService extends PubSubService {
         }
       }
       await this.saveLetter('SaveDraft', { automatic: true });
+      if (preHighlightSnapshot && !superseded() && this.editor === editor) {
+        try {
+          applyAiHighlightsAfterGenerate(editor.getRoot(), preHighlightSnapshot);
+        } catch {
+          // Pure visual highlight is best effort.
+        }
+      }
       // Report instructions stay saved and apply on every Generate:
       // nothing is deleted here.
       if (!superseded()) {
         this.broadcast(ReportingDataService.EVENTS.REPORT_GENERATED, {});
+        if (this.isAutoCheckBeforeSign() && this.isReportCheckEnabled()) {
+          void this.checkReport({ background: true });
+        }
+        void this.triggerTemplateRecommendation();
         // Generate can suggest finding ↔ measurement links on the server (its value went into the finding's sentence):
         // read the items back so the chips show without a reload.
       }
@@ -3275,6 +3338,236 @@ export default class ReportingDataService extends PubSubService {
     await this.flushAutosave();
     const reportId = await this.ensureReportId();
     return this.api.askReportExpert(session.sessionId, reportId, question);
+  }
+
+  // ---- report check, template recommendations & AI highlight ------------------------------
+
+  isReportCheckEnabled(): boolean {
+    return resolveHartrenConfig().reporting.enableReportCheck;
+  }
+
+  isTemplateRecommendationsEnabled(): boolean {
+    return resolveHartrenConfig().reporting.enableTemplateRecommendations;
+  }
+
+  isAiHighlightEnabled(): boolean {
+    return resolveHartrenConfig().reporting.enableAiHighlight;
+  }
+
+  isAutoCheckBeforeSign(): boolean {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem(AUTO_CHECK_BEFORE_SIGN_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  setAutoCheckBeforeSign(enabled: boolean): void {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage?.setItem(AUTO_CHECK_BEFORE_SIGN_KEY, enabled ? 'true' : 'false');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+  }
+
+  /** Clears the displayed check result once the letter or report data differs from what was checked. */
+  private dropStaleReportCheck(): void {
+    if (this.reportCheckShownFingerprint === null) {
+      return;
+    }
+    if (isReportCheckResultCurrent(this.reportCheckShownFingerprint, this.computeCheckFingerprint())) {
+      return;
+    }
+    this.reportCheckShownFingerprint = null;
+    this.reportCheckResult = null;
+  }
+
+  getReportCheckState(): {
+    result: ReportCheckResult | null;
+    loading: boolean;
+    dismissed: boolean;
+    error: string;
+  } {
+    this.dropStaleReportCheck();
+    return {
+      result: this.reportCheckResult,
+      loading: this.reportCheckLoading,
+      dismissed: this.reportCheckDismissed,
+      error: this.reportCheckError,
+    };
+  }
+
+  dismissReportCheck(): void {
+    this.reportCheckDismissed = true;
+    this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+  }
+
+  getUnreferencedSyncedMeasurements(): UnreferencedMeasurement[] {
+    if (!this.isReportCheckEnabled() || !resolveHartrenConfig().reporting.measurementSync) {
+      return [];
+    }
+    const html = this.editor ? this.editor.getHtml() : '';
+    const studyUid = this.getStudyMetadata?.()?.instance?.StudyInstanceUID ?? null;
+    return findUnreferencedSyncedMeasurements(this.items, html, typeof studyUid === 'string' ? studyUid : null);
+  }
+
+  private computeCheckFingerprint(): string {
+    const html = this.editor ? this.editor.getHtml() : '';
+    const itemSig = this.items.map(it => `${it.itemID}:${it.itemType}:${it.itemText}`).join('|');
+    return `${this.session?.sessionId ?? ''}::${this.reportId ?? ''}::${html}::${itemSig}`;
+  }
+
+  async checkReport(options: { background?: boolean } = {}): Promise<ReportCheckResult | null> {
+    if (!this.isReportCheckEnabled()) return null;
+    const session = this.session;
+    if (!session) {
+      this.reportCheckResult = null;
+      this.reportCheckError = "Couldn't check the report right now.";
+      this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+      return null;
+    }
+    const epoch = this.epoch;
+    const background = options.background === true;
+
+    const fingerprint = this.computeCheckFingerprint();
+    if (this.reportCheckCache && this.reportCheckCache.key === fingerprint) {
+      this.reportCheckShownFingerprint = fingerprint;
+      this.reportCheckResult = this.reportCheckCache.result;
+      this.reportCheckError = '';
+      if (!background) this.reportCheckDismissed = false;
+      this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+      return this.reportCheckCache.result;
+    }
+
+    if (!background) {
+      this.reportCheckLoading = true;
+      this.reportCheckError = '';
+      this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+    }
+
+    try {
+      await this.flushAutosave();
+      const reportId = await this.ensureReportId();
+      if (epoch !== this.epoch) return null;
+      const flushedFingerprint = this.computeCheckFingerprint();
+      const raw = await this.api.checkReport(session.sessionId, reportId);
+      if (epoch !== this.epoch) return null;
+      if (!isReportCheckPayload(raw)) {
+        throw new Error('Report check failed');
+      }
+      const normalized = normalizeReportCheckResult(raw);
+      // Edited while the check ran: the result describes the earlier content, so it is neither shown nor cached.
+      if (!isReportCheckResultCurrent(flushedFingerprint, this.computeCheckFingerprint())) {
+        return null;
+      }
+      this.reportCheckCache = { key: flushedFingerprint, result: normalized };
+      this.reportCheckShownFingerprint = flushedFingerprint;
+      this.reportCheckResult = normalized;
+      this.reportCheckError = '';
+      if (!background) this.reportCheckDismissed = false;
+      return normalized;
+    } catch {
+      if (epoch === this.epoch) {
+        this.reportCheckResult = null;
+        this.reportCheckError = "Couldn't check the report right now.";
+      }
+      return null;
+    } finally {
+      if (epoch === this.epoch && !background) {
+        this.reportCheckLoading = false;
+      }
+      if (epoch === this.epoch) {
+        this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+      }
+    }
+  }
+
+  getTemplateRecommendations(): { recommendations: TemplateRecommendation[]; dismissed: boolean } {
+    return {
+      recommendations: this.templateRecommendations,
+      dismissed: this.templateRecDismissed,
+    };
+  }
+
+  markManualTemplatePick(): void {
+    this.manualTemplatePick = true;
+    this.templateRecommendations = [];
+    this.templateRecDismissed = true;
+    this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
+  }
+
+  dismissTemplateRecommendations(): void {
+    this.templateRecDismissed = true;
+    this.templateRecommendations = [];
+    this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
+  }
+
+  /**
+   * Switches to a suggested template. When switching would replace a generated, loaded or edited
+   * report, the caller must first ask with the same confirmation as the template dropdown and pass
+   * confirmed: true; otherwise nothing changes. Report data (dictated findings) is kept, and a
+   * report that was already generated is generated again into the new template.
+   */
+  async switchToRecommendedTemplate(templateId: string, options: { confirmed?: boolean } = {}): Promise<boolean> {
+    if (this.shouldWarnBeforeTemplateSwitch() && options.confirmed !== true) {
+      return false;
+    }
+    const hadRendered = this.stale.hasRendered();
+    this.manualTemplatePick = true;
+    this.templateRecDismissed = true;
+    this.templateRecommendations = [];
+    this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
+    const switched = this.selectTemplate(templateId);
+    if (switched && hadRendered) {
+      await this.render(!this.items.some(i => i.itemType === 'Finding'));
+    }
+    return switched;
+  }
+
+  async triggerTemplateRecommendation(): Promise<void> {
+    const hasUrlTemplateHint = Boolean(this.getPreferredTemplateId?.());
+    if (
+      !shouldTriggerTemplateRecommendation({
+        enabled: this.isTemplateRecommendationsEnabled(),
+        hasManualPick: this.manualTemplatePick,
+        hasUrlTemplateHint,
+        isRestoredSavedReport: Boolean(this.restored?.html),
+        dismissed: this.templateRecDismissed,
+        editLocked: this.isLocked(),
+      })
+    ) {
+      return;
+    }
+    if (!this.templates.length) return;
+    const meta = this.getStudyMetadata?.();
+    const studyCtx = extractNonPhiStudyContext(meta?.instance, meta?.seriesDescriptions);
+    const signal = extractRecommendSignal(studyCtx, this.items);
+    if (!hasRecommendSignal(signal)) return;
+
+    const epoch = this.epoch;
+    const sigKey = `${epoch}:${JSON.stringify(signal)}`;
+    if (this.templateRecRequestedKey === sigKey) return;
+    this.templateRecRequestedKey = sigKey;
+
+    try {
+      const candidates = this.templates.map(t => ({
+        id: t.templateId,
+        name: t.name || '',
+        modality: (t as any).modality || '',
+      }));
+      const raw = await this.api.recommendTemplates({ ...signal, templates: candidates });
+      if (epoch !== this.epoch || this.templateRecDismissed || this.manualTemplatePick) return;
+      const normalized = normalizeTemplateRecommendResponse(raw);
+      if (normalized.recommendations.length > 0) {
+        this.templateRecommendations = normalized.recommendations;
+        this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
+      }
+    } catch {
+      // Non-blocking: recommendation failures never block study open or Generate.
+    }
   }
 
   private discardRender(editor: EditorPort): false {

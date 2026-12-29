@@ -55,6 +55,12 @@ export interface HartrenReportingConfig {
    * Can also be set at the top level of `window.config.hartren`.
    */
   noticeBanner?: string;
+  /** Enable advisory Report Check (deterministic Sign flags, Check report, Auto-check before Sign). Default true. */
+  enableReportCheck?: boolean;
+  /** Enable non-intrusive auto template recommendations on new reports. Default true. */
+  enableTemplateRecommendations?: boolean;
+  /** Enable UI-side AI content highlights with 50% opacity decay across Generates. Default true. */
+  enableAiHighlight?: boolean;
 }
 
 export interface HartrenLabelsConfig {
@@ -135,6 +141,9 @@ export interface ResolvedHartrenExtensionConfig {
     readonly autoLoadPriors: boolean;
     readonly priorLookbackYears: number | undefined;
     readonly getSmartPriorsContext: SmartPriorsContextProvider | undefined;
+    readonly enableReportCheck: boolean;
+    readonly enableTemplateRecommendations: boolean;
+    readonly enableAiHighlight: boolean;
   };
   readonly labels: {
     readonly signDisabledReason: string | undefined;
@@ -336,6 +345,9 @@ export function resolveHartrenConfig(
   const stowRsUrl = srRaw && typeof srRaw.stowRsUrl === 'string' && srRaw.stowRsUrl.trim() ? srRaw.stowRsUrl.trim() : '';
   const dicomSr = stowRsUrl ? { stowRsUrl } : null;
   const autoLoadPriors = rawReporting.autoLoadPriors !== false;
+  const enableReportCheck = rawReporting.enableReportCheck !== false;
+  const enableTemplateRecommendations = rawReporting.enableTemplateRecommendations !== false;
+  const enableAiHighlight = rawReporting.enableAiHighlight !== false;
   const lookbackRaw = rawReporting.priorLookbackYears;
   const priorLookbackYears =
     typeof lookbackRaw === 'number' && Number.isInteger(lookbackRaw) && lookbackRaw > 0 ? lookbackRaw : undefined;
@@ -370,7 +382,7 @@ export function resolveHartrenConfig(
     templateBuilderUrl,
     reportingWebUrl,
     layout,
-    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext },
+    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext, enableReportCheck, enableTemplateRecommendations, enableAiHighlight },
     labels,
   };
 }

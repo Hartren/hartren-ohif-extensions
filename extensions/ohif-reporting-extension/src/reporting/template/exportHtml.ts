@@ -1,3 +1,5 @@
+import { stripAiHighlightSpans } from '../aiHighlight';
+import { stripAiHighlightHtml } from '../aiHighlight';
 import { markMismatchesForExport } from '../letterFindingLinks';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
 import { sanitizeHtml } from '../editor/sanitizeHtml';
@@ -95,6 +97,7 @@ export function buildExportHtml(editorHtml: string): string {
   // Optional fields with no value, and sections left with no fields, are left out of print, PDF, HTML and Copy
   // report, by the same rule as the standalone report editor (omitEmptyOptional.js, byte-identical). Required
   // fields stay even when empty. Runs before the controls become text, while their values can still be read.
+  stripAiHighlightSpans(doc.body);
   omitEmptyOptionalFields(doc.body);
 
   // Unresolved merge tokens never appear in printed, exported, or copied reports.

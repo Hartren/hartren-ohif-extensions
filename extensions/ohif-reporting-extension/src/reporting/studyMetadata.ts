@@ -124,3 +124,63 @@ export function withOrderHeader(
     accessionNumber: pick(order?.accessionNumber, dicom.accessionNumber),
   };
 }
+
+
+function modalitiesFromValue(raw: unknown): string[] {
+  const out: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value !== 'string') return;
+    for (const part of value.split(/[\\,;/\s]+/)) {
+      const clean = part.trim().toUpperCase();
+      if (clean && !out.includes(clean)) out.push(clean);
+    }
+  };
+  if (Array.isArray(raw)) {
+    for (const v of raw) add(v);
+  } else {
+    add(raw);
+  }
+  return out;
+}
+
+export interface NonPhiStudyContext {
+  modality?: string;
+  modalitiesInStudy?: string[];
+  bodyPartExamined?: string;
+  studyDescription?: string;
+  seriesDescription?: string;
+  requestedProcedureDescription?: string;
+}
+
+/**
+ * Extracts only the whitelisted non-PHI clinical study context for template recommendation.
+ * Handles both dcmjs 0.x (string / backslash-separated) and dcmjs 1.0 (string[]) ModalitiesInStudy.
+ */
+export function extractNonPhiStudyContext(
+  instance: unknown,
+  seriesDescriptions?: readonly string[] | null,
+): NonPhiStudyContext | null {
+  if (!instance || typeof instance !== 'object') return null;
+  const rec = instance as Record<string, unknown>;
+  const ctx: NonPhiStudyContext = {};
+
+  const modalities = modalitiesFromValue(rec.ModalitiesInStudy);
+  if (modalities.length > 0) ctx.modalitiesInStudy = modalities;
+  const mod = textOf(rec.Modality);
+  if (mod) ctx.modality = mod;
+
+  const bodyPart = textOf(rec.BodyPartExamined);
+  if (bodyPart) ctx.bodyPartExamined = bodyPart;
+  const studyDesc = textOf(rec.StudyDescription);
+  if (studyDesc) ctx.studyDescription = studyDesc;
+  const reqProc = textOf(rec.RequestedProcedureDescription);
+  if (reqProc) ctx.requestedProcedureDescription = reqProc;
+
+  const firstSeries = (seriesDescriptions ?? [])
+    .map(s => (typeof s === 'string' ? s.trim() : ''))
+    .find(Boolean);
+  const sDesc = firstSeries || textOf(rec.SeriesDescription);
+  if (sDesc) ctx.seriesDescription = sDesc;
+
+  return Object.keys(ctx).length > 0 ? ctx : null;
+}

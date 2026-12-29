@@ -33,4 +33,8 @@ export const REPORTING_EVENTS = {
   SIGN_CONFIRM_REQUESTED: 'event::ReportingDataService:signConfirmRequested',
   /** Generate was asked with no clinical findings: ask before generating from template defaults. */
   ZERO_FINDINGS_CONFIRM_REQUESTED: 'event::ReportingDataService:zeroFindingsConfirmRequested',
+  /** Report Check advisory items or loading state changed. */
+  REPORT_CHECK_CHANGED: 'event::ReportingDataService:reportCheckChanged',
+  /** Auto template recommendation list or dismissal state changed. */
+  TEMPLATE_RECOMMENDATIONS_CHANGED: 'event::ReportingDataService:templateRecommendationsChanged',
 } as const;

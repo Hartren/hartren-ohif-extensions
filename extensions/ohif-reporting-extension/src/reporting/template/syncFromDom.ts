@@ -1,3 +1,4 @@
+import { stripAiHighlightHtml } from '../aiHighlight';
 import type { ReportTemplate, TemplateField } from '../types';
 
 /**
@@ -26,7 +27,7 @@ export function isBlankHtml(html: string): boolean {
 /** The text of an AI field in the editor: the `data-generative` child when there is one. */
 function readGenerativeHtml(container: Element): string {
   const generative = container.querySelector(':scope > [data-generative]');
-  const html = (generative ?? container).innerHTML;
+  const html = stripAiHighlightHtml((generative ?? container).innerHTML);
   // A cleared contentEditable keeps a stray <br>; that is no text.
   return isBlankHtml(html) ? '' : html;
 }

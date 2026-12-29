@@ -21,11 +21,12 @@ import { ReportLockedError } from '../letter';
 import { CORNERS, CORNER_LABEL, Corner, cornerPositions, resizedWidth } from '../editor/imageResize';
 import { selectedKeyImage } from '../editor/keyImageBlock';
 import { CheckIcon, CopyIcon } from './menuIcons';
+import { REPORT_CHECK_HEADING, jumpToCheckSection } from '../reportCheck';
 interface Props {
   service: ReportingDataService;
 }
 
-const LETTER_EVENTS = [REPORTING_EVENTS.LETTER_CHANGED] as const;
+const LETTER_EVENTS = [REPORTING_EVENTS.LETTER_CHANGED, REPORTING_EVENTS.REPORT_CHECK_CHANGED] as const;
 
 const icon = (path: React.ReactNode) => (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -620,6 +621,13 @@ export default function RichEditor({ service }: Props) {
 
   useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
 
+  const cfg = resolveHartrenConfig().reporting;
+  const reportCheckEnabled = cfg.enableReportCheck !== false;
+  const aiHighlightEnabled = cfg.enableAiHighlight !== false;
+  const [aiHighlightsVisible, setAiHighlightsVisible] = useState(aiHighlightEnabled);
+  const checkState = service.getReportCheckState?.() ?? { result: null, loading: false, dismissed: false, error: '' };
+  const autoCheckBeforeSign = service.isAutoCheckBeforeSign?.() ?? false;
+
   const copySection = async ({ name, label }: SectionCopyButton) => {
     setCopyError(null);
     window.clearTimeout(copiedTimerRef.current);
@@ -721,6 +729,87 @@ export default function RichEditor({ service }: Props) {
       </div>
       </div>
       </>)}
+      {(reportCheckEnabled || aiHighlightEnabled) && (
+        <div className="rr-review-bar" data-testid="rr-review-bar">
+          {reportCheckEnabled && (
+            <>
+              <button
+                type="button"
+                className="rr-review-btn"
+                data-testid="check-report-btn"
+                disabled={checkState.loading}
+                onClick={() => void service.checkReport?.({ background: false })}
+              >
+                {checkState.loading ? 'Checking…' : 'Check report'}
+              </button>
+              <label className="rr-autocheck-toggle">
+                <input
+                  type="checkbox"
+                  data-testid="auto-check-before-sign"
+                  checked={autoCheckBeforeSign}
+                  onChange={e => service.setAutoCheckBeforeSign?.(e.target.checked)}
+                />
+                <span>Auto-check before Sign</span>
+              </label>
+            </>
+          )}
+          {aiHighlightEnabled && (
+            <button
+              type="button"
+              className="rr-review-btn rr-review-btn--subtle"
+              data-testid="toggle-ai-highlights"
+              aria-pressed={aiHighlightsVisible}
+              onClick={() => setAiHighlightsVisible(v => !v)}
+            >
+              {aiHighlightsVisible ? 'Hide AI highlights' : 'Show AI highlights'}
+            </button>
+          )}
+        </div>
+      )}
+      {reportCheckEnabled && checkState.error && (
+        <p className="rr-banner" role="alert" data-testid="report-check-error">
+          {checkState.error}
+        </p>
+      )}
+      {reportCheckEnabled && checkState.result && !checkState.dismissed && (
+        <div className="rr-check-panel" role="region" aria-label={REPORT_CHECK_HEADING} data-testid="report-check-panel">
+          <div className="rr-check-panel-head">
+            <strong>{REPORT_CHECK_HEADING}</strong>
+            <button
+              type="button"
+              className="rr-link"
+              aria-label="Dismiss report check"
+              onClick={() => service.dismissReportCheck?.()}
+            >
+              Dismiss
+            </button>
+          </div>
+          {checkState.result.items.length === 0 ? (
+            <p className="rr-check-empty">No possible issues flagged in the current draft.</p>
+          ) : (
+            <ul className="rr-check-list">
+              {checkState.result.items.map(item => (
+                <li key={item.id} className={`rr-check-item rr-check-item--${item.severity}`}>
+                  <div className="rr-check-item-main">
+                    <span className="rr-check-cat">{item.category}</span>
+                    <span>{item.summary}</span>
+                    {item.quote ? <em className="rr-check-quote">“{item.quote}”</em> : null}
+                  </div>
+                  {item.section ? (
+                    <button
+                      type="button"
+                      className="rr-link rr-check-jump"
+                      onClick={() => jumpToCheckSection(documentRef.current, item.section)}
+                    >
+                      {item.section}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {imageError ? (
         <p className="rr-banner" role="alert" data-testid="letter-image-error">
           {imageError}
@@ -737,7 +826,7 @@ export default function RichEditor({ service }: Props) {
       <span className="rpt-sr-only" role="status" aria-live="polite" data-testid="section-copy-status">
         {copied?.text ?? ''}
       </span>
-      <div className="rr-paper-wrap" ref={paperWrapRef}>
+      <div className={`rr-paper-wrap${aiHighlightsVisible ? '' : ' rr-ai-hl-hidden'}`} ref={paperWrapRef}>
         <div
           id="rr-document"
           className="rr-doc"

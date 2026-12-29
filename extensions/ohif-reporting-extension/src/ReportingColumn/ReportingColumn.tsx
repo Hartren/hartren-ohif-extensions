@@ -29,6 +29,7 @@ import { currentImageSourceFromServices } from '../reporting/currentImage';
 import ReportContent from '../reporting/ui/ReportContent';
 import { detectOhifDicomSrDisplaySets, type DetectedDicomSr } from '../reporting/dicomSr';
 import { getActiveStudyMetadata } from '../reporting/studyMetadata';
+import { REPORT_CHECK_HEADING } from '../reporting/reportCheck';
 import ConfirmDialog from '../reporting/ui/ConfirmDialog';
 import TemplateDropdown from '../reporting/ui/TemplateDropdown';
 import { formatLetterTime } from '../reporting/ui/ReportView';
@@ -328,6 +329,8 @@ export default function ReportingColumn({ servicesManager }) {
   // A field to jump to once the dialog has closed (it gives focus back to its opener first).
   const pendingJumpRef = useRef<Element | null>(null);
   const [acting, setActing] = useState(false);
+  const [dismissedUnrefSign, setDismissedUnrefSign] = useState(false);
+  const [dismissedCheckSign, setDismissedCheckSign] = useState(false);
 
   // One data service serves every session; the binding in reportingActions points it at the active one.
   const [sessionId, setSessionId] = useState<string | null>(() => ohifAssistantService.getSessionId());
@@ -561,6 +564,8 @@ export default function ReportingColumn({ servicesManager }) {
       notify('warning', blocked);
       return;
     }
+    setDismissedUnrefSign(false);
+    setDismissedCheckSign(false);
     setDialog('sign');
   };
 
@@ -1010,6 +1015,48 @@ export default function ReportingColumn({ servicesManager }) {
                   <p>This stores the report as signed, with your name and the time from the server, and locks further edits.</p>
                   <p>It is not a cryptographic signature, and it cannot be undone.</p>
                   <SuggestedLinksNotice count={reportingDataService.getSuggestedLinkCount?.() ?? 0} />
+                  {(() => {
+                    const unref = reportingDataService.getUnreferencedSyncedMeasurements?.() ?? [];
+                    if (!unref.length || dismissedUnrefSign) return null;
+                    return (
+                      <div className="rr-sign-check-note" role="note" data-testid="sign-unreferenced-measurements">
+                        <div className="rr-sign-check-head">
+                          <strong>Unreferenced synced measurements ({unref.length})</strong>
+                          <button type="button" className="rr-link" onClick={() => setDismissedUnrefSign(true)}>
+                            Dismiss
+                          </button>
+                        </div>
+                        <ul>
+                          {unref.map(m => (
+                            <li key={m.itemId}>{m.label}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
+                  {(() => {
+                    const chk = reportingDataService.getReportCheckState?.();
+                    const items = chk?.result?.items ?? [];
+                    if (!items.length || dismissedCheckSign) return null;
+                    return (
+                      <div className="rr-sign-check-note" role="note" data-testid="sign-report-check-advisory">
+                        <div className="rr-sign-check-head">
+                          <strong>{REPORT_CHECK_HEADING} ({items.length})</strong>
+                          <button type="button" className="rr-link" onClick={() => setDismissedCheckSign(true)}>
+                            Dismiss
+                          </button>
+                        </div>
+                        <ul>
+                          {items.map(it => (
+                            <li key={it.id}>
+                              <span>{it.summary}</span>
+                              {it.section ? <span> [{it.section}]</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
                   <RequiredFieldsNotice check={required} action="sign" onJump={jumpToRequiredField} />
                 </>
               }

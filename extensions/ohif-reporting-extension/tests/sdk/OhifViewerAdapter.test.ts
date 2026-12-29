@@ -183,3 +183,33 @@ describe('OhifViewerAdapter', () => {
     }
   });
 });
+
+
+describe('OhifViewerAdapter ModalitiesInStudy array handling (dcmjs 1.0)', () => {
+  it('reads primary imaging modality when ModalitiesInStudy is an array', async () => {
+    const services = {
+      displaySetService: {
+        getActiveDisplaySets: () => [
+          {
+            StudyInstanceUID: '1.2.840.10008.999',
+            instances: [
+              {
+                StudyInstanceUID: '1.2.840.10008.999',
+                ModalitiesInStudy: ['SR', 'CT'],
+                Modality: 'SR',
+                StudyDescription: 'CT CHEST',
+                BodyPartExamined: 'CHEST',
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const adapter = new OhifViewerAdapter({ services } as any, {
+      href: () => 'https://viewer.example/viewer?StudyInstanceUIDs=1.2.840.10008.999',
+      window: { location: { href: 'https://viewer.example/viewer?StudyInstanceUIDs=1.2.840.10008.999' } } as any,
+    });
+    const ctx = await adapter.getStudyContext();
+    expect(ctx?.modality).toBe('CT');
+  });
+});

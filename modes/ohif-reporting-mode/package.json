@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-reporting-mode",
-  "version": "0.3.2",
+  "version": "0.3.3-dev.1",
   "description": "OHIF mode that mounts the Hartren Assistant and Reporting extensions.",
   "author": "Hartren LLC",
   "license": "MIT",
@@ -27,8 +27,8 @@
     "node": ">=24"
   },
   "peerDependencies": {
-    "@ohif/core": ">=3.13.0 <3.14.0",
-    "@ohif/mode-basic": ">=3.13.0 <3.14.0"
+    "@ohif/core": ">=3.13.0 <3.15.0",
+    "@ohif/mode-basic": ">=3.13.0 <3.15.0"
   },
   "dependencies": {
     "@babel/runtime": "^7.20.13"

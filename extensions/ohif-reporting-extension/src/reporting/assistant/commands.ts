@@ -4,6 +4,7 @@ import type { ViewportCapture } from './captureViewport';
 import { parseKeyImageId } from '../keyImageIdentity';
 import { itemNoun, REPORT_INSTRUCTION_TYPE } from '../itemGroups';
 import { EXPERT_ANSWERS, INSTRUCTION_ANSWERS } from '../assistantEdits';
+import { formatCheckItemsForAssistant } from '../reportCheck';
 import { ARTICLE_ANSWER, asText } from '@hartren/reporting';
 
 /**
@@ -383,6 +384,14 @@ export function createAssistantCommands(service: ReportingDataService, options: 
     askReportExpert: {
       commandFn: ({ question }: { question?: unknown } = {}) =>
         askExpertForAssistant(service, question, options.isAssistantSilent),
+    },
+    checkReport: {
+      commandFn: () =>
+        guarded(async () => {
+          const result = await service.checkReport({ background: false });
+          if (!result) return "Couldn't check the report right now.";
+          return formatCheckItemsForAssistant(result);
+        }, 'Could not check the report'),
     },
   };
 }

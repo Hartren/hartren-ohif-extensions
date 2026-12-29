@@ -1,3 +1,4 @@
+import { clearAiHighlightAtNode, stripAiHighlightSpans } from '../aiHighlight';
 import { renderUnplacedFindings, applyResults as applyResultsToRoot, removeSourceItem } from '../template/applyResults';
 import type { ApplyOutcome, GenerateReportResult, ReportItem } from '../types';
 import type { EditorPort, ImageResolver, PlacedImage } from './EditorPort';
@@ -205,6 +206,7 @@ export class EditorController implements EditorPort {
     // The standalone report editor's selection and just-placed marks, if a letter it saved has them, and the
     // section title lock: screen state, not part of the letter.
     stripTransientImageClasses(clone);
+    stripAiHighlightSpans(clone);
     unlockSectionTitles(clone);
     restoreStoredImages(clone);
     stripDataImages(clone);
@@ -761,6 +763,8 @@ export class EditorController implements EditorPort {
     const target = event.target;
     if (isControl(target)) {
       this.mirrorControl(target);
+    } else if (typeof window !== 'undefined') {
+      clearAiHighlightAtNode(window.getSelection?.()?.anchorNode ?? (target as Node | null));
     }
     this.scheduleRecord();
     this.options.onChange?.();
