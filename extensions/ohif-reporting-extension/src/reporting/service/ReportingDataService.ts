@@ -350,6 +350,10 @@ export interface LetterFailed {
   failure: RenderFailure;
   /** About a report that was left, not the open letter: saves of the open letter do not clear it. */
   left?: boolean;
+  /** Trying again unchanged will not help (refused, not allowed, gone, signed, too large). */
+  final?: boolean;
+  /** A save conflict with a newer version elsewhere, not an ordinary failure. */
+  conflict?: boolean;
 }
 
 const itemId = itemKey;
@@ -1746,7 +1750,7 @@ export default class ReportingDataService extends PubSubService {
       return true;
     } catch (error) {
       if (epoch === this.epoch) {
-        this.failLetter('autosave', this.toLetterFailure(error, 'autosave'));
+        this.failLetter('autosave', this.toLetterFailure(error, 'autosave'), { conflict: true });
       }
       return false;
     }
@@ -1851,7 +1855,7 @@ export default class ReportingDataService extends PubSubService {
       const label = options.automatic ? 'autosave' : action;
       if (this.newerElsewhere) {
         if (!options.automatic) {
-          this.failLetter(label, CHOOSE_FIRST);
+          this.failLetter(label, CHOOSE_FIRST, { conflict: true });
         }
         return false;
       }
@@ -1878,13 +1882,13 @@ export default class ReportingDataService extends PubSubService {
           // The newer letter is on screen now and nothing here is unsaved. Prelim or Sign was asked
           // for a letter the user has not seen: not done.
           if (!options.automatic) {
-            this.failLetter(label, NEWER_SHOWN);
+            this.failLetter(label, NEWER_SHOWN, { conflict: true });
           }
           return action === 'SaveDraft' && !!options.automatic;
         }
         if (found === 'conflict') {
           if (!options.automatic) {
-            this.failLetter(label, CHOOSE_FIRST);
+            this.failLetter(label, CHOOSE_FIRST, { conflict: true });
           }
           return false;
         }
@@ -2023,7 +2027,7 @@ export default class ReportingDataService extends PubSubService {
         // Stays on screen until a save succeeds: the next change, or Try again, saves again.
         this.autosaveStatus = 'failed';
       }
-      this.failLetter(label, this.toLetterFailure(error, label));
+      this.failLetter(label, this.toLetterFailure(error, label), label === 'autosave' && isFinalSaveError(error) ? { final: true } : {});
       return false;
     } finally {
       if (epoch === this.epoch) {
@@ -2122,7 +2126,7 @@ export default class ReportingDataService extends PubSubService {
     return { title: RENDER_FAILURE_TITLE, messages: [GENERATE_FAILURE_MESSAGE] };
   }
 
-  private failLetter(action: LetterAction | 'autosave', failure: RenderFailure, extra: { left?: boolean } = {}): void {
+  private failLetter(action: LetterAction | 'autosave', failure: RenderFailure, extra: Pick<LetterFailed, 'left' | 'final' | 'conflict'> = {}): void {
     this.broadcast(ReportingDataService.EVENTS.LETTER_FAILED, { action, failure, ...extra } as LetterFailed);
   }
 
@@ -3410,6 +3414,7 @@ export default class ReportingDataService extends PubSubService {
 
   dismissReportCheck(): void {
     this.reportCheckDismissed = true;
+    this.reportCheckError = '';
     this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
   }
 

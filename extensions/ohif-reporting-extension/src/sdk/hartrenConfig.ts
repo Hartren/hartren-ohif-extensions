@@ -1,4 +1,7 @@
 import type { SmartPriorsContextProvider } from '../reporting/autoLoadPriors';
+import { resolvePresentationConfig, type HartrenPresentationConfig, type ResolvedPresentationConfig } from './presentationConfig';
+
+export type { HartrenPresentationConfig, ResolvedPresentationConfig } from './presentationConfig';
 
 export const PLAYGROUND_PARAM = 'playground';
 export const PLAYGROUND_SIGN_DISABLED_MESSAGE = 'Sign is disabled in the Playground';
@@ -61,6 +64,8 @@ export interface HartrenReportingConfig {
   enableTemplateRecommendations?: boolean;
   /** Enable UI-side AI content highlights with 50% opacity decay across Generates. Default true. */
   enableAiHighlight?: boolean;
+  /** Presentation choices of the panel (toolbar, layout, notices, controls, Report Check, signed state, theme). */
+  presentation?: HartrenPresentationConfig;
 }
 
 export interface HartrenLabelsConfig {
@@ -144,6 +149,7 @@ export interface ResolvedHartrenExtensionConfig {
     readonly enableReportCheck: boolean;
     readonly enableTemplateRecommendations: boolean;
     readonly enableAiHighlight: boolean;
+    readonly presentation: ResolvedPresentationConfig;
   };
   readonly labels: {
     readonly signDisabledReason: string | undefined;
@@ -382,7 +388,7 @@ export function resolveHartrenConfig(
     templateBuilderUrl,
     reportingWebUrl,
     layout,
-    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext, enableReportCheck, enableTemplateRecommendations, enableAiHighlight },
+    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext, enableReportCheck, enableTemplateRecommendations, enableAiHighlight, presentation: resolvePresentationConfig(rawReporting.presentation) },
     labels,
   };
 }
@@ -400,6 +406,11 @@ export function resolveTemplateBuilderUrl(win: WindowLike | undefined = currentW
 
 export function resolveReportingWebUrl(win: WindowLike | undefined = currentWindow()): string {
   return resolveHartrenConfig(win).reportingWebUrl;
+}
+
+/** Presentation choices from `window.config.hartren.reporting.presentation`. */
+export function resolvePresentation(win: WindowLike | undefined = currentWindow()): ResolvedPresentationConfig {
+  return resolveHartrenConfig(win).reporting.presentation;
 }
 
 export function resolveSignedBannerText(win: WindowLike | undefined = currentWindow()): string {

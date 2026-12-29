@@ -14,6 +14,8 @@ import { fitComposer, isSendKey, observeComposer, revealCaret } from '../../util
 import { errorLabel } from '../../utils/errorLabel';
 import { resolveHartrenConfig } from '../../utils/hartrenConfig';
 import { openReportHasData } from '../../utils/openReportHasData';
+import { useNewReportGuard } from '../../../../ohif-reporting-extension/src/hooks/useNewReportGuard';
+import { readReportLocked, SignedReportNotice, useReportLocked } from '../Assistant/SignedReport';
 import ConfirmDialog from '../../../../ohif-reporting-extension/src/reporting/ui/ConfirmDialog';
 import '../../../../ohif-reporting-extension/src/reporting/ui/reporting.css';
 import { hasUnshownUserTurn, isOtherSession } from './chatTranscript';
@@ -90,6 +92,9 @@ const AssistantChatPanel = ({
   const restored = !!kept && toLines(kept.messages).length > 0;
 
   const study = service.getClientId();
+  const { reportingStateService } = servicesManager.services;
+  const reportLocked = useReportLocked(reportingStateService);
+  const replaceComposer = reportLocked && resolveHartrenConfig().reporting.presentation.signedPresentation === 'compact';
   const chat = useAssistantChatSession(
     {
       sendToAssistant: (text: string) => service.addMessage(text),
@@ -98,6 +103,8 @@ const AssistantChatPanel = ({
       typeOutStepMs,
       typeOutChars: 1,
       lockWhileReplying: true,
+      isLocked: () =>
+        readReportLocked(reportingStateService) && resolveHartrenConfig().reporting.presentation.signedPresentation === 'compact',
       dropLateReplies: true,
       failSilentToolError: true,
       historyPending: restored || !!pendingHistory,
@@ -347,7 +354,8 @@ const AssistantChatPanel = ({
     }
   }, [service, activeSessionId, beginSessionTransition]);
 
-  const startNewSession = useCallback(async () => {
+  const { starting: startingNew, isStarting, run: runNewSession } = useNewReportGuard(service);
+  const startNewSession = useCallback(() => runNewSession(async () => {
     beginSessionTransition();
     try {
       const entry = await service.createAndStartNewSession();
@@ -360,17 +368,20 @@ const AssistantChatPanel = ({
       console.error('Failed to create new session:', errorLabel(error));
       setIsLoadingSession(false);
     }
-  }, [service, beginSessionTransition]);
+  }), [service, beginSessionTransition, runNewSession]);
 
   // + New: when the open report has data, ask first; Cancel keeps the report as it is.
   const [confirmNewSession, setConfirmNewSession] = useState(false);
   const handleNewSession = useCallback(() => {
+    if (isStarting()) {
+      return;
+    }
     if (openReportHasData(servicesManager?.services?.reportingDataService)) {
       setConfirmNewSession(true);
       return;
     }
     void startNewSession();
-  }, [servicesManager, startNewSession]);
+  }, [servicesManager, startNewSession, isStarting]);
   const confirmStartNewSession = useCallback(() => {
     setConfirmNewSession(false);
     void startNewSession();
@@ -379,8 +390,8 @@ const AssistantChatPanel = ({
   // The text box grows with the text, then scrolls.
   useLayoutEffect(() => {
     fitComposer(inputRef.current);
-  }, [chatState.draft]);
-  useEffect(() => observeComposer(inputRef.current, () => fitComposer(inputRef.current)), []);
+  }, [chatState.draft, replaceComposer]);
+  useEffect(() => observeComposer(inputRef.current, () => fitComposer(inputRef.current)), [replaceComposer]);
   useEffect(() => {
     const log = logRef.current;
     if (log) {
@@ -461,6 +472,9 @@ const AssistantChatPanel = ({
           suggestions={suggestions}
           logRef={logRef}
           inputRef={inputRef}
+          {...(replaceComposer
+            ? { locked: true, composerReplacement: <SignedReportNotice starting={startingNew} onStartNew={handleNewSession} /> }
+            : {})}
         />
       </div>
     </div>

@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { resolvePresentation } from '../../sdk/hartrenConfig';
+import { PanelNotice } from '../ui/PanelNotices';
 import { allResultsSent, isActiveOrder, isAttachable, lockedLabel, preChecked, signedReportLinks } from './orderMatch';
 import type { MatchStatus, OrderKey, OrderMatch, OrderSummary } from './orderMatch';
 import { isDismissible } from './OrderStatus';
@@ -47,10 +49,29 @@ export const ADDENDUM_UNAVAILABLE = "Addendum isn't available here yet.";
 /** Greyed out: struck through when cancelled, dimmed when its result is already sent. */
 const lockedClass = (locked: string | null): string => (locked === 'Cancelled' ? 'rr-orders-cancelled' : locked ? 'rr-orders-sent' : '');
 
-function orderLine(order: OrderSummary): string {
-  return [order.procedureText ?? order.procedureCode, order.accession ? `Accession ${order.accession}` : null, order.orderingProviderName]
-    .filter(Boolean)
-    .join(' · ');
+/** States whose details open by themselves. */
+const ATTENTION: readonly MatchStatus[] = ['ambiguous', 'cancelled', 'mismatch'];
+
+const procedureOf = (order: OrderSummary): string => order.procedureText ?? order.procedureCode ?? '';
+
+function OrderText({ order, locked }: { order: OrderSummary; locked: string | null }) {
+  const procedure = procedureOf(order);
+  const meta = [order.accession ? `Accession ${order.accession}` : null, order.orderingProviderName].filter(Boolean).join(' · ');
+  return (
+    <>
+      <span className="rr-orders-body">
+        <span className="rr-orders-procedure" title={procedure || undefined}>{procedure || meta}</span>
+        {procedure && meta && <span className="rr-orders-meta">{meta}</span>}
+      </span>
+      {locked && <span className="rr-orders-locked">{locked}</span>}
+    </>
+  );
+}
+
+/** The short detail after the status on the one-line summary. */
+function summaryOf(match: OrderMatch, shown: OrderSummary[]): string {
+  if (shown.length === 1 && match.status !== 'ambiguous') return procedureOf(shown[0]);
+  return shown.length > 0 ? `${shown.length} ${shown.length === 1 ? 'order' : 'orders'}` : '';
 }
 
 function sameKeys(a: Set<OrderKey>, b: Set<OrderKey>): boolean {
@@ -70,7 +91,7 @@ function useOrderState(orders: OrderStatus): OrderState {
  * The report's HL7 order in the Reporting panel: a status chip, the order, and, when one accession has several
  * orders, the pre-checked list the radiologist confirms. Shows nothing while HL7 is off for the tenant.
  */
-export default function OrderStatusPanel({ orders, reportId }: { orders: OrderStatus; reportId: string | null }) {
+export default function OrderStatusPanel({ orders, reportId, signed = false }: { orders: OrderStatus; reportId: string | null; signed?: boolean }) {
   const state = useOrderState(orders);
   const [checked, setChecked] = useState<Set<OrderKey>>(new Set());
   const match = state.kind === 'ready' ? state.match : null;
@@ -83,6 +104,30 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
     setChecked(match ? preChecked(match) : new Set());
   }, [match]);
 
+  const [open, setOpen] = useState(false);
+  // The order state last seen for this report: details open by themselves once per state.
+  const seen = useRef<string | null>(null);
+  const current = state.kind === 'ready' && state.reportId === reportId ? state.match : null;
+  const stateKey = current ? `${reportId}:${current.status}` : null;
+  const attention = !!current && ATTENTION.includes(current.status) && !current.frozen && !signed;
+  useEffect(() => {
+    if (!stateKey || seen.current === stateKey) return;
+    seen.current = stateKey;
+    setOpen(attention && resolvePresentation().autoOpenOrderDetails);
+  }, [stateKey, attention]);
+
+  const confirm = async (keys: OrderKey[]) => {
+    await orders.confirm(keys);
+    const after = orders.getState();
+    if (after.kind === 'ready' && !after.confirmError) {
+      seen.current = `${after.reportId}:${after.match.status}`;
+      setOpen(false);
+    } else {
+      if (after.kind === 'ready') seen.current = `${after.reportId}:${after.match.status}`;
+      setOpen(true);
+    }
+  };
+
   if (state.kind === 'idle' || state.kind === 'hidden') {
     return null;
   }
@@ -91,24 +136,19 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
     return null;
   }
   if (state.kind === 'checking') {
-    return (
-      <div className="rr-orders" data-cy="order-status">
-        <span className="rr-orders-text" role="status" aria-live="polite">
-          Checking the order…
-        </span>
-      </div>
-    );
+    return <PanelNotice id="orders" priority="info" live="status" dataCy="order-status" text="Checking the order…" />;
   }
   if (state.kind === 'unavailable') {
     return (
-      <div className="rr-orders rr-orders--warning" data-cy="order-status">
-        <span className="rr-orders-text" role="status">
-          Order status is unavailable.
-        </span>
-        <button type="button" className="rpt-outline-button" onClick={() => void orders.check()}>
-          Try again
-        </button>
-      </div>
+      <PanelNotice
+        id="orders"
+        priority="order"
+        tone="warning"
+        live="status"
+        dataCy="order-status"
+        text="Order status is unavailable."
+        actions={[{ label: 'Try again', onClick: () => void orders.check() }]}
+      />
     );
   }
 
@@ -127,45 +167,41 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
   const text = allSent ? ALL_SENT_TEXT : statusText(ready);
   const signedLinks = allSent ? signedReportLinks(ready.orders) : [];
   const warn = ready.status !== 'matched';
+  const title = ready.frozen ? 'Signed with orders' : STATUS_LABELS[ready.status];
+  const listed = ready.orders.filter(order => order.confirmed || ready.status !== 'matched' || allSent);
+  const summary = summaryOf(ready, listed.length ? listed : ready.orders);
+  const needsAttention = !ready.frozen && (ATTENTION.includes(ready.status) || !!state.confirmError);
+  const checkAgain = (ready.status === 'noOrder' || ready.status === 'mismatch') && !ready.frozen;
+  const explanation = (
+    <div className="rr-orders-explain">
+      <h3 className="rr-orders-title">{title}</h3>
+      {text && <p className="rr-orders-text">{text}</p>}
+    </div>
+  );
 
-  return (
-    <div className={`rr-orders${warn ? ' rr-orders--warning' : ''}`} data-cy="order-status" data-status={ready.status}>
-      <div className="rr-orders-head">
-        <span className="rr-orders-live" role="status">
-          <span className={`rr-chip rr-chip--${ready.status}`}>{ready.frozen ? 'Signed with orders' : STATUS_LABELS[ready.status]}</span>
-          {text && <span className="rr-orders-text">{text}</span>}
-        </span>
-        {(ready.status === 'noOrder' || ready.status === 'mismatch') && !ready.frozen && (
-          <button type="button" className="rpt-outline-button" onClick={() => void orders.check()}>
-            Check again
-          </button>
-        )}
-        {isDismissible(ready) && (
-          <button
-            type="button"
-            className="rr-orders-dismiss"
-            aria-label="Hide the order status for this study"
-            title="Hide for this study"
-            onClick={() => orders.dismiss()}
-          >
-            ×
-          </button>
-        )}
-      </div>
+  const details = (
+    <div className={`rr-orders${warn ? ' rr-orders--warning' : ''}`} data-cy="order-details" data-status={ready.status}>
+      {!showList && (
+        <div className="rr-orders-head">
+          {explanation}
+          {checkAgain && (
+            <button type="button" className="rpt-outline-button" onClick={() => void orders.check()}>
+              Check again
+            </button>
+          )}
+        </div>
+      )}
 
-      {!showList && ready.orders.length > 0 && (
+      {!showList && listed.length > 0 && (
         <ul className="rr-orders-list">
-          {ready.orders
-            .filter(order => order.confirmed || ready.status !== 'matched' || allSent)
-            .map(order => {
-              const locked = lockedLabel(order);
-              return (
-                <li key={order.orderKey} className={lockedClass(locked) || undefined} data-locked={locked ?? undefined}>
-                  {orderLine(order)}
-                  {locked && ` (${locked})`}
-                </li>
-              );
-            })}
+          {listed.map(order => {
+            const locked = lockedLabel(order);
+            return (
+              <li key={order.orderKey} className={lockedClass(locked) || undefined} data-locked={locked ?? undefined}>
+                <OrderText order={order} locked={locked} />
+              </li>
+            );
+          })}
         </ul>
       )}
 
@@ -194,12 +230,22 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
           onSubmit={event => {
             event.preventDefault();
             if (canSubmit) {
-              void orders.confirm(ready.orders.filter(order => isAttachable(order) && checked.has(order.orderKey)).map(order => order.orderKey));
+              void confirm(ready.orders.filter(order => isAttachable(order) && checked.has(order.orderKey)).map(order => order.orderKey));
             }
           }}
         >
-          <fieldset disabled={state.confirming}>
-            <legend className="rr-orders-legend">Orders this report answers</legend>
+          <div className="rr-orders-head">
+            {explanation}
+            {checkAgain && (
+              <button type="button" className="rpt-outline-button" onClick={() => void orders.check()}>
+                Check again
+              </button>
+            )}
+            <button type="submit" className="rpt-outline-button" data-emphasis="true" disabled={!canSubmit}>
+              {state.confirming ? 'Saving…' : needsConfirm ? 'Confirm' : 'Update'}
+            </button>
+          </div>
+          <fieldset disabled={state.confirming} aria-label="Orders this report answers">
             {ready.orders.map(order => {
               // Result sent and Cancelled stay in the list, greyed out and never checked.
               const locked = lockedLabel(order);
@@ -219,21 +265,17 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
                       setChecked(next);
                     }}
                   />
-                  <span>{orderLine(order)}</span>
-                  {locked && <span className="rr-orders-locked"> {locked}</span>}
+                  <OrderText order={order} locked={locked} />
                 </label>
               );
             })}
           </fieldset>
           {checked.size === 0 && <p className="rr-orders-text">Choose at least one order.</p>}
-          <button type="submit" className="rpt-outline-button" disabled={!canSubmit}>
-            {state.confirming ? 'Saving…' : needsConfirm ? 'Confirm' : 'Update'}
-          </button>
         </form>
       )}
 
       {state.confirmError && (
-        <p className="rr-orders-text" role="alert">
+        <p className="rr-orders-text rr-orders-error" role="alert">
           {state.confirmError}
         </p>
       )}
@@ -244,5 +286,26 @@ export default function OrderStatusPanel({ orders, reportId }: { orders: OrderSt
         </p>
       )}
     </div>
+  );
+
+  return (
+    <PanelNotice
+      id="orders"
+      priority={needsAttention ? 'order' : 'info'}
+      tone={warn ? 'warning' : 'info'}
+      live="status"
+      dataCy="order-status"
+      dataStatus={ready.status}
+      title={title}
+      text={summary ? `· ${summary}` : undefined}
+      details={details}
+      detailsLabel={title}
+      detailsAction={needsAttention ? 'Review' : 'Details'}
+      open={open}
+      onOpenChange={setOpen}
+      onDismiss={isDismissible(ready) ? () => orders.dismiss() : undefined}
+      dismissLabel="Hide the order status for this study"
+      dismissTitle="Hide for this study"
+    />
   );
 }

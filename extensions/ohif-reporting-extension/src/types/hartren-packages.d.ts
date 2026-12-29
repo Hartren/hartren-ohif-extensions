@@ -3,6 +3,12 @@
 declare module '@hartren/reporting-ui' {
   import type * as React from 'react';
 
+  /** Extends the Assistant chat props declared by the Assistant extension. */
+  export interface AssistantChatProps {
+    /** Host content shown in place of the whole composer. The message history stays visible. */
+    readonly composerReplacement?: React.ReactNode;
+  }
+
   export interface FhircastStatusSession {
     readonly status: { readonly kind: string };
     subscribe(listener: (status: any) => void): () => void;
@@ -11,6 +17,17 @@ declare module '@hartren/reporting-ui' {
     dismissClosed(): void;
   }
   export function FhircastStatusBar(props: { session: FhircastStatusSession | null | undefined }): React.ReactElement | null;
+  export function barView(status: FhircastStatusSession['status']): {
+    readonly tone: 'info' | 'warning';
+    readonly text: React.ReactNode;
+    readonly action: { readonly label: string; readonly run: 'stop' | 'retry' | 'dismiss' } | null;
+  } | null;
+  export function useFhircast(session: FhircastStatusSession | null | undefined): {
+    readonly status: FhircastStatusSession['status'];
+    stop(): void;
+    retry(): void;
+    dismissClosed(): void;
+  };
 
   export const AUTO_CHECK_BEFORE_SIGN_KEY: string;
   export const REPORT_CHECK_HEADING: string;

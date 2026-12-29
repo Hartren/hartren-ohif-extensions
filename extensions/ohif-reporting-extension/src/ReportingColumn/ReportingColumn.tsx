@@ -1,9 +1,14 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { usePanelLayout } from './usePanelLayout';
+import { NoticeRow, PanelChromeProvider, PanelNotice, usePanelChromeHost } from '../reporting/ui/PanelNotices';
+import SplitButton from '../reporting/ui/SplitButton';
+import { SingleViewIcon, SplitViewIcon, TickIcon } from '../reporting/ui/panelIcons';
 import { signInPrompt, useViewerAuthStatus } from './viewerAuth';
 import TenantPicker from './TenantPicker';
 import { getPopupViewerAuth } from '../../../ohif-assistant-extension/src/utils/popupSignIn';
 import { popupSignInView, waitsForPopupSignIn } from './popupSignInView';
 import { useReportingState } from '../hooks/useReportingState';
+import { useNewReportGuard } from '../hooks/useNewReportGuard';
 import { ColumnResizeHandle, useDockedWidth } from './ColumnResizeHandle';
 import {
   confirmGenerate,
@@ -142,13 +147,18 @@ export const NEW_REPORT_UNSAVED_BODY =
 /** Shown when captured data is newer than the letter, until the next successful Generate. */
 export const PREVIEW_STALE_HINT = 'New dictation not yet in report. Press Generate.';
 
-/** A small, non-blocking hint next to Generate when the preview is out of date. */
-export function PreviewStaleHint({ show }: { show: boolean }) {
+const STALE_TIP = 'Captured data is newer than the report. Update report to refresh.';
+
+/** The short form shown on Generate/Update. */
+export const PREVIEW_STALE_SHORT = 'new dictation';
+
+/** A small, non-blocking hint next to Generate when the preview is out of date. `quiet` only announces it. */
+export function PreviewStaleHint({ show, quiet = false }: { show: boolean; quiet?: boolean }) {
   if (!show) {
     return null;
   }
   return (
-    <p className="rpt-stale-hint" role="status" data-cy="preview-stale-hint">
+    <p className={quiet ? 'rpt-sr-only' : 'rpt-stale-hint'} role="status" data-cy="preview-stale-hint">
       {PREVIEW_STALE_HINT}
     </p>
   );
@@ -185,16 +195,19 @@ export function GenerateButton({
   label,
   emphasis,
   warn,
+  stale = false,
   disabled,
   onClick,
 }: {
   label: string;
   emphasis: boolean;
   warn: boolean;
+  stale?: boolean;
   disabled: boolean;
   onClick: () => void;
 }) {
   const tipId = useId();
+  const tip = [stale ? PREVIEW_STALE_HINT : '', warn ? GENERATE_OVERWRITE_TIP : ''].filter(Boolean).join(' ');
   return (
     <span className="rpt-generate-wrap">
       <button
@@ -203,15 +216,18 @@ export function GenerateButton({
         data-emphasis={emphasis ? 'true' : undefined}
         onClick={onClick}
         disabled={disabled}
-        aria-describedby={warn ? tipId : undefined}
+        data-stale={stale ? 'true' : undefined}
+        aria-label={stale ? `${label} · ${PREVIEW_STALE_SHORT}` : undefined}
+        aria-describedby={tip ? tipId : undefined}
       >
         <SparkleIcon />
         <span>{label}</span>
+        {stale && <span className="rpt-generate-stale"><span className="rpt-generate-sep">· </span>{PREVIEW_STALE_SHORT}</span>}
         {warn && <WarnIcon />}
       </button>
-      {warn && (
+      {tip && (
         <span className="rpt-generate-tip" role="tooltip" id={tipId}>
-          {GENERATE_OVERWRITE_TIP}
+          {tip}
         </span>
       )}
     </span>
@@ -227,7 +243,8 @@ export function GenerateButton({
  * The header's save state. Saving… and Saved change with every pause in typing, so they are not
  * announced; a failure is, and so is the Saved that ends it.
  */
-export function SaveStatus({ state, onRetry }) {
+export function SaveStatus({ state, onRetry, detail = null, chip = false }: { state: any; onRetry: () => void; detail?: string | null; chip?: boolean }) {
+  const detailId = useId();
   const signed = isSigned(state);
   const failed = !signed && state.autosave === 'failed';
   const wasFailed = useRef(false);
@@ -235,7 +252,7 @@ export function SaveStatus({ state, onRetry }) {
   useEffect(() => {
     if (failed) {
       wasFailed.current = true;
-      setAnnouncement('The report could not be saved.');
+      setAnnouncement(detail ? `The report could not be saved. ${detail}` : 'The report could not be saved.');
     } else if (wasFailed.current && state.autosave === 'saved') {
       wasFailed.current = false;
       setAnnouncement('The report is saved.');
@@ -243,7 +260,7 @@ export function SaveStatus({ state, onRetry }) {
       wasFailed.current = false;
       setAnnouncement('');
     }
-  }, [failed, signed, state.autosave]);
+  }, [failed, signed, state.autosave, detail]);
 
   let shown = null;
   if (failed) {
@@ -253,7 +270,8 @@ export function SaveStatus({ state, onRetry }) {
         className="rpt-save-status"
         data-state="failed"
         onClick={onRetry}
-        title="The report could not be saved. Click to try again."
+        title={`${detail ?? 'The report could not be saved.'} Click to try again.`}
+        aria-describedby={detail ? detailId : undefined}
       >
         Not saved · Try again
       </button>
@@ -266,8 +284,14 @@ export function SaveStatus({ state, onRetry }) {
     );
   } else if (!signed && state.autosave === 'saved') {
     const at = formatLetterTime(state.letterUpdatedAt);
-    shown = (
-      <span className="rpt-save-status" data-state="saved" title={at ? `Saved ${at}` : undefined}>
+    const saved = at ? `Saved ${at}` : 'Saved';
+    shown = chip ? (
+      <span className="rpt-save-status" data-state="saved" data-chip="true" title={saved}>
+        <TickIcon size={12} />
+        <span className="rpt-sr-only">{saved}</span>
+      </span>
+    ) : (
+      <span className="rpt-save-status" data-state="saved" title={at ? saved : undefined}>
         Saved
       </span>
     );
@@ -275,6 +299,7 @@ export function SaveStatus({ state, onRetry }) {
   return (
     <>
       {shown}
+      {failed && detail && <span id={detailId} className="rpt-sr-only">{detail}</span>}
       <span className="rpt-sr-only" role="status" aria-live="polite" data-cy="save-announcement">
         {announcement}
       </span>
@@ -334,7 +359,13 @@ export default function ReportingColumn({ servicesManager }) {
 
   // One data service serves every session; the binding in reportingActions points it at the active one.
   const [sessionId, setSessionId] = useState<string | null>(() => ohifAssistantService.getSessionId());
-  const noticeBanner = resolveHartrenConfig().noticeBanner;
+  const config = resolveHartrenConfig();
+  const noticeBanner = config.noticeBanner;
+  const presentation = config.reporting.presentation;
+  const [dismissedBanner, setDismissedBanner] = useState<string | null>(null);
+  const [saveFailure, setSaveFailure] = useState<string | null>(null);
+  const panelLayout = usePanelLayout(columnRef, state.mode, presentation);
+  const chrome = usePanelChromeHost({ narrow: panelLayout.narrow, hidden: state.mode === 'rail', setSaveFailure });
   const resolveCurrentStudyUid = () =>
     reportingDataService.getStudyId?.() ?? getActiveStudyMetadata(servicesManager)?.studyInstanceUID;
 
@@ -476,18 +507,9 @@ export default function ReportingColumn({ servicesManager }) {
     writeSetting(AUTO_GENERATE_KEY, value);
     setAutoGenerateState(value);
   };
-  // Auto-generate sits on the Report preview heading line, so it takes no row of its own.
-  const autoGenerateOption = sessionReady ? (
-    <label className="rpt-auto-generate">
-      <input
-        type="checkbox"
-        data-testid="auto-generate"
-        checked={autoGenerate}
-        onChange={event => setAutoGenerate(event.target.checked)}
-      />
-      <span>{AUTO_GENERATE_LABEL}</span>
-    </label>
-  ) : null;
+  const autoGenerateOptions = sessionReady
+    ? [{ label: AUTO_GENERATE_LABEL, hint: 'after dictation', checked: autoGenerate, onChange: setAutoGenerate, testId: 'auto-generate' }]
+    : [];
   // "Do not show this again" on the hand-edit warning: unchecked by default, applied when Generate is confirmed.
   const dontShowAgainRef = useRef(false);
 
@@ -534,17 +556,10 @@ export default function ReportingColumn({ servicesManager }) {
   }, [dialog, reportingDataService]);
 
   // New report: asks first when this report has data (or changes that are not saved yet).
-  const [startingNew, setStartingNew] = useState(false);
-  const runNewReport = async () => {
-    setStartingNew(true);
-    try {
-      await startNewReport(servicesManager);
-    } finally {
-      setStartingNew(false);
-    }
-  };
+  const { starting: startingNew, isStarting, run: guardNewReport } = useNewReportGuard(servicesManager?.services?.ohifAssistantService);
+  const runNewReport = () => guardNewReport(() => startNewReport(servicesManager));
   const onNewReport = () => {
-    if (startingNew) {
+    if (isStarting()) {
       return;
     }
     if (openReportHasData(reportingDataService) || reportingDataService.hasUnsavedLetter?.()) {
@@ -632,18 +647,39 @@ export default function ReportingColumn({ servicesManager }) {
   const studyLine = reportingDataService.getStudyLine?.() ?? '';
   const statusLabel = STATUS_LABEL[state.status];
   const signedAt = signed ? formatLetterTime(state.letterUpdatedAt) : '';
+  const split = panelLayout.split;
+  const stale = !!state.isStale && !state.updating && !signed;
+  const emphasis = state.isStale || !state.hasRendered;
+  const signedFooter = signed && presentation.signedPresentation === 'compact';
+  const signedNote = `Signed${signedAt ? ` ${signedAt}` : ''} · read-only`;
+  const newReportDisabled = !sessionReady || startingNew || state.updating || state.saving;
+  const saveInChip = presentation.saveStatus === 'chip';
+  const saveFailed = !signed && state.autosave === 'failed';
+  const savedAt = !signed && state.autosave === 'saved' ? formatLetterTime(state.letterUpdatedAt) : '';
+  const statusChip = (
+    <span
+      className={`rpt-status rpt-status-${state.status}`}
+      title={signed && signedAt ? `Signed ${signedAt}` : saveInChip && state.autosave === 'saved' ? (savedAt ? `Saved ${savedAt}` : 'Saved') : undefined}
+    >
+      {signed ? <LockIcon /> : !saveInChip && <i className="rpt-status-dot" aria-hidden="true" />}
+      {statusLabel}
+    </span>
+  );
+  const style = {
+    ...presentation.theme,
+    ...(state.mode === 'docked' && docked.width != null ? { '--rpt-docked-width': docked.width + 'px' } : {}),
+  } as React.CSSProperties;
 
   return (
+    <PanelChromeProvider value={chrome.chrome}>
     <aside
       ref={columnRef}
       className="rpt-column"
       data-mode={state.mode}
+      data-layout={panelLayout.layout}
+      data-narrow={panelLayout.narrow ? 'true' : undefined}
       aria-label="Reporting"
-      style={
-        state.mode === 'docked' && docked.width != null
-          ? ({ '--rpt-docked-width': docked.width + 'px' } as React.CSSProperties)
-          : undefined
-      }
+      style={style}
     >
       {state.mode === 'docked' && (
         <ColumnResizeHandle
@@ -678,7 +714,7 @@ export default function ReportingColumn({ servicesManager }) {
           <header className="rpt-header">
             <div className="rpt-title">
               <span className="rpt-mark">
-                <ReportingMark size={28} />
+                <ReportingMark size={22} />
               </span>
               <div className="rpt-title-text">
                 {/* No template subtitle: the template is shown (and changed) in the dropdown below. */}
@@ -691,30 +727,45 @@ export default function ReportingColumn({ servicesManager }) {
               </div>
             </div>
             <div className="rpt-header-actions">
-              <SaveStatus state={state} onRetry={() => retrySave(servicesManager)} />
-              <span
-                className={`rpt-status rpt-status-${state.status}`}
-                title={signed && signedAt ? `Signed ${signedAt}` : undefined}
-              >
-                {signed ? <LockIcon /> : <i className="rpt-status-dot" aria-hidden="true" />}
-                {statusLabel}
+              <span className="rpt-header-slot" ref={chrome.refs.header} />
+              <span className="rpt-status-group" data-chip={saveInChip && !saveFailed ? 'true' : undefined} data-status={state.status}>
+                {statusChip}
+                <SaveStatus state={state} onRetry={() => retrySave(servicesManager)} detail={saveFailure} chip={saveInChip} />
               </span>
               {/* New report for this study: small, beside Expand, never in the way. */}
               <button
                 type="button"
                 className="rpt-icon-button rpt-new-report"
                 onClick={onNewReport}
-                disabled={!sessionReady || startingNew || state.updating || state.saving}
+                disabled={newReportDisabled}
                 aria-label="Start a new report for this study"
                 title="New report"
                 data-testid="rpt-new-report"
               >
                 <NewReportIcon />
               </button>
+              {isExpanded && presentation.showLayoutControls && panelLayout.canSplit && (
+                <div className="rpt-layout-switch" role="group" aria-label="Layout">
+                  {([['single', 'Single view', SingleViewIcon], ['split', 'Split view', SplitViewIcon]] as const).map(([value, label, Icon]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-label={label}
+                      title={label}
+                      aria-pressed={panelLayout.layout === value}
+                      onMouseDown={panelLayout.keepFocus}
+                      onClick={() => panelLayout.choose(value)}
+                    >
+                      <Icon />
+                    </button>
+                  ))}
+                </div>
+              )}
               {/* Expand ↔ Dock toggle */}
               <button
                 type="button"
                 className="rpt-icon-button rpt-toggle"
+                onMouseDown={panelLayout.keepFocus}
                 onClick={() => (isExpanded ? reportingStateService.dock() : reportingStateService.expand())}
                 aria-label={isExpanded ? 'Dock Reporting beside the image' : 'Expand Reporting to full width'}
                 title={isExpanded ? 'Dock beside the image' : 'Expand to full width'}
@@ -734,72 +785,74 @@ export default function ReportingColumn({ servicesManager }) {
             </div>
           </header>
 
-          {noticeBanner && (
-            <div className="rpt-notice-banner" role="note" data-testid="reporting-notice-banner">
-              {noticeBanner}
-            </div>
+          {noticeBanner && dismissedBanner !== noticeBanner && (
+            <PanelNotice
+              id="host-notice"
+              priority="info"
+              live="note"
+              testId="reporting-notice-banner"
+              detailsLabel="Notice"
+              text={noticeBanner}
+              onDismiss={() => setDismissedBanner(noticeBanner)}
+            />
           )}
 
-          {/* FHIRcast: which hub Reporting follows. Nothing while following is off. */}
+          {/* FHIRcast: one connection for the panel. Nothing while following is off. */}
           <FhircastStatus servicesManager={servicesManager} />
 
-          {/* The order card sits above Template, so it shows on both views. */}
+          {/* Order status in the shared notice row, on every view. */}
           {sessionId && <OrderStatusCard service={reportingDataService} />}
 
-          {/* The template is chosen here, above both views, before anything is generated. */}
-          {sessionId && (
-            <div className="rpt-template">
-              <TemplateDropdown
-                key={sessionId}
-                service={reportingDataService}
-                disabled={state.updating || signed}
-              />
-            </div>
-          )}
+          <NoticeRow />
 
-          {/* Expanded shows both views side by side (data left, report right), so the chips become column headings. */}
-          {isExpanded && (
-            <div className="rpt-split-heads">
-              <span className="rpt-split-head" aria-hidden="true">Report data</span>
-              <span className="rpt-split-head rpt-split-head--preview">
-                <span aria-hidden="true">
-                  {REPORT_PREVIEW_LABEL}
-                  {state.isStale && <span className="rpt-star">*</span>}
+          {/* Template, view tabs and review controls. Expanded puts them on one row. */}
+          <div className="rpt-controls" data-inline={isExpanded ? 'true' : undefined}>
+            {sessionId && (
+              <div className="rpt-template">
+                <TemplateDropdown
+                  key={sessionId}
+                  service={reportingDataService}
+                  disabled={state.updating || signed}
+                />
+              </div>
+            )}
+            <div className="rpt-view-row">
+              <div className="rpt-chips" role="tablist" aria-label="Report view" hidden={split}>
+                <div className="rpt-tab-track">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.view === 'data'}
+                    className={`rpt-chip${state.view === 'data' ? ' rpt-chip-active' : ''}`}
+                    disabled={!sessionReady}
+                    onClick={() => reportingStateService.setView('data')}
+                  >
+                    Report data
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.view === 'reporting'}
+                    className={`rpt-chip${state.view === 'reporting' ? ' rpt-chip-active' : ''}`}
+                    disabled={!sessionReady}
+                    onClick={() => reportingStateService.setView('reporting')}
+                  >
+                    {REPORT_PREVIEW_LABEL}
+                    {state.isStale && (
+                      <span className="rpt-star" title={STALE_TIP}>
+                        *
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+              {split && state.isStale && (
+                <span className="rpt-split-stale" title={STALE_TIP} data-testid="split-stale">
+                  {REPORT_PREVIEW_LABEL} out of date<span className="rpt-star" aria-hidden="true">*</span>
                 </span>
-                {autoGenerateOption}
-              </span>
+              )}
+              <div className="rpt-controls-slot" ref={chrome.refs.controls} />
             </div>
-          )}
-
-          <div className="rpt-chips" role="tablist" aria-label="Report view" hidden={isExpanded}>
-            <div className="rpt-tab-track">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={state.view === 'data'}
-                className={`rpt-chip${state.view === 'data' ? ' rpt-chip-active' : ''}`}
-                disabled={!sessionReady}
-                onClick={() => reportingStateService.setView('data')}
-              >
-                Report data
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={state.view === 'reporting'}
-                className={`rpt-chip${state.view === 'reporting' ? ' rpt-chip-active' : ''}`}
-                disabled={!sessionReady}
-                onClick={() => reportingStateService.setView('reporting')}
-              >
-                {REPORT_PREVIEW_LABEL}
-                {state.isStale && (
-                  <span className="rpt-star" title="Captured data is newer than the report. Update report to refresh.">
-                    *
-                  </span>
-                )}
-              </button>
-            </div>
-            {state.view === 'reporting' && autoGenerateOption}
           </div>
 
           <div
@@ -810,9 +863,8 @@ export default function ReportingColumn({ servicesManager }) {
             onKeyDownCapture={blockEnterWhileCreating(isCreating)}
           >
             {sessionId ? (
-              // Both views are always mounted; expanded CSS lays them out side by side, so the
-              // chip selection (state.view) is left alone and comes back when docked again.
-              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={isExpanded} currentImage={currentImage} detectedDicomSrs={detectedDicomSrs} candidateBridge={candidateBridge} />
+              // Both views are always mounted. In split view the pane last used becomes the current view.
+              <ReportContent key={sessionId} service={reportingDataService} view={state.view} expanded={split} onViewUsed={split ? view => { if (view !== stateRef.current.view) reportingStateService.setView(view); } : undefined} currentImage={currentImage} detectedDicomSrs={detectedDicomSrs} candidateBridge={candidateBridge} />
             ) : prompt ? (
               <div className="rpt-starting rpt-signin" role="status" aria-live="polite" data-cy="reporting-signin">
                 <span className="rpt-starting-mark rpt-signin-mark">
@@ -894,6 +946,7 @@ export default function ReportingColumn({ servicesManager }) {
                 <p className="rpt-starting-hint">The editor will appear here in a moment.</p>
               </div>
             )}
+            <div className="rpt-overlay-slot" ref={chrome.refs.overlay} />
             {(state.updating || state.saving || isBusy) && (
               <div className="rpt-working" role="status" aria-live="polite">
                 <i aria-hidden="true" />
@@ -902,15 +955,26 @@ export default function ReportingColumn({ servicesManager }) {
             )}
           </div>
 
-          <PreviewStaleHint show={state.isStale && !state.updating && !signed} />
-          <footer className="rpt-footer">
-            <GenerateButton
-              label={state.updating ? 'Generating…' : state.hasRendered ? 'Update' : 'Generate'}
-              emphasis={state.isStale || !state.hasRendered}
-              warn={generateWarn}
-              disabled={!sessionReady || !canGenerate(state)}
-              onClick={onGenerate}
-            />
+          <PreviewStaleHint show={stale} quiet={presentation.stalePreview === 'button'} />
+          <footer className="rpt-footer" data-signed={signedFooter ? 'true' : undefined}>
+            {signedFooter ? (
+              <span className="rpt-signed-note" role="status" data-testid="signed-footer" title={`${signedNote}. This report is final and cannot be changed.`}>
+                <LockIcon />
+                <span>{signedNote}</span>
+              </span>
+            ) : (
+              <SplitButton menuLabel={`${state.hasRendered ? 'Update' : 'Generate'} options`} options={autoGenerateOptions} side="above" emphasis={emphasis} className="rpt-generate-split">
+                <GenerateButton
+                  label={state.updating ? 'Generating…' : state.hasRendered ? 'Update' : 'Generate'}
+                  emphasis={emphasis}
+                  warn={generateWarn}
+                  stale={stale && presentation.stalePreview === 'button'}
+                  disabled={!sessionReady || !canGenerate(state)}
+                  onClick={onGenerate}
+                />
+              </SplitButton>
+            )}
+            {signedFooter && <span className="rpt-footer-gap" aria-hidden="true" />}
             <div className="rpt-export" ref={exportRef}>
               <button
                 type="button"
@@ -933,26 +997,41 @@ export default function ReportingColumn({ servicesManager }) {
                 />
               )}
             </div>
-            <span className="rpt-footer-gap" aria-hidden="true" />
-            <button
-              type="button"
-              className="rpt-outline-button rpt-prelim"
-              onClick={onPrelim}
-              disabled={!sessionReady || !canPrelim(state)}
-            >
-              Prelim
-            </button>
-            <button
-              type="button"
-              className="rpt-sign"
-              data-emphasis={signAllowed && canSign(state) ? 'true' : undefined}
-              onClick={onSign}
-              disabled={!sessionReady || !signAllowed}
-              aria-disabled={!sessionReady || !signAllowed || !canSign(state)}
-              title={signDisabledTitle ?? (signed && signedAt ? `Signed ${signedAt}` : undefined)}
-            >
-              {signed ? 'Signed' : 'Sign'}
-            </button>
+            {signedFooter ? (
+              <button
+                type="button"
+                className="rpt-outline-button rpt-signed-new"
+                data-emphasis="true"
+                onClick={onNewReport}
+                disabled={newReportDisabled}
+                title={config.labels.startNewReportLabel}
+              >
+                <span>{startingNew ? 'Starting…' : config.labels.startNewReportLabel}</span>
+              </button>
+            ) : (
+              <>
+                <span className="rpt-footer-gap" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="rpt-outline-button rpt-prelim"
+                  onClick={onPrelim}
+                  disabled={!sessionReady || !canPrelim(state)}
+                >
+                  Prelim
+                </button>
+                <button
+                  type="button"
+                  className="rpt-sign"
+                  data-emphasis={signAllowed && canSign(state) ? 'true' : undefined}
+                  onClick={onSign}
+                  disabled={!sessionReady || !signAllowed}
+                  aria-disabled={!sessionReady || !signAllowed || !canSign(state)}
+                  title={signDisabledTitle ?? (signed && signedAt ? `Signed ${signedAt}` : undefined)}
+                >
+                  {signed ? 'Signed' : 'Sign'}
+                </button>
+              </>
+            )}
           </footer>
 
           {dialog === 'generate' && (
@@ -1079,5 +1158,6 @@ export default function ReportingColumn({ servicesManager }) {
         </div>
       )}
     </aside>
+    </PanelChromeProvider>
   );
 }

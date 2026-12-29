@@ -97,6 +97,8 @@ declare module '@hartren/reporting-ui' {
     readonly onComposerKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
     readonly onComposerPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
     readonly onAudio?: (event: React.ChangeEvent<HTMLInputElement>) => void;
+    /** Host content shown in place of the whole composer. The message history stays visible. */
+    readonly composerReplacement?: React.ReactNode;
     readonly busy?: boolean;
     readonly logRef?: React.Ref<HTMLDivElement>;
     readonly inputRef?: React.Ref<HTMLTextAreaElement>;

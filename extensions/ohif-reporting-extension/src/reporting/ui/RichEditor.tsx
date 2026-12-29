@@ -21,9 +21,12 @@ import { ReportLockedError } from '../letter';
 import { CORNERS, CORNER_LABEL, Corner, cornerPositions, resizedWidth } from '../editor/imageResize';
 import { selectedKeyImage } from '../editor/keyImageBlock';
 import { CheckIcon, CopyIcon } from './menuIcons';
-import { REPORT_CHECK_HEADING, jumpToCheckSection } from '../reportCheck';
+import ReportCheckControls from './ReportCheckControls';
+import { useContextualToolbar } from './contextualToolbar';
 interface Props {
   service: ReportingDataService;
+  /** False while the preview is hidden behind another view or the panel is collapsed. */
+  active?: boolean;
 }
 
 const LETTER_EVENTS = [REPORTING_EVENTS.LETTER_CHANGED, REPORTING_EVENTS.REPORT_CHECK_CHANGED] as const;
@@ -209,7 +212,7 @@ export function imageActionError(file?: File | Blob | null, error?: unknown): st
   return 'The image could not be placed on the report.';
 }
 
-export default function RichEditor({ service }: Props) {
+export default function RichEditor({ service, active = true }: Props) {
   useServiceVersion(service, LETTER_EVENTS);
   const documentRef = useRef<HTMLDivElement>(null);
   // The toolbar is one row that scrolls sideways when the panel is too narrow for it; the wheel moves it.
@@ -625,8 +628,21 @@ export default function RichEditor({ service }: Props) {
   const reportCheckEnabled = cfg.enableReportCheck !== false;
   const aiHighlightEnabled = cfg.enableAiHighlight !== false;
   const [aiHighlightsVisible, setAiHighlightsVisible] = useState(aiHighlightEnabled);
-  const checkState = service.getReportCheckState?.() ?? { result: null, loading: false, dismissed: false, error: '' };
-  const autoCheckBeforeSign = service.isAutoCheckBeforeSign?.() ?? false;
+  const contextual = cfg.presentation.formattingToolbar === 'contextual';
+  const editorRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const floating = useContextualToolbar({
+    enabled: contextual && cfg.showFormattingToolbar && active && !off,
+    controller,
+    hostRef: editorRef,
+    barRef,
+  });
+  const pick = (command: FormatCommand, control: HTMLSelectElement | HTMLInputElement) => {
+    controller?.exec(command, control.value);
+    // A colour picker reports every move while it is open: leave it open until the user is done.
+    const picking = control instanceof HTMLInputElement;
+    floating.afterCommand(control, picking, picking);
+  };
 
   const copySection = async ({ name, label }: SectionCopyButton) => {
     setCopyError(null);
@@ -643,10 +659,21 @@ export default function RichEditor({ service }: Props) {
   };
 
   return (
-    <div className="rr-editor" data-locked={locked ? 'true' : undefined}>
+    <div className="rr-editor" ref={editorRef} data-locked={locked ? 'true' : undefined}>
       {/* Shown unless the host sets showFormattingToolbar: false. */}
-      {resolveHartrenConfig().reporting.showFormattingToolbar && (<>
-      <div className="rr-toolbar-row">
+      {cfg.showFormattingToolbar && (!contextual || floating.visible) && (
+      <div
+        className="rr-toolbar-row"
+        ref={barRef}
+        data-mode={contextual ? 'contextual' : 'pinned'}
+        data-side={floating.placement?.side}
+        style={contextual && floating.placement ? { top: floating.placement.top, left: floating.placement.left } : undefined}
+        onKeyDown={floating.onBarKeyDown}
+        onMouseDown={event => {
+          // A press on the toolbar's own surface keeps the caret in the field.
+          if (event.target === event.currentTarget || (event.target as HTMLElement).matches('.rr-toolbar, .rr-toolbar-group')) event.preventDefault();
+        }}
+      >
       <div className="rr-toolbar" role="toolbar" aria-label="Formatting" aria-controls="rr-document" ref={toolbarRef}>
         <div className="rr-toolbar-group">
           <select
@@ -655,7 +682,7 @@ export default function RichEditor({ service }: Props) {
             title="Font"
             disabled={off}
             value={format?.font ?? FONTS[0]}
-            onChange={event => controller?.exec('fontName', event.target.value)}
+            onChange={event => pick('fontName', event.currentTarget)}
           >
             {FONTS.map(font => (
               <option key={font} value={font}>
@@ -669,7 +696,7 @@ export default function RichEditor({ service }: Props) {
             title="Size"
             disabled={off}
             value={format?.size ?? '3'}
-            onChange={event => controller?.exec('fontSize', event.target.value)}
+            onChange={event => pick('fontSize', event.currentTarget)}
           >
             {SIZES.map(size => (
               <option key={size.value} value={size.value}>
@@ -697,7 +724,9 @@ export default function RichEditor({ service }: Props) {
                   disabled={disabled}
                   // keep the selection in the document when a button is pressed
                   onMouseDown={event => event.preventDefault()}
-                  onClick={() => {
+                  onClick={event => {
+                    const control = event.currentTarget;
+                    const fromKeyboard = document.activeElement === control;
                     if (spec.action === 'undo') {
                       controller?.undo();
                     } else if (spec.action === 'redo') {
@@ -705,6 +734,7 @@ export default function RichEditor({ service }: Props) {
                     } else if (spec.command) {
                       controller?.exec(spec.command);
                     }
+                    floating.afterCommand(control, fromKeyboard);
                   }}
                 >
                   {spec.icon}
@@ -722,94 +752,22 @@ export default function RichEditor({ service }: Props) {
               aria-label="Text colour"
               disabled={off}
               value={format?.color ?? '#1c2430'}
-              onChange={event => controller?.exec('foreColor', event.target.value)}
+              onChange={event => pick('foreColor', event.currentTarget)}
             />
           </label>
         </div>
       </div>
       </div>
-      </>)}
-      {(reportCheckEnabled || aiHighlightEnabled) && (
-        <div className="rr-review-bar" data-testid="rr-review-bar">
-          {reportCheckEnabled && (
-            <>
-              <button
-                type="button"
-                className="rr-review-btn"
-                data-testid="check-report-btn"
-                disabled={checkState.loading}
-                onClick={() => void service.checkReport?.({ background: false })}
-              >
-                {checkState.loading ? 'Checking…' : 'Check report'}
-              </button>
-              <label className="rr-autocheck-toggle">
-                <input
-                  type="checkbox"
-                  data-testid="auto-check-before-sign"
-                  checked={autoCheckBeforeSign}
-                  onChange={e => service.setAutoCheckBeforeSign?.(e.target.checked)}
-                />
-                <span>Auto-check before Sign</span>
-              </label>
-            </>
-          )}
-          {aiHighlightEnabled && (
-            <button
-              type="button"
-              className="rr-review-btn rr-review-btn--subtle"
-              data-testid="toggle-ai-highlights"
-              aria-pressed={aiHighlightsVisible}
-              onClick={() => setAiHighlightsVisible(v => !v)}
-            >
-              {aiHighlightsVisible ? 'Hide AI highlights' : 'Show AI highlights'}
-            </button>
-          )}
-        </div>
       )}
-      {reportCheckEnabled && checkState.error && (
-        <p className="rr-banner" role="alert" data-testid="report-check-error">
-          {checkState.error}
-        </p>
-      )}
-      {reportCheckEnabled && checkState.result && !checkState.dismissed && (
-        <div className="rr-check-panel" role="region" aria-label={REPORT_CHECK_HEADING} data-testid="report-check-panel">
-          <div className="rr-check-panel-head">
-            <strong>{REPORT_CHECK_HEADING}</strong>
-            <button
-              type="button"
-              className="rr-link"
-              aria-label="Dismiss report check"
-              onClick={() => service.dismissReportCheck?.()}
-            >
-              Dismiss
-            </button>
-          </div>
-          {checkState.result.items.length === 0 ? (
-            <p className="rr-check-empty">No possible issues flagged in the current draft.</p>
-          ) : (
-            <ul className="rr-check-list">
-              {checkState.result.items.map(item => (
-                <li key={item.id} className={`rr-check-item rr-check-item--${item.severity}`}>
-                  <div className="rr-check-item-main">
-                    <span className="rr-check-cat">{item.category}</span>
-                    <span>{item.summary}</span>
-                    {item.quote ? <em className="rr-check-quote">“{item.quote}”</em> : null}
-                  </div>
-                  {item.section ? (
-                    <button
-                      type="button"
-                      className="rr-link rr-check-jump"
-                      onClick={() => jumpToCheckSection(documentRef.current, item.section)}
-                    >
-                      {item.section}
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      <ReportCheckControls
+        service={service}
+        checkEnabled={reportCheckEnabled}
+        highlightEnabled={aiHighlightEnabled}
+        highlightsVisible={aiHighlightsVisible}
+        onToggleHighlights={() => setAiHighlightsVisible(v => !v)}
+        documentRef={documentRef}
+        visible={active}
+      />
       {imageError ? (
         <p className="rr-banner" role="alert" data-testid="letter-image-error">
           {imageError}
@@ -844,6 +802,8 @@ export default function RichEditor({ service }: Props) {
             }
           }}
           onDragStart={onDragStart}
+          onKeyDown={floating.onFieldKeyDown}
+          aria-keyshortcuts={floating.visible ? 'Alt+F10 Shift+Tab' : undefined}
         />
         {linkCard ? (
           <div

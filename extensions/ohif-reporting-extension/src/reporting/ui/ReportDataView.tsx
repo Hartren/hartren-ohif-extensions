@@ -1348,7 +1348,7 @@ function NavSkeleton() {
     <div className="rr-nav rr-nav--skeleton" aria-hidden="true">
       {SKELETON_CHIPS.map((chips, index) => (
         <React.Fragment key={index}>
-          <span className="rr-skel rr-skel--heading" />
+          {index > 0 && <span className="rr-nav-divider" />}
           {chips.map((width, chip) => (
             <span key={chip} className="rr-skel rr-skel--chip" style={{ width }} />
           ))}
@@ -1389,21 +1389,22 @@ function GroupsSkeleton() {
 
 // ---- the view -------------------------------------------------------------------------------
 
-/** The Report data view: what was captured (typed or dictated), the inputs to the draft, and the images. */
+const loadsIntoData = (entry: DetectedDicomSr) => entry.relation === 'current' && entry.template === 'TID1500';
+const ignoreError: OnError = () => undefined;
+
+/** Detected DICOM SRs, one line each. A failed load keeps its error beside the entry. */
 function DicomSrDetectedBanner({
   detected,
   locked,
   service,
-  onError,
 }: {
   detected: DetectedDicomSr[];
   locked: boolean;
   service: ReportingDataService;
-  onError: OnError;
 }) {
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const [loaded, setLoaded] = useState<Record<string, string>>({});
-  const [busy, write] = useWrite(onError);
+  const [busy, write] = useWrite(ignoreError);
   const existingItems = service.getItems();
 
   const isEntryAlreadyLoaded = (entry: DetectedDicomSr, isCurrent: boolean): boolean => {
@@ -1420,17 +1421,64 @@ function DicomSrDetectedBanner({
     );
   };
 
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const statusOf = (entry: DetectedDicomSr) => loaded[entry.id] ?? (isEntryAlreadyLoaded(entry, loadsIntoData(entry)) ? 'Already loaded' : null);
   const visible = detected.filter(entry => !dismissed[entry.id]);
+  const dismiss = (id: string) => setDismissed(prev => ({ ...prev, [id]: true }));
+
+  // Loaded entries leave on their own after a while. Each keeps its own timer.
+  const dismissAfter = resolveHartrenConfig().reporting.presentation.dicomSrLoadedDismissMs;
+  const timers = useRef(new Map<string, number>());
+  const loadedKey = JSON.stringify(visible.filter(entry => statusOf(entry)).map(entry => entry.id));
+  useEffect(() => {
+    if (!dismissAfter) return;
+    for (const id of JSON.parse(loadedKey) as string[]) {
+      if (!timers.current.has(id)) {
+        timers.current.set(id, window.setTimeout(() => setDismissed(prev => ({ ...prev, [id]: true })), dismissAfter));
+      }
+    }
+  }, [loadedKey, dismissAfter]);
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach(timer => window.clearTimeout(timer));
+      pending.clear();
+    };
+  }, []);
+
   if (visible.length === 0) {
     return null;
   }
 
+  const load = (entry: DetectedDicomSr, isCurrent: boolean) => {
+    const fallback = isCurrent ? 'Failed to load DICOM SR into Report data.' : 'Failed to load DICOM SR into Priors.';
+    setFailed(prev => ({ ...prev, [entry.id]: '' }));
+    write(fallback, async () => {
+      try {
+        if (isCurrent) {
+          const res = await service.importDicomSrToReportData(entry.parsed);
+          setLoaded(prev => ({
+            ...prev,
+            [entry.id]: res.added.length > 0
+              ? `Loaded ${res.added.length} ${res.added.length === 1 ? 'candidate' : 'candidates'}`
+              : 'Already loaded',
+          }));
+        } else {
+          const res = await service.importDicomSrToPriors(entry.parsed);
+          setLoaded(prev => ({ ...prev, [entry.id]: res.alreadyLoaded ? 'Already loaded' : 'Loaded into Priors' }));
+        }
+      } catch (error) {
+        setFailed(prev => ({ ...prev, [entry.id]: message(error, fallback) }));
+        throw error;
+      }
+    });
+  };
+
   return (
     <section className="rr-dicom-sr-banner" data-testid="dicom-sr-detected-banner" aria-label="Detected DICOM Structured Reports">
-      <div className="rr-dicom-sr-banner-title">DICOM SR detected</div>
       <ul className="rr-dicom-sr-list">
         {visible.map(entry => {
-          const isCurrent = entry.relation === 'current' && entry.template === 'TID1500';
+          const isCurrent = loadsIntoData(entry);
           const summaryParts: string[] = [
             entry.relation === 'prior' ? `Prior ${entry.template === 'TID1500' ? 'TID 1500' : 'TID 2000'}` : entry.template === 'TID1500' ? 'TID 1500' : 'TID 2000',
           ];
@@ -1447,53 +1495,33 @@ function DicomSrDetectedBanner({
           if (entry.studyDate) {
             summaryParts.push(entry.studyDate);
           }
-          const statusLabel = loaded[entry.id] ?? (isEntryAlreadyLoaded(entry, isCurrent) ? 'Already loaded' : null);
+          const summary = `DICOM SR · ${summaryParts.join(' · ')}`;
+          const statusLabel = statusOf(entry);
+          const loadLabel = isCurrent ? 'Load into Report Data' : 'Load into Priors';
           return (
             <li key={entry.id} className="rr-dicom-sr-offer">
-              <span className="rr-dicom-sr-summary">{summaryParts.join(' · ')}</span>
-              {statusLabel ? (
-                <span className="rr-dicom-sr-loaded" role="status">{statusLabel}</span>
-              ) : (
-                <span className="rr-dicom-sr-offer-actions">
+              <span className="rr-dicom-sr-summary" title={summary}>{summary}</span>
+              <span className="rr-dicom-sr-offer-actions">
+                {statusLabel ? (
+                  <span className="rr-dicom-sr-loaded" role="status">{statusLabel}</span>
+                ) : (
                   <button
                     type="button"
                     className="rr-dicom-sr-accept"
                     data-testid={isCurrent ? 'load-dicom-sr-current' : 'load-dicom-sr-prior'}
                     disabled={locked || busy}
-                    onClick={() => {
-                      if (isCurrent) {
-                        write('Failed to load DICOM SR into Report data.', async () => {
-                          const res = await service.importDicomSrToReportData(entry.parsed);
-                          setLoaded(prev => ({
-                            ...prev,
-                            [entry.id]: res.added.length > 0
-                              ? `Loaded ${res.added.length} ${res.added.length === 1 ? 'candidate' : 'candidates'}`
-                              : 'Already loaded',
-                          }));
-                        });
-                      } else {
-                        write('Failed to load DICOM SR into Priors.', async () => {
-                          const res = await service.importDicomSrToPriors(entry.parsed);
-                          setLoaded(prev => ({
-                            ...prev,
-                            [entry.id]: res.alreadyLoaded ? 'Already loaded' : 'Loaded into Priors',
-                          }));
-                        });
-                      }
-                    }}
+                    aria-label={loadLabel}
+                    title={loadLabel}
+                    onClick={() => load(entry, isCurrent)}
                   >
-                    {isCurrent ? 'Load into Report Data' : 'Load into Priors'}
+                    Load
                   </button>
-                  <button
-                    type="button"
-                    className="rpt-icon-button"
-                    aria-label="Dismiss detected DICOM SR"
-                    onClick={() => setDismissed(prev => ({ ...prev, [entry.id]: true }))}
-                  >
-                    ×
-                  </button>
-                </span>
-              )}
+                )}
+                <button type="button" className="rpt-icon-button" aria-label="Dismiss detected DICOM SR" title="Dismiss" onClick={() => dismiss(entry.id)}>
+                  ×
+                </button>
+              </span>
+              {failed[entry.id] && !statusLabel && <span className="rr-dicom-sr-error" role="alert">{failed[entry.id]}</span>}
             </li>
           );
         })}
@@ -1502,6 +1530,7 @@ function DicomSrDetectedBanner({
   );
 }
 
+/** The Report data view: what was captured (typed or dictated), the inputs to the draft, and the images. */
 export default function ReportDataView({
   service,
   currentImage,
@@ -1620,11 +1649,14 @@ export default function ReportDataView({
       )}
       {(resolveHartrenConfig().reporting.showJumpBar ?? SHOW_JUMP_BAR) && state === 'ready' && (
         <nav className="rr-nav" aria-label="Report sections" ref={navRef}>
-          <span className="rr-nav-heading">On the report</span>
-          {LETTER_GROUPS.map(navChip)}
-          <span className="rr-nav-heading">Draft inputs</span>
-          {DRAFT_GROUPS.map(navChip)}
-          {others.length > 0 && navChip(OTHER_GROUP)}
+          <div className="rr-nav-group" role="group" aria-label="On the report">
+            {LETTER_GROUPS.map(navChip)}
+          </div>
+          <span className="rr-nav-divider" aria-hidden="true" />
+          <div className="rr-nav-group" role="group" aria-label="Draft inputs">
+            {DRAFT_GROUPS.map(navChip)}
+            {others.length > 0 && navChip(OTHER_GROUP)}
+          </div>
         </nav>
       )}
       {(resolveHartrenConfig().reporting.showJumpBar ?? SHOW_JUMP_BAR) && loading && <NavSkeleton />}
@@ -1637,7 +1669,7 @@ export default function ReportDataView({
         )}
         {state === 'ready' && (
           <>
-            <DicomSrDetectedBanner detected={detectedDicomSrs} locked={locked} service={service} onError={setError} />
+            <DicomSrDetectedBanner detected={detectedDicomSrs} locked={locked} service={service} />
             {items.length === 0 && <p className="rr-empty">Nothing has been captured yet. Dictate to the assistant or add an item.</p>}
             {LETTER_GROUPS.map(group => (
               <ItemGroup key={group.type} group={group} items={groups[group.type] ?? []} {...groupProps} />

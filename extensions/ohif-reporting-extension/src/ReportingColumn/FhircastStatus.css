@@ -1,6 +1,14 @@
 /* The FHIRcast status bar from the Reporting UI package (the package's stylesheet is not loaded by the viewer). */
-.rr-fhircast { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--rr-info-bg, #eef4ff); color: var(--rr-info-ink, #1c2430); font-size: 13px; }
-.rr-fhircast--warning { background: var(--rr-warning-bg, #fff4e5); color: var(--rr-warning-ink, #4a2b00); }
-.rr-fhircast button { color: inherit; background: rgba(28, 36, 48, 0.08); border: 1px solid rgba(28, 36, 48, 0.28); border-radius: 4px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
-.rr-fhircast button:hover { background: rgba(28, 36, 48, 0.14); }
-.rr-fhircast-text { flex: 1; }
+.rr-fhircast { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--rpt-text, #f4efe6); font-size: 12px; line-height: 1.4; }
+.rr-fhircast-text { flex: 1; min-width: 0; }
+.rr-fhircast button { flex: none; color: var(--rpt-gold, #c4a574); background: transparent; border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2)); border-radius: var(--rpt-radius, 8px); padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.rr-fhircast button:hover { background: var(--rpt-accent-soft, rgba(196, 165, 116, 0.14)); }
+.rr-fhircast--warning { color: var(--rpt-text, #f4efe6); }
+.rr-fhircast--warning strong { color: var(--rpt-warning, #e5a84d); }
+
+.rpt-fhircast-indicator { position: relative; }
+.rpt-fhircast-indicator i { position: absolute; right: 4px; bottom: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--rpt-gold, #c4a574); box-shadow: 0 0 0 2px var(--rpt-header, #1c2430); }
+.rpt-fhircast-indicator[data-status='connecting'] i { background: var(--rpt-muted, #9aa3b0); }
+.rpt-popover-panel.rpt-fhircast-panel { width: 260px; padding: var(--rpt-gutter, 12px); }
+.rpt-fhircast-panel .rr-fhircast { flex-direction: column; align-items: flex-start; }
+

@@ -113,6 +113,10 @@ describe('OHIFAssistantService Playground & signed-report guards', () => {
 });
 
 describe('Assistant UI signed-report indicator & mic lock', () => {
+  // The earlier banner stays available through configuration.
+  beforeEach(() => {
+    (window as any).config = { ...(window as any).config, hartren: { reporting: { presentation: { signedPresentation: 'banner' } } } };
+  });
   function makeAssistantHarness(initialStatus: string, initialListening: boolean) {
     let status = initialStatus;
     const listeners = new Set<() => void>();

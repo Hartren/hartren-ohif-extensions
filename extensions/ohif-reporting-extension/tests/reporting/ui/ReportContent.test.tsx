@@ -80,8 +80,8 @@ const report = () => screen.getByRole('textbox', { name: 'Report' });
 
 beforeEach(() => {
   mockFeatures.SHOW_JUMP_BAR = true;
-  // The formatting toolbar is shown by default; set explicitly so these tests do not depend on the default.
-  (window as any).config = { ...((window as any).config ?? {}), hartren: { reporting: { showFormattingToolbar: true } } };
+  // These tests use the pinned toolbar and the native template select, which stay available through configuration.
+  (window as any).config = { ...((window as any).config ?? {}), hartren: { reporting: { showFormattingToolbar: true, presentation: { formattingToolbar: 'pinned', templatePicker: 'select' } } } };
 });
 afterEach(() => {
   delete (window as any).config?.hartren;
@@ -339,7 +339,7 @@ describe('Reporting view', () => {
     await act(async () => {
       await service.updateReport();
     });
-    expect(await screen.findByText(/the template has no Other field to hold them/)).toBeTruthy();
+    fireEvent.click(await screen.findByText(/the template has no Other field to hold them/));
     expect(screen.getByText(/Brain: Right frontal resection cavity\./)).toBeTruthy();
     expect(screen.getByText(/Sinuses: Mucosal thickening/)).toBeTruthy();
   });
@@ -988,8 +988,10 @@ describe('Report data view', () => {
       const chip = (label: string) => within(nav).getByRole('button', { name: new RegExp(`^${label}`) });
       expect(chip('Findings').textContent).toContain('2');
       expect(chip('Impression').textContent).toContain('1');
-      expect(within(nav).getByText('On the report')).toBeTruthy();
-      expect(within(nav).getByText('Draft inputs')).toBeTruthy();
+      expect(within(within(nav).getByRole('group', { name: 'On the report' })).getByRole('button', { name: /^Findings/ })).toBeTruthy();
+      expect(within(nav).getByRole('group', { name: 'Draft inputs' })).toBeTruthy();
+      expect(within(nav).queryByText('On the report')).toBeNull();
+      expect(nav.querySelector('.rr-nav-divider')).toBeTruthy();
       expect(chip('Findings').getAttribute('data-dirty')).toBeNull();
 
       await act(async () => {
@@ -2372,6 +2374,7 @@ describe('formatting toolbar visibility', () => {
   it('is shown when the host sets nothing', async () => {
     setToolbar(undefined);
     await mount();
+    fireEvent.click(report().querySelector('#brain') as HTMLElement);
     const toolbar = screen.getByRole('toolbar', { name: 'Formatting' });
     for (const name of ['Bold', 'Italic', 'Underline', 'Bulleted list', 'Numbered list', 'Outdent', 'Indent']) {
       expect((within(toolbar).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false);
@@ -2381,12 +2384,13 @@ describe('formatting toolbar visibility', () => {
   it('is hidden when the host sets showFormattingToolbar: false', async () => {
     setToolbar(false);
     await mount();
+    fireEvent.click(report().querySelector('#brain') as HTMLElement);
     expect(screen.queryByRole('toolbar', { name: 'Formatting' })).toBeNull();
     expect(report().getAttribute('contenteditable')).toBe('true');
   });
 
-  it('is shown but disabled on a signed report', async () => {
-    setToolbar(undefined);
+  it('pinned: is shown but disabled on a signed report', async () => {
+    (window as any).config = { hartren: { reporting: { presentation: { formattingToolbar: 'pinned' } } } };
     await mount(
       fakeApi({
         getReport: jest.fn(async () => ({

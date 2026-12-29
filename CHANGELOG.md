@@ -4,6 +4,33 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.7] - 2026-12-29
+
+Dev prerelease.
+
+### Added
+
+- Single view and Split view controls in the expanded Reporting header.
+- `reporting.presentation` options to choose the panel's presentation and override its shared styles. See the README.
+
+### Changed
+
+- The formatting toolbar appears beside the report field being edited instead of taking a row above the report. Alt+F10 or Shift+Tab moves into it and Escape dismisses it. It is not shown on read-only reports.
+- Expanding Reporting keeps the current view at full width. Split view shows Report data and Report preview side by side.
+- Orders, FHIRcast warnings, template suggestions, save conflicts and the host notice share one notice row, with further notices behind +N. Order details open in a popover, and normal FHIRcast status is an indicator in the header.
+- An ordinary autosave failure shows only in the header's Not saved control, which now carries the failure details.
+- The header, template picker, view row and footer are more compact. The save state sits in the status chip, the template picker is a popover with its filter inside, Check report and AI highlights sit beside the view tabs, and Auto-generate and Auto-check are in menus beside their buttons.
+- An out-of-date preview is shown on the Generate or Update button.
+- The optional Report data jump bar and the DICOM SR banner each take one line. Loaded DICOM SR entries leave the banner after a few seconds, and a failed load keeps its error beside the entry.
+- Report Check results open in a drawer over the report. Collapsing it leaves the number of results on Check report. A Check again action in the results header runs a new check, while the collapsed count reopens the existing results.
+- A save conflict stays in the notice row until it is resolved.
+- For a signed report, a lock replaces the microphone in the Assistant bar and opens the signed message with Start new report. The Assistant chat shows the same message in place of its input, and the Reporting footer shows the signed time, Download and Start new report.
+- Panel controls, notices, menus and form controls share one set of colors, sizes and spacing. Downloaded and printed reports are unchanged.
+- The @hartren/reporting dependency is 0.4.0-dev.1.
+- The @hartren/reporting-ui dependency is 0.5.0-dev.5, so the Assistant chat shows the signed message in place of its input.
+- Shift+Tab from the first control of the formatting toolbar moves to the control before the toolbar instead of alternating with the report field.
+- The template picker closes when it becomes disabled and stays closed when it is enabled again.
+
 ## [0.3.3-dev.6] - 2026-12-29
 
 Dev prerelease.

@@ -143,14 +143,13 @@ describe('the Reporting column wiring', () => {
   });
 
   it('has the Auto-generate option on the preview, and opens the warning for an Assistant turn', () => {
-    expect(column).toMatch(/data-testid="auto-generate"/);
+    expect(column).toMatch(/testId: 'auto-generate'/);
     expect(column).toMatch(/REPORTING_EVENTS\.GENERATE_CONFIRM_REQUESTED/);
   });
 
-  // Auto-generate on the Report preview heading line; the warning's choice only on its popup.
-  it('puts Auto-generate on the Report preview heading line (docked tab row and expanded heading), not a row of its own', () => {
-    expect(column).toMatch(/<span className="rpt-split-head rpt-split-head--preview">[\s\S]{0,200}\{autoGenerateOption\}/);
-    expect(column).toMatch(/<\/div>\s*\{state\.view === 'reporting' && autoGenerateOption\}\s*<\/div>/);
+  // Auto-generate in the menu beside Generate; the warning's choice only on its popup.
+  it('puts Auto-generate in the menu beside Generate, not a row of its own', () => {
+    expect(column).toMatch(/<SplitButton[^\n]*options=\{autoGenerateOptions\}[^\n]*>\s*<GenerateButton/);
     expect(column).not.toMatch(/rpt-generate-options/);
     // The expanded heading row is no longer hidden from screen readers as a whole: it holds a control.
     expect(column).not.toMatch(/className="rpt-split-heads" aria-hidden="true"/);
@@ -159,15 +158,15 @@ describe('the Reporting column wiring', () => {
   it('has no hand-edit warning checkbox outside the popup; the popup keeps its own', () => {
     expect(column).not.toMatch(/data-testid="warn-hand-edits"/);
     expect(column).not.toMatch(/Warn before overwriting hand edits/);
-    expect(column.match(/type="checkbox"/g)).toHaveLength(2); // Auto-generate and "Do not show this again"
+    expect(column.match(/type="checkbox"/g)).toHaveLength(1); // "Do not show this again"; Auto-generate is a split-button option
     expect(column).toMatch(/<label className="rpt-dont-show">[\s\S]{0,200}data-testid="dont-show-again"/);
   });
 
   it('keeps each checkbox next to its text on a phone (no stretched box, no spread-out label)', () => {
     const css = fs.readFileSync(path.join(__dirname, '../src/ReportingColumn/ReportingColumn.css'), 'utf8');
     const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
-    expect(rule('.rpt-auto-generate,\n.rpt-dont-show')).toMatch(/justify-content:\s*flex-start/);
-    expect(rule('.rpt-auto-generate input,\n.rpt-dont-show input')).toMatch(/flex:\s*0 0 auto;[\s\S]*width:\s*auto/);
+    expect(rule('.rpt-dont-show')).toMatch(/justify-content:\s*flex-start/);
+    expect(rule('.rpt-dont-show input')).toMatch(/flex:\s*0 0 auto;[\s\S]*width:\s*auto/);
   });
 
   it('tells the Assistant after each Generate and registers the Silent check', () => {
