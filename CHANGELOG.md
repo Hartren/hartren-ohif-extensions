@@ -4,6 +4,15 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.5] - 2026-12-29
+
+Dev prerelease.
+
+### Fixed
+
+- Exporting DICOM SR or signing a report no longer crashes the OHIF 3.14 viewer when the study browser opens or the series changes. The generated SR is no longer added to OHIF's display sets, where no viewport could show it. The DICOM SR download is unchanged, and `reportingDataService.exportDicomSr` still returns its `displaySet`.
+- Signing a report no longer generates a DICOM SR that nothing used. When STOW-RS write-back is configured, it still runs after Sign, and it no longer depends on a separate export succeeding first.
+
 ## [0.3.3-dev.4] - 2026-12-29
 
 Dev prerelease.

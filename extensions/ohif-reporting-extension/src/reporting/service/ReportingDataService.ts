@@ -3706,6 +3706,7 @@ export default class ReportingDataService extends PubSubService {
   /**
    * Generates a TID 1500 DICOM SR (.dcm) for the current report, builds an OHIF client-side
    * displaySet, and optionally downloads the .dcm file. Read-only; never signs the report.
+   * The returned displaySet is kept for existing callers and is not added to OHIF's displaySetService.
    */
   async exportDicomSr(options: {
     download?: boolean;

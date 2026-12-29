@@ -235,36 +235,6 @@ export function buildClientDicomSrDisplaySet(input: BuildClientDicomSrDisplaySet
 }
 
 /**
- * Mounts (or replaces) the client-side TID 1500 SR displaySet in OHIF's displaySetService.
- * Works in Playground, Sandbox, and read-only PACS without requiring STOW-RS write-back.
- */
-export function mountClientDicomSrDisplaySet(
-  services: {
-    displaySetService?: {
-      getActiveDisplaySets?: () => any[];
-      deleteDisplaySet?: (uid: string) => void;
-      addDisplaySets?: (sets: any[]) => void;
-    };
-  },
-  displaySet: ClientDicomSrDisplaySet
-): boolean {
-  const displaySetService = services?.displaySetService;
-  if (!displaySetService?.addDisplaySets) {
-    return false;
-  }
-
-  const existing = displaySetService.getActiveDisplaySets?.() ?? [];
-  for (const ds of existing) {
-    if (ds?.displaySetInstanceUID === displaySet.displaySetInstanceUID) {
-      displaySetService.deleteDisplaySet?.(ds.displaySetInstanceUID);
-    }
-  }
-
-  displaySetService.addDisplaySets([displaySet]);
-  return true;
-}
-
-/**
  * Navigates the active OHIF viewport to the slice referenced by a client-side SR measurement.
  */
 export function jumpToDicomSrMeasurement(
