@@ -16,6 +16,7 @@ import {
 import { captureMeasurementImage } from './assistant/captureMeasurementImage';
 import { UNKNOWN_STUDY_UID, isKnownStudy } from './knownStudy';
 import type { ReportItem } from './types';
+import { viewerFindingSiteCode } from './findingSiteCode';
 
 export { UNKNOWN_STUDY_UID, isKnownStudy } from './knownStudy';
 
@@ -196,6 +197,10 @@ export function toReportMeasurement(measurement: any, displaySetService: any): M
   const location = measurementLocationText(row);
   if (location) {
     row.location = location;
+  }
+  const findingSiteCode = viewerFindingSiteCode(measurement);
+  if (findingSiteCode) {
+    row.findingSiteCode = findingSiteCode;
   }
   for (const key of Object.keys(row) as (keyof Measurement)[]) {
     if (row[key] === undefined) {
@@ -563,8 +568,18 @@ export class MeasurementSync {
         if (!writeOk()) {
           return false;
         }
-        if (row.item.itemText !== text) {
-          await service.updateItem(idOf(row.item), { itemText: text });
+        // A viewer measurement without a coded site (for example after a reload) keeps the site already saved on the row.
+        const storedSite = parseMeasurement(row.item.itemText).findingSiteCode;
+        let next = text;
+        if (storedSite) {
+          const incoming = JSON.parse(text) as Measurement;
+          if (!incoming.findingSiteCode) {
+            incoming.findingSiteCode = storedSite;
+            next = JSON.stringify(incoming);
+          }
+        }
+        if (row.item.itemText !== next) {
+          await service.updateItem(idOf(row.item), { itemText: next });
         }
       }
       return writeOk();

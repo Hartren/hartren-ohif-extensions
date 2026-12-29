@@ -4,6 +4,13 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.4] - 2026-12-29
+
+Dev prerelease.
+
+### Fixed
+- Viewer measurement sync keeps a measurement's structured Finding Site code (scheme, code, meaning), so DICOM SR export can include it. Editing or resyncing a measurement without a new code keeps the code already saved.
+
 ## [0.3.3-dev.3] - 2026-12-29
 
 Dev prerelease.
