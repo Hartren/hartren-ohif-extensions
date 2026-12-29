@@ -44,17 +44,14 @@ declare module '@hartren/reporting-ui' {
     label: string;
     message: string;
   }
-  export interface UnreferencedMeasurementOptions {
-    requireSourceUid?: boolean;
-  }
   export function isReportCheckPayload(raw: unknown): boolean;
   export function isReportCheckResultCurrent(checkedFingerprint: string | null | undefined, currentFingerprint: string | null | undefined): boolean;
   export function normalizeReportCheckResult(raw: unknown): ReportCheckResult;
+  export function reportCheckItemsFingerprint(items: readonly object[] | null | undefined): string;
   export function findUnreferencedSyncedMeasurements(
     items: readonly Record<string, unknown>[] | null | undefined,
     root: ParentNode | null | undefined,
     reportStudyId?: string | null,
-    options?: UnreferencedMeasurementOptions,
   ): UnreferencedMeasurementsCheck;
   export function jumpToCheckSection(root: ParentNode | null | undefined, sectionName: string): boolean;
   export function formatCheckItemsForAssistant(result: ReportCheckResult): string;
@@ -94,7 +91,6 @@ declare module '@hartren/reporting-ui' {
   export function extractRecommendSignal(
     dicomMetadata: unknown,
     items: readonly Record<string, unknown>[] | null | undefined,
-    fallbackTechnique?: string | null,
   ): { studyContext?: TemplateRecommendStudyContext; technique?: string };
   export function hasRecommendSignal(signal: {
     studyContext?: TemplateRecommendStudyContext;
@@ -113,6 +109,11 @@ declare module '@hartren/reporting-ui' {
     templates: readonly T[],
     recommendations: readonly TemplateRecommendation[],
   ): GroupedPickerTemplates<T>;
+  export function templateRecommendationBanner<T extends { templateId?: string; owner?: string }>(
+    templates: readonly T[],
+    recommendations: readonly TemplateRecommendation[],
+    selected: T | null | undefined,
+  ): T[];
 
   export const AI_HIGHLIGHT_ATTR: string;
   export const AI_HIGHLIGHT_CLASS: string;

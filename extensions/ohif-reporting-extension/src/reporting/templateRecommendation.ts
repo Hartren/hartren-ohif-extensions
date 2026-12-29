@@ -4,6 +4,7 @@ export {
   shouldTriggerTemplateRecommendation,
   normalizeTemplateRecommendResponse,
   groupTemplatesForPicker,
+  templateRecommendationBanner,
 } from '@hartren/reporting-ui';
 
 export type {

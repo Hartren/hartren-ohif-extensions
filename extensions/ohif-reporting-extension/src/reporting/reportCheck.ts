@@ -11,6 +11,7 @@ export {
   isReportCheckPayload,
   isReportCheckResultCurrent,
   normalizeReportCheckResult,
+  reportCheckItemsFingerprint,
   jumpToCheckSection,
   formatCheckItemsForAssistant,
 } from '@hartren/reporting-ui';
@@ -46,7 +47,6 @@ export function findUnreferencedSyncedMeasurements(
     items as readonly Record<string, unknown>[] | null | undefined,
     letterRoot(letterHtml),
     currentStudyUid,
-    { requireSourceUid: true },
   );
   return result.items.map((item: SharedUnreferencedMeasurement) => ({
     itemId: item.measurementItemId,

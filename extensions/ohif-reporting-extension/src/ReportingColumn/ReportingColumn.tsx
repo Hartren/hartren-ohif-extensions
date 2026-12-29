@@ -374,6 +374,15 @@ export default function ReportingColumn({ servicesManager }) {
       for (const s of subs) s?.unsubscribe?.();
     };
   }, [servicesManager, sessionId]);
+  // A check may finish while the Sign dialog is already open.
+  const [, setReportCheckVersion] = useState(0);
+  useEffect(() => {
+    if (typeof reportingDataService?.subscribe !== 'function') return;
+    const subscription = reportingDataService.subscribe(REPORTING_EVENTS.REPORT_CHECK_CHANGED, () =>
+      setReportCheckVersion(value => value + 1)
+    );
+    return () => subscription.unsubscribe();
+  }, [reportingDataService]);
   const [sessionError, setSessionError] = useState<string | null>(() => ohifAssistantService.getSessionError?.() ?? null);
   // The column stays mounted when the active session (report or study) changes, so clear the previous
   // candidate overlay and slice label whenever the session changes, not only on unmount.

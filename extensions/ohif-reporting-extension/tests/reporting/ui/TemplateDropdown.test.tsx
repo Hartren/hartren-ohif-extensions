@@ -222,3 +222,40 @@ describe('TemplateDropdown warns before a switch that would clear the report', (
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('TemplateDropdown suggestion banner', () => {
+  it('hides the banner when the top suggestion is selected and keeps that suggestion in the dropdown', () => {
+    const service = fakeService([ORG, ORG2, MINE], 'org-1') as any;
+    service.getTemplateRecommendations = () => ({
+      dismissed: false,
+      recommendations: [
+        { templateId: 'org-1', name: 'CT Chest', confidence: 'high' },
+        { templateId: 'mine', name: 'Mine', confidence: 'medium' },
+      ],
+    });
+    const { rerender } = render(<TemplateDropdown service={service} />);
+    expect(screen.queryByTestId('template-suggestion-banner')).toBeNull();
+    const suggested = (screen.getByLabelText('Template:') as HTMLSelectElement).querySelector('optgroup[label="Suggested"]');
+    expect(Array.from(suggested?.querySelectorAll('option') ?? []).map(o => o.value)).toEqual(['org-1', 'mine']);
+    fireEvent.change(screen.getByLabelText('Show templates'), { target: { value: 'user' } });
+    expect(screen.queryByTestId('template-suggestion-banner')).toBeNull();
+
+    service.getTemplateRecommendations = () => ({
+      dismissed: false,
+      recommendations: [
+        { templateId: 'mine', name: 'Mine', confidence: 'high' },
+        { templateId: 'org-1', name: 'CT Chest', confidence: 'medium' },
+      ],
+    });
+    service.markManualTemplatePick = jest.fn(() => {
+      service.getTemplateRecommendations = () => ({ dismissed: true, recommendations: [] });
+    });
+    rerender(<TemplateDropdown service={service} disabled />);
+    rerender(<TemplateDropdown service={service} />);
+    expect(screen.getByTestId('template-suggestion-banner').textContent).toContain('Mine');
+    fireEvent.change(screen.getByLabelText('Template:'), { target: { value: 'mine' } });
+    rerender(<TemplateDropdown service={service} disabled />);
+    expect(service.markManualTemplatePick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('template-suggestion-banner')).toBeNull();
+  });
+});

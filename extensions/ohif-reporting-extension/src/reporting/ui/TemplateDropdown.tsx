@@ -9,7 +9,7 @@ import {
   TEMPLATE_SWITCH_WARNING,
 } from './labels';
 import { useServiceVersion } from './useServiceVersion';
-import { groupTemplatesForPicker } from '../templateRecommendation';
+import { groupTemplatesForPicker, templateRecommendationBanner } from '../templateRecommendation';
 import {
   effectiveDefaultTemplate,
   filterTemplatesByOwner,
@@ -94,8 +94,8 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
     () =>
       recState.dismissed
         ? []
-        : grouped.suggested.filter(t => t.templateId !== selected?.templateId).slice(0, 3),
-    [recState.dismissed, grouped.suggested, selected?.templateId],
+        : templateRecommendationBanner(templates, recState.recommendations, selected).slice(0, 3),
+    [recState.dismissed, templates, recState.recommendations, selected],
   );
 
   return (

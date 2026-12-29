@@ -47,6 +47,7 @@ import {
   isReportCheckPayload,
   isReportCheckResultCurrent,
   normalizeReportCheckResult,
+  reportCheckItemsFingerprint,
   type ReportCheckResult,
   type UnreferencedMeasurement,
 } from '../reportCheck';
@@ -3375,10 +3376,17 @@ export default class ReportingDataService extends PubSubService {
 
   /** Clears the displayed check result once the letter or report data differs from what was checked. */
   private dropStaleReportCheck(): void {
+    if (this.reportCheckShownFingerprint === null && this.reportCheckCache === null) {
+      return;
+    }
+    const current = this.computeCheckFingerprint();
+    if (this.reportCheckCache && !isReportCheckResultCurrent(this.reportCheckCache.key, current)) {
+      this.reportCheckCache = null;
+    }
     if (this.reportCheckShownFingerprint === null) {
       return;
     }
-    if (isReportCheckResultCurrent(this.reportCheckShownFingerprint, this.computeCheckFingerprint())) {
+    if (isReportCheckResultCurrent(this.reportCheckShownFingerprint, current)) {
       return;
     }
     this.reportCheckShownFingerprint = null;
@@ -3416,7 +3424,7 @@ export default class ReportingDataService extends PubSubService {
 
   private computeCheckFingerprint(): string {
     const html = this.editor ? this.editor.getHtml() : '';
-    const itemSig = this.items.map(it => `${it.itemID}:${it.itemType}:${it.itemText}`).join('|');
+    const itemSig = reportCheckItemsFingerprint(this.items);
     return `${this.session?.sessionId ?? ''}::${this.reportId ?? ''}::${html}::${itemSig}`;
   }
 
@@ -3755,6 +3763,13 @@ export default class ReportingDataService extends PubSubService {
     } catch (error) {
       // A failing subscriber must not break the service or the other subscribers' state.
       console.error(`[Reporting] A listener of ${event} failed:`, errorLabel(error));
+    }
+    if (event === ReportingDataService.EVENTS.ITEMS_CHANGED) {
+      const before = this.reportCheckShownFingerprint;
+      this.dropStaleReportCheck();
+      if (before !== this.reportCheckShownFingerprint) {
+        this.broadcast(ReportingDataService.EVENTS.REPORT_CHECK_CHANGED, {});
+      }
     }
   }
 }

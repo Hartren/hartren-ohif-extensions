@@ -198,3 +198,32 @@ describe('Failed report check responses', () => {
     expect(isReportCheckPayload(null)).toBe(false);
   });
 });
+
+describe('Viewer shared measurement and recommendation rules', () => {
+  it('excludes rejected reviews and unreviewed external candidates', () => {
+    const m = (id: string, extra: Record<string, unknown> = {}) => ({
+      itemID: id,
+      itemType: 'Measurement',
+      itemText: JSON.stringify({ name: id, value: '10', unit: 'mm', sourceUid: 'u-' + id }),
+      ...extra,
+    });
+    const items: any[] = [
+      m('synced'),
+      m('rejected', { review: { state: 'rejected' } }),
+      m('pending', { source: 'ExternalAi', review: { state: 'pending' } }),
+      m('unreviewed', { source: 'DicomSr' }),
+      m('accepted', { source: 'ExternalAi', review: { state: 'accepted' } }),
+    ];
+    expect(findUnreferencedSyncedMeasurements(items, '').map(u => u.itemId)).toEqual(['synced', 'accepted']);
+  });
+
+  it('sends only entered or dictated technique', () => {
+    const signal = extractRecommendSignal({ modality: 'CT' }, [
+      { itemType: 'Technique', itemText: 'Automatic technique', source: 'Dicom' },
+      { itemType: 'Technique', itemText: 'Entered technique', source: 'User' },
+      { itemType: 'Technique', itemText: 'Dictated technique', source: 'Dictation' },
+    ] as any);
+    expect(signal.technique).toBe('Entered technique Dictated technique');
+    expect(signal).toEqual({ studyContext: expect.any(Object), technique: 'Entered technique Dictated technique' });
+  });
+});

@@ -4,6 +4,21 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.2] - 2026-12-28
+
+Dev prerelease.
+
+### Changed
+- Both extension packages pin `@hartren/reporting-ui` to exactly `0.5.0-dev.2`.
+
+### Fixed
+- Report Check results, shown and cached, are cleared when a measurement review, a finding link, or other report data used by the check changes.
+- Sign warns about unreferenced measurements only when they were synced, and leaves out rejected measurements and external candidates that have not been accepted. Both reporting interfaces use the same rule.
+- Template recommendations send only user-entered or dictated Technique items, leaving out auto-created study context by its source.
+- The suggestion banner is not shown when the top-ranked suggestion is already the selected template; that template remains under **Suggested**.
+- A check result that finishes while the Sign dialog is open now appears in that dialog.
+- The suggestion banner uses the full template list, so filtering the template dropdown by owner does not change which suggestion ranks first.
+
 ## [0.3.3-dev.1] - 2026-12-28
 
 Dev prerelease.
