@@ -49,7 +49,7 @@ describe('report preview formatting toolbar', () => {
   const source = fs.readFileSync(path.join(__dirname, '../../src/reporting/ui/RichEditor.tsx'), 'utf8');
 
   it('is rendered unless the host sets showFormattingToolbar to false', () => {
-    expect(source).toMatch(/resolveHartrenConfig\(\)\.reporting\.showFormattingToolbar && \(/);
+    expect(source).toMatch(/cfg\.showFormattingToolbar && \(/);
     expect(source.indexOf('showFormattingToolbar && (')).toBeLessThan(source.indexOf('role="toolbar"'));
   });
 });

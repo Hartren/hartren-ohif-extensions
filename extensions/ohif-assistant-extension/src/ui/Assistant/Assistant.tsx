@@ -1,4 +1,6 @@
-import { resolveSignedBannerText, resolveStartNewReportLabel } from '../../../../ohif-reporting-extension/src/sdk/hartrenConfig';
+import { resolvePresentation, resolveSignedBannerText, resolveStartNewReportLabel } from '../../../../ohif-reporting-extension/src/sdk/hartrenConfig';
+import { useNewReportGuard } from '../../../../ohif-reporting-extension/src/hooks/useNewReportGuard';
+import { readReportLocked, signedMicReplacement, useReportLocked } from './SignedReport';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { DefaultSettings } from "../../utils/constants";
 import HartrenMark from './HartrenMark';
@@ -78,12 +80,6 @@ function isCompactScreen() {
 
 const VIEWER_HIDDEN_MESSAGE = 'hartren:viewer-hidden';
 
-
-/** The report cannot change any more: it is signed. */
-function readReportLocked(reportingStateService) {
-    const state = reportingStateService?.getState?.();
-    return state?.status === 'signed';
-}
 
 function Assistant({ servicesManager, commandsManager, srReport = false }) {
     const { assistantStateService, ohifAssistantService } = servicesManager.services;
@@ -461,37 +457,23 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
 
     // Whether the open report can still change (a signed report turns the mic off).
     const { reportingStateService, reportingDataService } = servicesManager.services;
-    const [reportLocked, setReportLocked] = useState(() => readReportLocked(reportingStateService));
-    const [startingNewReport, setStartingNewReport] = useState(false);
-    useEffect(() => {
-        const sync = () => {
-            const locked = readReportLocked(reportingStateService);
-            setReportLocked(locked);
-            if (locked) {
-                stopMicIfListening();
-            }
-        };
-        const subs = [];
-        const stateEvent = reportingStateService?.EVENTS?.STATE_CHANGED ?? reportingStateService?.constructor?.EVENTS?.STATE_CHANGED;
-        if (stateEvent && typeof reportingStateService?.subscribe === 'function') {
-            subs.push(reportingStateService.subscribe(stateEvent, sync));
+    const reportLocked = useReportLocked(reportingStateService, (locked) => {
+        if (locked) {
+            stopMicIfListening();
         }
-        sync();
-        return () => subs.forEach((sub) => (typeof sub === 'function' ? sub() : sub?.unsubscribe?.()));
-    }, [reportingStateService, stopMicIfListening]);
+    });
+    const { starting: startingNewReport, run: runNewReport } = useNewReportGuard(ohifAssistantService);
+    const compactSigned = resolvePresentation().signedPresentation === 'compact';
 
     const handleStartNewReport = useCallback(async () => {
-        if (startingNewReport || typeof ohifAssistantService.createAndStartNewSession !== 'function') {
+        if (typeof ohifAssistantService.createAndStartNewSession !== 'function') {
             return;
         }
-        setStartingNewReport(true);
-        try {
+        await runNewReport(async () => {
             await reportingDataService?.flushAutosave?.();
             await ohifAssistantService.createAndStartNewSession();
-        } finally {
-            setStartingNewReport(false);
-        }
-    }, [ohifAssistantService, reportingDataService, startingNewReport]);
+        });
+    }, [ohifAssistantService, reportingDataService, runNewReport]);
     if (!widgetVisible) {
         return null;
     }
@@ -513,7 +495,7 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
                 </div>
             }
 
-            {reportLocked && (
+            {reportLocked && !compactSigned && (
                 <div
                     className="htrn-signed-banner"
                     role="status"
@@ -559,6 +541,9 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
                     isListening={assistantState.isListening}
                     micDisabled={reportLocked}
                     micTitle={reportLocked ? resolveSignedBannerText() : MIC_TOOLTIP}
+                    micReplacement={reportLocked && compactSigned
+                        ? signedMicReplacement({ starting: startingNewReport, onStartNew: handleStartNewReport })
+                        : undefined}
                     onToggleMic={toggleMic}
                     onToggleSpeaker={toggleSpeaker}
                 />

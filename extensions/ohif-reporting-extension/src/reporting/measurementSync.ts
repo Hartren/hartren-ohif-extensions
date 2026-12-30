@@ -16,6 +16,8 @@ import {
 import { captureMeasurementImage } from './assistant/captureMeasurementImage';
 import { UNKNOWN_STUDY_UID, isKnownStudy } from './knownStudy';
 import type { ReportItem } from './types';
+import { viewerFindingSiteCode } from './findingSiteCode';
+import { frameOf, viewerSrGeometry } from './viewerSrGeometry';
 
 export { UNKNOWN_STUDY_UID, isKnownStudy } from './knownStudy';
 
@@ -128,11 +130,6 @@ const str = (value: unknown): string | undefined => {
  */
 const COORDINATE_POINTS_MAX = 8;
 
-function frameOf(measurement: any): number | null {
-  const n = Number(measurement?.frameNumber ?? measurement?.metadata?.frameNumber);
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-
 /** Up to eight patient-space points, rounded to 0.01 mm; `null` when the tool has none. */
 function coordinatesOf(measurement: any): number[][] | null {
   const points = measurement?.points;
@@ -161,8 +158,9 @@ export function toReportMeasurement(measurement: any, displaySetService: any): M
 
   const displaySet = displaySetService?.getDisplaySetsForSeries?.(measurement.referenceSeriesUID)?.[0];
   const instances: any[] = Array.isArray(displaySet?.instances) ? displaySet.instances : [];
+  const ownInstance = instances.find(candidate => candidate?.SOPInstanceUID && candidate.SOPInstanceUID === measurement.SOPInstanceUID);
   const instance =
-    instances.find(candidate => candidate?.SOPInstanceUID && candidate.SOPInstanceUID === measurement.SOPInstanceUID) ??
+    ownInstance ??
     displaySet?.instance ??
     instances[0] ??
     {};
@@ -197,6 +195,18 @@ export function toReportMeasurement(measurement: any, displaySetService: any): M
   if (location) {
     row.location = location;
   }
+  const findingSiteCode = viewerFindingSiteCode(measurement);
+  if (findingSiteCode) {
+    row.findingSiteCode = findingSiteCode;
+  }
+  // A series split over several display sets: look in the one the measurement was drawn on.
+  const ownSet = ownInstance ? undefined : displaySetService?.getDisplaySetByUID?.(measurement.displaySetInstanceUID);
+  const image =
+    ownInstance ??
+    (Array.isArray(ownSet?.instances)
+      ? ownSet.instances.find((c: any) => c?.SOPInstanceUID && c.SOPInstanceUID === measurement.SOPInstanceUID)
+      : undefined);
+  row.srGeometry = viewerSrGeometry(measurement, image, instance);
   for (const key of Object.keys(row) as (keyof Measurement)[]) {
     if (row[key] === undefined) {
       delete row[key];
@@ -563,8 +573,33 @@ export class MeasurementSync {
         if (!writeOk()) {
           return false;
         }
-        if (row.item.itemText !== text) {
-          await service.updateItem(idOf(row.item), { itemText: text });
+        // A viewer measurement without a coded site (for example after a reload) keeps the site already saved on the row.
+        const stored = parseMeasurement(row.item.itemText);
+        const storedSite = stored.findingSiteCode;
+        let next = text;
+        if (storedSite || stored.srGeometry) {
+          const incoming = JSON.parse(text) as Measurement;
+          let changed = false;
+          if (storedSite && !incoming.findingSiteCode) {
+            incoming.findingSiteCode = storedSite;
+            changed = true;
+          }
+          // Geometry that cannot be recomputed on this pass is kept while the measurement has not moved.
+          if (
+            stored.srGeometry &&
+            (!incoming.srGeometry || (incoming.srGeometry.kind === 'reference' && stored.srGeometry.kind !== 'reference')) &&
+            incoming.sopUid === stored.sopUid &&
+            JSON.stringify(incoming.coordinates ?? null) === JSON.stringify(stored.coordinates ?? null)
+          ) {
+            incoming.srGeometry = stored.srGeometry;
+            changed = true;
+          }
+          if (changed) {
+            next = formatMeasurement(incoming) ?? text;
+          }
+        }
+        if (row.item.itemText !== next) {
+          await service.updateItem(idOf(row.item), { itemText: next });
         }
       }
       return writeOk();

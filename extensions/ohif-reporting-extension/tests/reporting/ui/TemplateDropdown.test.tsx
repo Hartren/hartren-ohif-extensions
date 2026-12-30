@@ -11,6 +11,14 @@ import {
 import type { ReportTemplate } from '../../../src/reporting/types';
 import TemplateDropdown from '../../../src/reporting/ui/TemplateDropdown';
 
+// These tests cover the earlier presentation, which stays available through configuration.
+beforeEach(() => {
+  (window as any).config = { ...((window as any).config ?? {}), hartren: { reporting: { presentation: { templatePicker: 'select' } } } };
+});
+afterEach(() => {
+  delete (window as any).config?.hartren;
+});
+
 const tpl = (templateId: string, name: string, owner?: string): ReportTemplate => ({
   templateId,
   name,
@@ -220,5 +228,160 @@ describe('TemplateDropdown warns before a switch that would clear the report', (
     fireEvent.click(screen.getByRole('button', { name: 'Switch and clear' }));
     expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('TemplateDropdown suggestion banner', () => {
+  it.each([
+    [true, /report data will be kept, and the report will be generated again/, 'Switch and regenerate'],
+    [false, /report data will be kept\. Text entered directly in the report will be cleared/, 'Switch template'],
+  ])('confirms a suggested switch with its own wording (generated: %s)', (rendered, body, label) => {
+    const service = Object.assign(fakeService([ORG, ORG2, MINE], 'org-1'), {
+      getTemplateRecommendations: () => ({
+        dismissed: false,
+        recommendations: [{ templateId: 'mine', name: 'Mine', confidence: 'high' as const }],
+      }),
+      shouldWarnBeforeTemplateSwitch: jest.fn(() => true),
+      hasRendered: () => rendered,
+      switchToRecommendedTemplate: jest.fn(async () => true),
+    });
+    render(<TemplateDropdown service={service} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    const dialog = screen.getByRole('dialog', { name: 'Switch template?' });
+    expect(dialog.textContent).toMatch(body);
+    expect(screen.queryByRole('button', { name: 'Switch and clear' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my report' }));
+    expect(service.switchToRecommendedTemplate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(service.switchToRecommendedTemplate).toHaveBeenCalledWith('mine', { confirmed: true });
+  });
+
+  it('hides the banner when the top suggestion is selected and keeps that suggestion in the dropdown', () => {
+    const service = fakeService([ORG, ORG2, MINE], 'org-1') as any;
+    service.getTemplateRecommendations = () => ({
+      dismissed: false,
+      recommendations: [
+        { templateId: 'org-1', name: 'CT Chest', confidence: 'high' },
+        { templateId: 'mine', name: 'Mine', confidence: 'medium' },
+      ],
+    });
+    const { rerender } = render(<TemplateDropdown service={service} />);
+    expect(screen.queryByTestId('template-suggestion-banner')).toBeNull();
+    const suggested = (screen.getByLabelText('Template:') as HTMLSelectElement).querySelector('optgroup[label="Suggested"]');
+    expect(Array.from(suggested?.querySelectorAll('option') ?? []).map(o => o.value)).toEqual(['org-1', 'mine']);
+    fireEvent.change(screen.getByLabelText('Show templates'), { target: { value: 'user' } });
+    expect(screen.queryByTestId('template-suggestion-banner')).toBeNull();
+
+    service.getTemplateRecommendations = () => ({
+      dismissed: false,
+      recommendations: [
+        { templateId: 'mine', name: 'Mine', confidence: 'high' },
+        { templateId: 'org-1', name: 'CT Chest', confidence: 'medium' },
+      ],
+    });
+    service.markManualTemplatePick = jest.fn(() => {
+      service.getTemplateRecommendations = () => ({ dismissed: true, recommendations: [] });
+    });
+    rerender(<TemplateDropdown service={service} disabled />);
+    rerender(<TemplateDropdown service={service} />);
+    expect(screen.getByTestId('template-suggestion-banner').textContent).toContain('Mine');
+    fireEvent.change(screen.getByLabelText('Template:'), { target: { value: 'mine' } });
+    rerender(<TemplateDropdown service={service} disabled />);
+    expect(service.markManualTemplatePick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('template-suggestion-banner')).toBeNull();
+  });
+});
+
+describe('TemplateDropdown popover picker', () => {
+  beforeEach(() => {
+    (window as any).config = {};
+  });
+  const button = () => screen.getByTestId('template-picker') as HTMLButtonElement;
+  const options = () => screen.getAllByRole('option').map(o => o.textContent);
+
+  it('names the picker Template without a visible label, and offers no filter without org templates', () => {
+    render(<TemplateDropdown service={fakeService([MINE], 'mine')} />);
+    expect(screen.queryByText('Template:')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Template: Mine' })).toBe(button());
+    fireEvent.click(button());
+    expect(screen.queryByRole('group', { name: 'Show templates' })).toBeNull();
+    expect(options()).toEqual(['Mine']);
+  });
+
+  it('filters inside the popover and keeps owner marks', () => {
+    const service = fakeService([ORG, COPY, ORG2, MINE], 'mine');
+    render(<TemplateDropdown service={service} />);
+    fireEvent.click(button());
+    expect(options()).toEqual(['★ CT Chest (org version)', 'CT Chest (your copy)', '★ MR Brain', 'Mine']);
+    fireEvent.click(screen.getByRole('button', { name: '★ Org' }));
+    expect(options()).toEqual(['Mine', '★ CT Chest (org version)', '★ MR Brain']);
+    fireEvent.click(screen.getByRole('option', { name: '★ MR Brain' }));
+    expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(button());
+  });
+
+  it('works from the keyboard and returns focus on Escape', () => {
+    render(<TemplateDropdown service={fakeService([ORG2, MINE], 'org-2')} />);
+    fireEvent.keyDown(button(), { key: 'ArrowDown' });
+    const [first, second] = screen.getAllByRole('option');
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: 'Home' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(button());
+  });
+
+  it('still confirms a switch that clears the report, and can be disabled', () => {
+    const service = fakeService([ORG2, MINE], 'mine');
+    (service.shouldWarnBeforeTemplateSwitch as jest.Mock).mockReturnValue(true);
+    const { rerender } = render(<TemplateDropdown service={service} />);
+    fireEvent.click(button());
+    fireEvent.click(screen.getByRole('option', { name: '★ MR Brain' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch and clear' }));
+    expect(service.selectTemplate).toHaveBeenCalledWith('org-2');
+    rerender(<TemplateDropdown service={service} disabled />);
+    expect(button().disabled).toBe(true);
+  });
+
+  it('closes when it becomes disabled and stays closed when enabled again', () => {
+    const service = fakeService([ORG2, MINE], 'mine');
+    const { rerender } = render(<TemplateDropdown service={service} />);
+    fireEvent.click(button());
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    rerender(<TemplateDropdown service={service} disabled />);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(button().disabled).toBe(true);
+    rerender(<TemplateDropdown service={service} />);
+    expect(button().disabled).toBe(false);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.click(button());
+    expect(screen.getByRole('listbox')).toBeTruthy();
+  });
+
+  it('shows one suggestion line and lists every suggestion first in the picker', () => {
+    const service = Object.assign(fakeService([ORG, ORG2, MINE], 'org-1'), {
+      getTemplateRecommendations: () => ({
+        dismissed: false,
+        recommendations: [
+          { templateId: 'mine', name: 'Mine', confidence: 'high' as const },
+          { templateId: 'org-2', name: 'MR Brain', confidence: 'medium' as const },
+        ],
+      }),
+      dismissTemplateRecommendations: jest.fn(),
+    });
+    render(<TemplateDropdown service={service} />);
+    expect(screen.getByTestId('template-suggestion-banner').textContent).toBe('Suggested: MineSwitch');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss template suggestion' }));
+    expect(service.dismissTemplateRecommendations).toHaveBeenCalledTimes(1);
+    fireEvent.click(button());
+    const first = screen.getByRole('listbox').querySelector('[role="group"]')!;
+    expect(first.getAttribute('aria-label')).toBe('Suggested');
+    expect(first.querySelectorAll('[role="option"]')).toHaveLength(2);
   });
 });

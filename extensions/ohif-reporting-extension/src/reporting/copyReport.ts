@@ -1,3 +1,4 @@
+import { stripAiHighlightSpans } from './aiHighlight';
 /**
  * Copy report: the report, or one section of it, on the clipboard as both rich text
  * (text/html, so a word processor keeps headings and bold) and plain text (text/plain, for an
@@ -148,6 +149,7 @@ export function reportClipboardHtml(root: Element | null | undefined): string {
   const texts: Node[] = [];
   while (walker.nextNode()) texts.push(walker.currentNode);
   texts.forEach((node) => { node.nodeValue = stripInlineMarkdown(cleanCopyText(node.nodeValue).replace(/\n/g, " ")); });
+  stripAiHighlightSpans(clone);
   const html = clone.tagName.toUpperCase() === "BODY" ? clone.innerHTML : clone.outerHTML;
   return `<meta charset="utf-8"><div>${html.trim()}</div>`;
 }

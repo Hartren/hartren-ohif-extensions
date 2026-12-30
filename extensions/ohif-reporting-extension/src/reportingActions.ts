@@ -1,4 +1,4 @@
-import { mountClientDicomSrDisplaySet, readStowRsConfig, readUserDelegatedAuthorizationHeader } from './reporting/dicomSrDisplaySet';
+import { readStowRsConfig, readUserDelegatedAuthorizationHeader } from './reporting/dicomSrDisplaySet';
 /**
  * Actions shared by the Reporting panel buttons and the commands, so a click and a voice command
  * take exactly the same path.
@@ -17,6 +17,12 @@ import {
   type TurnResult,
 } from './reporting/assistantEdits';
 import { errorLabel } from './utils/errorLabel';
+import { ReportApiError } from './reporting/api/ReportApiError';
+
+/** Same text the Reporting UI shows when a DICOM SR export fails because the report has no DICOM study. */
+const STUDY_INSTANCE_UID_REQUIRED = 'study_instance_uid_required';
+const DICOM_SR_NO_STUDY_MESSAGE =
+  'DICOM SR export needs a DICOM study. This report has no valid Study Instance UID.';
 import { getViewerAuth } from './ReportingColumn/viewerAuth';
 import { ALREADY_SIGNED_MESSAGE, signBlockedMessage } from './services/ReportingStateService/reportingState';
 import { resolveHartrenConfig, signDisabledReason } from './sdk/hartrenConfig';
@@ -387,61 +393,44 @@ export async function signReport(servicesManager): Promise<boolean> {
   const signed = await reportingDataService.sign();
   if (signed) {
     notifyReporting(servicesManager, 'success', 'The report is signed.');
-    void hydrateDicomSrAfterSign(servicesManager);
+    void stowDicomSrAfterSign(servicesManager);
   }
   return signed;
 }
 
 /**
- * Generates and mounts the TID 1500 client-side displaySet immediately after Sign, and performs
- * optional STOW-RS write-back when configured. Any failure is surfaced visibly and never un-signs.
+ * Performs optional STOW-RS write-back of the DICOM SR after Sign, when configured. The server
+ * generates the SR it stores, so nothing is exported here. Any failure is surfaced visibly and
+ * never un-signs. Resolves true only when the archive stored the SR.
  */
-export async function hydrateDicomSrAfterSign(servicesManager): Promise<boolean> {
+export async function stowDicomSrAfterSign(servicesManager): Promise<boolean> {
   const { reportingDataService } = getServices(servicesManager);
   const services = servicesManager?.services ?? {};
-  if (typeof reportingDataService?.exportDicomSr !== 'function') {
+  const stowConfig = readStowRsConfig();
+  if (!stowConfig || typeof reportingDataService?.stowDicomSr !== 'function') {
     return false;
   }
   try {
-    const result = await reportingDataService.exportDicomSr({
-      download: false,
+    const outcome = await reportingDataService.stowDicomSr(stowConfig.stowRsUrl, {
+      authorizationHeader: readUserDelegatedAuthorizationHeader(servicesManager),
       displaySetService: services.displaySetService,
     });
-    if (result) {
-      mountClientDicomSrDisplaySet(services, result.displaySet);
-    }
-  } catch {
-    notifyReporting(
-      servicesManager,
-      'warning',
-      'DICOM SR preview could not be mounted. You can still download DICOM SR from the Download menu.'
-    );
-    return false;
-  }
-
-  const stowConfig = readStowRsConfig();
-  if (stowConfig && typeof reportingDataService.stowDicomSr === 'function') {
-    try {
-      const outcome = await reportingDataService.stowDicomSr(stowConfig.stowRsUrl, {
-        authorizationHeader: readUserDelegatedAuthorizationHeader(servicesManager),
-        displaySetService: services.displaySetService,
-      });
-      if (outcome && !outcome.stored) {
-        notifyReporting(
-          servicesManager,
-          'warning',
-          `DICOM SR STOW-RS write-back failed (${outcome.error ?? `HTTP ${outcome.statusCode}`}). The report remains signed.`
-        );
-      }
-    } catch (err: any) {
+    if (outcome && !outcome.stored) {
       notifyReporting(
         servicesManager,
         'warning',
-        `DICOM SR STOW-RS write-back failed (${err?.message ?? 'archive error'}). The report remains signed.`
+        `DICOM SR STOW-RS write-back failed (${outcome.error ?? `HTTP ${outcome.statusCode}`}). The report remains signed.`
       );
     }
+    return Boolean(outcome?.stored);
+  } catch (err: any) {
+    notifyReporting(
+      servicesManager,
+      'warning',
+      `DICOM SR STOW-RS write-back failed (${err?.message ?? 'archive error'}). The report remains signed.`
+    );
+    return false;
   }
-  return true;
 }
 
 /** Download as PDF, HTML, JSON or CSV, open the print dialog (which also saves as PDF), or copy the report. */
@@ -474,10 +463,14 @@ export async function exportReport(
         notifyReporting(servicesManager, 'warning', 'There is nothing to export yet.');
         return false;
       }
-      mountClientDicomSrDisplaySet(services, result.displaySet);
       return true;
-    } catch {
-      notifyReporting(servicesManager, 'error', 'The DICOM SR could not be exported.');
+    } catch (error) {
+      const noStudy = error instanceof ReportApiError && error.status === 400 && error.code === STUDY_INSTANCE_UID_REQUIRED;
+      notifyReporting(
+        servicesManager,
+        'error',
+        noStudy ? DICOM_SR_NO_STUDY_MESSAGE : 'The DICOM SR could not be exported.'
+      );
       return false;
     }
   }

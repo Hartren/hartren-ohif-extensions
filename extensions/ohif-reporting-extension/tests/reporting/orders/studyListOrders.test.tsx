@@ -123,6 +123,6 @@ describe('order status card', () => {
     expect(container.innerHTML).toBe('');
     state = 'ready';
     rerender(<OrderStatusCard service={{ ...service } as any} />);
-    expect(container.querySelector('.rpt-order')).not.toBeNull();
+    expect(container.querySelector('.rpt-notice')).not.toBeNull();
   });
 });

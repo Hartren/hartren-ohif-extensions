@@ -49,5 +49,6 @@ module.exports = {
     '^@hartren/auth(/ohif|/popup)?$': '<rootDir>/../ohif-assistant-extension/tests/__mocks__/hartrenAuth.ts',
     '\\.(css|svg|png)$': '<rootDir>/tests/__mocks__/fileMock.js',
   },
+  setupFiles: [path.resolve(__dirname, 'nodeGlobals.ts')],
   verbose: true,
 };

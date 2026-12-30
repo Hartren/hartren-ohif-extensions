@@ -185,3 +185,37 @@ describe('initToolGroups Zoom on a touch screen (pinch zooms; with Zoom selected
     }
   });
 });
+
+
+describe('initToolGroups OHIF 3.14 compatibility', () => {
+  it('omits SegmentationDisplay from passive tools when undefined on toolNames', () => {
+    const created = {};
+    const { SegmentationDisplay: _omit, ...toolsWithoutSeg } = toolNames;
+    const extensionManager = {
+      getModuleEntry: (id) => {
+        if (id === '@ohif/extension-cornerstone.utilityModule.tools') {
+          return { exports: { toolNames: toolsWithoutSeg, Enums: { MouseBindings } } };
+        }
+        if (id === '@ohif/extension-cornerstone-dicom-sr.utilityModule.tools') {
+          return { exports: { toolNames: srToolNames } };
+        }
+        return undefined;
+      },
+      _servicesManager: {
+        services: {
+          cornerstoneViewportService: { getViewportInfo: () => null },
+        },
+      },
+    };
+    const toolGroupService = {
+      createToolGroupAndAddTools: jest.fn((id, tools) => {
+        created[id] = tools;
+      }),
+    };
+    initToolGroups(extensionManager, toolGroupService, { runCommand: jest.fn() }, undefined);
+    for (const id of ['default', 'mpr']) {
+      const passive = created[id].passive || [];
+      expect(passive.every(t => Boolean(t.toolName))).toBe(true);
+    }
+  });
+});

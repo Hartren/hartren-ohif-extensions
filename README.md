@@ -267,6 +267,30 @@ Sign-in session: the access token is kept in memory and the refresh token in `se
 
 A viewer that already has its own sign-in can pass each user's short-lived Hartren token in `accessToken`, so users don't sign in to Hartren separately. Otherwise, use **Sign in with Hartren**.
 
+## Panel presentation
+
+Optional choices under `window.config.hartren.reporting.presentation`, for example `presentation: { expandedLayout: 'split', theme: { accent: '#c4a574' } }`. Unknown or invalid values use the default.
+
+| Key | Purpose | Default value |
+| --- | --- | --- |
+| `formattingToolbar` | `'contextual'` floats the formatting toolbar beside the field being edited. `'pinned'` keeps it in a row above the report. | `'contextual'` |
+| `expandedLayout` | Layout each expansion of the panel starts in: `'single'` or `'split'`. | `'single'` |
+| `showLayoutControls` | Whether the expanded header offers Single view and Split view. | `true` |
+| `splitMinWidth` | Below this panel width (px), split view falls back to a single view. | `640` |
+| `narrowPanelWidth` | Below this panel width (px), Check report collapses to an icon and jumping to a section collapses the results. | `420` |
+| `notices` | `'shared'` shows one notice with the rest behind +N. `'stacked'` lists every notice. | `'shared'` |
+| `autoOpenOrderDetails` | Whether order details open by themselves when an order needs attention. | `true` |
+| `fhircastStatus` | Where normal FHIRcast status shows: `'header'` or `'notice'`. Warnings always use the notice row. | `'header'` |
+| `saveStatus` | Whether the save state sits inside the status chip (`'chip'`) or beside it (`'separate'`). | `'chip'` |
+| `templatePicker` | `'popover'` or a native `'select'`. | `'popover'` |
+| `autoOptions` | Auto-generate and Auto-check in split-button menus (`'menu'`) or beside their buttons (`'inline'`). | `'menu'` |
+| `stalePreview` | An out-of-date preview shown on Generate/Update (`'button'`) or in a row above the footer (`'hint'`). | `'button'` |
+| `dicomSrLoadedDismissMs` | How long (ms) a loaded DICOM SR entry stays in its banner. `0` keeps it. | `4000` |
+| `reportCheckResults` | Where Report Check results show: `'drawer'`, `'popover'` or `'inline'`. | `'drawer'` |
+| `reportCheckMaxHeight` | Largest share (percent, 10 to 100) of the panel height the results take. | `35` |
+| `signedPresentation` | `'compact'` shows a lock in the Assistant bar, the signed message in place of the chat input, and a signed footer. `'banner'` keeps the earlier banners. | `'compact'` |
+| `theme` | Overrides of panel styles: `panel`, `header`, `data`, `preview`, `text`, `muted`, `line`, `accent`, `onAccent`, `warning`, `danger`, `paper`, `paperInk`, `radius`, `controlHeight`, `sidePadding`, `sectionGap`. | `{}` |
+
 ## Hartren endpoints
 
 | Endpoint | Used for |

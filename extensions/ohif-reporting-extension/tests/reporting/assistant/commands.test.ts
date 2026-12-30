@@ -18,6 +18,7 @@ describe('assistant commands (E1 to E11)', () => {
       [
         'addArticle',
         'askReportExpert',
+        'checkReport',
         'deleteReportItem',
         'getReportItems',
         'includeImageInReport',

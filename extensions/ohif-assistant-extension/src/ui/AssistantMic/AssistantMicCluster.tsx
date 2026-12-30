@@ -110,6 +110,25 @@ function MicLevelMeter({ level, compact = false }: { level: number; compact?: bo
   );
 }
 
+/** What a replacement control receives to render the button in the microphone's place. */
+export type MicReplacementTrigger = (props: {
+  ref: React.RefObject<HTMLButtonElement>;
+  'aria-expanded': boolean;
+  'aria-controls': string | undefined;
+  'aria-haspopup': 'dialog' | 'menu' | 'listbox';
+  onClick: () => void;
+}) => React.ReactElement;
+
+/** A control shown instead of the microphone, in the same button shape. It never starts dictation. */
+export interface MicReplacement {
+  icon: React.ReactNode;
+  /** Short text beside the icon when the controls are expanded. */
+  label: string;
+  /** Accessible name and tooltip. */
+  title: string;
+  render: (trigger: MicReplacementTrigger) => React.ReactNode;
+}
+
 type Props = {
   micState: AssistantMicState;
   speakerOn: boolean;
@@ -120,6 +139,7 @@ type Props = {
   isListening?: boolean;
   /** Tooltip for the mic, e.g. "Dictate to the Assistant". The state still follows it. */
   micTitle?: string;
+  micReplacement?: MicReplacement;
   onToggleMic: () => void;
   onToggleSpeaker: () => void;
 };
@@ -132,6 +152,7 @@ export default function AssistantMicCluster({
   micLevel = 0,
   isListening,
   micTitle,
+  micReplacement,
   onToggleMic,
   onToggleSpeaker,
 }: Props) {
@@ -156,6 +177,19 @@ export default function AssistantMicCluster({
   return (
     <div className={`htrn-mic-cluster${collapsed ? ' collapsed' : ''}`}>
       <div className="htrn-mic-pills">
+        {micReplacement ? micReplacement.render(triggerProps => (
+          <button
+            type="button"
+            className="htrn-mic-pill locked"
+            {...triggerProps}
+            onKeyDown={onPillKeyDown(triggerProps.onClick, false)}
+            aria-label={micReplacement.title}
+            title={micReplacement.title}
+          >
+            {micReplacement.icon}
+            <span className="htrn-pill-label">{micReplacement.label}</span>
+          </button>
+        )) : (
         <button
           type="button"
           className={`htrn-mic-pill ${micState}`}
@@ -170,6 +204,7 @@ export default function AssistantMicCluster({
           <span className="htrn-pill-label" aria-live="polite">{micLabel}</span>
           {micState === 'listening' ? <MicLevelMeter level={micLevel} compact={collapsed} /> : null}
         </button>
+        )}
         <button
           type="button"
           className={`htrn-speaker-pill${speakerOn ? ' on' : ''}`}

@@ -1,4 +1,5 @@
 import { parseMeasurement } from './itemGroups';
+import { dicomUid } from './viewerSrGeometry';
 import type { EvidenceLink, ReportItem } from './types';
 import { studyHeaderOf, withOrderHeader, type OrderHeader } from './studyMetadata';
 
@@ -16,6 +17,9 @@ export interface DicomSrMetadataPayload {
   studyDescription?: string;
   frameOfReferenceUid?: string;
   sopClassUids?: Record<string, string>;
+  /** Keyed by SOP Instance UID, like `sopClassUids`. */
+  seriesInstanceUids?: Record<string, string>;
+  frameOfReferenceUids?: Record<string, string>;
 }
 
 export interface DicomSrExportResponse {
@@ -133,17 +137,26 @@ export function buildDicomSrMetadataFromStudy(
   }
 
   const sopClassUids: Record<string, string> = {};
+  const seriesInstanceUids: Record<string, string> = {};
+  const frameOfReferenceUids: Record<string, string> = {};
   const sets = displaySetService?.getActiveDisplaySets?.() ?? [];
   for (const ds of sets) {
     const instances = Array.isArray(ds?.instances) ? ds.instances : ds?.instance ? [ds.instance] : [];
     for (const candidate of instances) {
       if (typeof candidate?.SOPInstanceUID === 'string' && typeof candidate?.SOPClassUID === 'string') {
         sopClassUids[candidate.SOPInstanceUID] = candidate.SOPClassUID;
+        const series = dicomUid(candidate.SeriesInstanceUID ?? ds.SeriesInstanceUID);
+        const frameOfReference = dicomUid(candidate.FrameOfReferenceUID);
+        if (series) seriesInstanceUids[candidate.SOPInstanceUID] = series;
+        if (frameOfReference) frameOfReferenceUids[candidate.SOPInstanceUID] = frameOfReference;
       }
     }
   }
   if (Object.keys(sopClassUids).length > 0) {
     payload.sopClassUids = sopClassUids;
+    if (Object.keys(seriesInstanceUids).length > 0) payload.seriesInstanceUids = seriesInstanceUids;
+    // Sent even when empty, so an image without a Frame of Reference never borrows another series' one.
+    payload.frameOfReferenceUids = frameOfReferenceUids;
   }
 
   return payload;
@@ -232,36 +245,6 @@ export function buildClientDicomSrDisplaySet(input: BuildClientDicomSrDisplaySet
     dicomSrBytes: exported.bytes,
     load: async () => undefined,
   };
-}
-
-/**
- * Mounts (or replaces) the client-side TID 1500 SR displaySet in OHIF's displaySetService.
- * Works in Playground, Sandbox, and read-only PACS without requiring STOW-RS write-back.
- */
-export function mountClientDicomSrDisplaySet(
-  services: {
-    displaySetService?: {
-      getActiveDisplaySets?: () => any[];
-      deleteDisplaySet?: (uid: string) => void;
-      addDisplaySets?: (sets: any[]) => void;
-    };
-  },
-  displaySet: ClientDicomSrDisplaySet
-): boolean {
-  const displaySetService = services?.displaySetService;
-  if (!displaySetService?.addDisplaySets) {
-    return false;
-  }
-
-  const existing = displaySetService.getActiveDisplaySets?.() ?? [];
-  for (const ds of existing) {
-    if (ds?.displaySetInstanceUID === displaySet.displaySetInstanceUID) {
-      displaySetService.deleteDisplaySet?.(ds.displaySetInstanceUID);
-    }
-  }
-
-  displaySetService.addDisplaySets([displaySet]);
-  return true;
 }
 
 /**

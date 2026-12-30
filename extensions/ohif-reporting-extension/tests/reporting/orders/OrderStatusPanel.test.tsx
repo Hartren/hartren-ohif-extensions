@@ -13,7 +13,12 @@ function panel(first: unknown) {
   return { api, orders, view: () => render(<OrderStatusPanel orders={orders} reportId="rep1" />) };
 }
 
-const flush = () => act(async () => {});
+/** Lets the answer arrive, then opens the details from the one-line summary. */
+const flush = async () => {
+  await act(async () => {});
+  const closed = document.querySelector('[data-cy="order-status"][data-status] button[aria-expanded="false"]');
+  if (closed) fireEvent.click(closed);
+};
 
 describe('OrderStatusPanel', () => {
   it('shows nothing when HL7 is off for the tenant', async () => {
@@ -27,8 +32,9 @@ describe('OrderStatusPanel', () => {
     const { view } = panel(answer());
     view();
     await flush();
-    expect(screen.getByText('Order matched')).toBeTruthy();
-    expect(screen.getByText(/CT CHEST WITHOUT CONTRAST · Accession SIMACC1/)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Order matched');
+    expect(screen.getByText('CT CHEST WITHOUT CONTRAST')).toBeTruthy();
+    expect(screen.getByText('Accession SIMACC1 · ORDERING DEMO')).toBeTruthy();
     expect(screen.getByText('Fictional follow-up')).toBeTruthy();
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
@@ -45,7 +51,7 @@ describe('OrderStatusPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await flush();
     expect(api.confirmOrders).toHaveBeenCalledWith({ reportId: 'rep1', orderKeys: ['o:k1'] });
-    expect(screen.getByText('Order matched')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Order matched');
   });
 
   it('greys out Result sent and Cancelled orders, labels them, and confirms only the new one', async () => {
@@ -95,7 +101,7 @@ describe('OrderStatusPanel', () => {
     expect(link.getAttribute('href')).toBe('https://www.hartren.com/user/reportCreator?session=ses-s&report=rep-s');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect((screen.getByRole('button', { name: 'Addendum' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/CT ABDOMEN.*\(Result sent\)/)).toBeTruthy();
+    expect(screen.getByText('CT ABDOMEN').closest('li')!.textContent).toContain('Result sent');
   });
 
   it('several signed reports answered the orders: links each one, none picked silently', async () => {
@@ -160,9 +166,9 @@ describe('OrderStatusPanel', () => {
     const { view } = panel(answer({ frozen: true, orders: [order(), order({ orderKey: 'o:k2', procedureText: 'CT ABDOMEN' })] }));
     view();
     await flush();
-    expect(screen.getByText('Signed with orders')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Signed with orders');
     expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.querySelector('[data-cy="order-details"] button')).toBeNull();
   });
 
   it('shows a failure with Try again', async () => {
@@ -173,7 +179,7 @@ describe('OrderStatusPanel', () => {
     expect(screen.getByText('Order status is unavailable.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await flush();
-    expect(screen.getByText('Order matched')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Order matched');
   });
 
   it.each([
@@ -243,7 +249,7 @@ describe('OrderStatusPanel', () => {
       const orders = new OrderStatus({ api, getReportId: () => 'rep1' });
       render(<OrderStatusPanel orders={orders} reportId="rep1" />);
       await flush();
-      expect(screen.getByText('No order yet')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toContain('No order yet');
       fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
       await flush();
       expect(api.matchOrders).toHaveBeenCalledTimes(2);
@@ -260,7 +266,7 @@ describe('OrderStatusPanel', () => {
       render(<OrderStatusPanel orders={orders} reportId="rep1" />);
       await flush();
       expect(api.matchOrders).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('Order matched')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toContain('Order matched');
     });
   });
 
@@ -299,7 +305,7 @@ describe('OrderStatusPanel', () => {
 
       api.matchOrders.mockResolvedValue(parseOrderMatch(answer()));
       await act(() => orders.refreshIfShown());
-      expect(screen.getByText('Order matched')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toContain('Order matched');
     });
 
     it('is per study: another study still shows its banner', async () => {
@@ -313,6 +319,7 @@ describe('OrderStatusPanel', () => {
       study.uid = '2.25.2';
       orders.reset();
       await act(() => orders.check());
+      await flush();
       expect(screen.getByText('No order has arrived for this study yet.')).toBeTruthy();
     });
 
@@ -343,5 +350,82 @@ describe('OrderStatusPanel', () => {
         unmount();
       }
     });
+  });
+});
+
+describe('compact order line', () => {
+  const settle = () => act(async () => {});
+  const line = () => document.querySelector('[data-cy="order-status"]') as HTMLElement;
+  const details = () => document.querySelector('[data-cy="order-details"]') as HTMLElement | null;
+  const toggle = () => line().querySelector('button.rpt-notice-text') as HTMLButtonElement;
+  afterEach(() => delete (window as any).config);
+
+  it.each([
+    ['matched', 'Order matched · CT CHEST WITHOUT CONTRAST', false],
+    ['ambiguous', 'Choose orders · 1 order', true],
+    ['noOrder', 'No order yet', false],
+    ['missingIdentifiers', 'No order identifiers', false],
+    ['cancelled', 'Order cancelled', true],
+    ['mismatch', 'Order mismatch', true],
+  ])('%s: one line, details open by themselves only when needed', async (status, text, opens) => {
+    const { view } = panel(answer({ status }));
+    view();
+    await settle();
+    expect(toggle().textContent).toContain(text);
+    expect(!!details()).toBe(opens);
+    fireEvent.click(toggle());
+    expect(!!details()).toBe(!opens);
+  });
+
+  it('shows Checking while the answer is on its way', async () => {
+    const { api, view } = panel(answer());
+    api.matchOrders.mockReturnValue(new Promise(() => {}));
+    view();
+    await settle();
+    expect(line().textContent).toContain('Checking the order…');
+  });
+
+  it('does not reopen closed details for the same state, and opens again when the state changes', async () => {
+    const { api, orders, view } = panel(twoOrders());
+    view();
+    await settle();
+    expect(toggle().textContent).toBe('Choose orders · 2 ordersReview');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(details()).toBeNull();
+    expect(document.activeElement).toBe(toggle());
+    await act(() => orders.check());
+    expect(details()).toBeNull();
+    api.matchOrders.mockResolvedValue(parseOrderMatch(answer({ status: 'mismatch' })));
+    await act(() => orders.check());
+    expect(details()).not.toBeNull();
+  });
+
+  it('never opens by itself for a signed report or when configured off', async () => {
+    const first = panel(twoOrders());
+    const view = render(<OrderStatusPanel orders={first.orders} reportId="rep1" signed />);
+    await settle();
+    expect(details()).toBeNull();
+    view.unmount();
+    (window as any).config = { hartren: { reporting: { presentation: { autoOpenOrderDetails: false } } } };
+    panel(twoOrders()).view();
+    await settle();
+    expect(details()).toBeNull();
+  });
+
+  it('keeps details and the error after a failed Confirm, and closes after a successful one', async () => {
+    const { api, view } = panel(twoOrders());
+    api.confirmOrders.mockRejectedValueOnce(new Error('down')).mockResolvedValue(parseOrderMatch(answer()));
+    view();
+    await settle();
+    expect(screen.getByRole('group', { name: 'Orders this report answers' })).toBeTruthy();
+    expect(details()!.querySelector('legend')).toBeNull();
+    const confirm = screen.getByRole('button', { name: 'Confirm' });
+    expect(confirm.parentElement!.querySelector('.rr-orders-text')).toBeTruthy();
+    fireEvent.click(confirm);
+    await settle();
+    expect(details()!.querySelector('[role="alert"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await settle();
+    expect(details()).toBeNull();
   });
 });

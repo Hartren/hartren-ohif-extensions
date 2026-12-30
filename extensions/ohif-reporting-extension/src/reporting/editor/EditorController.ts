@@ -1,3 +1,4 @@
+import { clearAiHighlightAtNode, stripAiHighlightSpans } from '../aiHighlight';
 import { renderUnplacedFindings, applyResults as applyResultsToRoot, removeSourceItem } from '../template/applyResults';
 import type { ApplyOutcome, GenerateReportResult, ReportItem } from '../types';
 import type { EditorPort, ImageResolver, PlacedImage } from './EditorPort';
@@ -205,6 +206,7 @@ export class EditorController implements EditorPort {
     // The standalone report editor's selection and just-placed marks, if a letter it saved has them, and the
     // section title lock: screen state, not part of the letter.
     stripTransientImageClasses(clone);
+    stripAiHighlightSpans(clone);
     unlockSectionTitles(clone);
     restoreStoredImages(clone);
     stripDataImages(clone);
@@ -602,6 +604,33 @@ export class EditorController implements EditorPort {
     this.options.onStateChange?.();
   }
 
+  /** The caret or selection in the document: the live one, or the one kept while a toolbar control has focus. */
+  getSelectionRange(): Range | null {
+    if (this.selectionInside()) {
+      return this.root.ownerDocument.getSelection()?.getRangeAt(0) ?? null;
+    }
+    return this.savedRange && this.root.contains(this.savedRange.commonAncestorContainer) ? this.savedRange : null;
+  }
+
+  /** Keeps the live selection, so it survives focus moving to a toolbar control. */
+  keepSelection(): void {
+    if (this.selectionInside()) {
+      this.rememberSelection();
+    }
+  }
+
+  /** Gives focus back to the document with the kept caret or selection. */
+  focusSelection(): void {
+    const kept = this.savedRange;
+    this.root.focus({ preventScroll: true });
+    const selection = this.root.ownerDocument.getSelection?.();
+    if (selection && kept && this.root.contains(kept.commonAncestorContainer)) {
+      selection.removeAllRanges();
+      selection.addRange(kept);
+      this.savedRange = kept;
+    }
+  }
+
   /** Whether the selection is currently bold, italic, ... for the toolbar's pressed state. */
   isActive(command: FormatCommand): boolean {
     if (!this.selectionInside()) {
@@ -761,6 +790,8 @@ export class EditorController implements EditorPort {
     const target = event.target;
     if (isControl(target)) {
       this.mirrorControl(target);
+    } else if (typeof window !== 'undefined') {
+      clearAiHighlightAtNode(window.getSelection?.()?.anchorNode ?? (target as Node | null));
     }
     this.scheduleRecord();
     this.options.onChange?.();

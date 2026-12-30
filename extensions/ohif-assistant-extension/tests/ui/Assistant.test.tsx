@@ -429,14 +429,14 @@ describe('assistant controls', () => {
     const agentState = { isMuted: true, micState: 'off', isListening: false };
     const { container, mic, ohifAssistantService, root } = setup(agentState, { status: 'signed' });
     expect(container.querySelector('.htrn-mic-cluster')!.className).toContain('collapsed');
-    expect((mic as HTMLButtonElement).disabled).toBe(true);
+    expect(mic.className).toContain('locked');
     act(() => mic.click());
     expect(ohifAssistantService.startListening).not.toHaveBeenCalled();
     expect(agentState.isListening).toBe(false);
     expect(container.querySelector('.htrn-mic-cluster')!.className).toContain('collapsed');
 
     expandChips(container);
-    expect((mic as HTMLButtonElement).disabled).toBe(true);
+    expect(mic.className).toContain('locked');
     act(() => mic.click());
     expect(ohifAssistantService.startListening).not.toHaveBeenCalled();
     act(() => root.unmount());
@@ -446,7 +446,7 @@ describe('assistant controls', () => {
       { status: 'signed' },
     );
     expect(listening.ohifAssistantService.stopListening).toHaveBeenCalled();
-    expect((listening.mic as HTMLButtonElement).disabled).toBe(true);
+    expect(listening.mic.className).toContain('locked');
     act(() => listening.mic.click());
     expect(listening.ohifAssistantService.startListening).not.toHaveBeenCalled();
     act(() => listening.root.unmount());

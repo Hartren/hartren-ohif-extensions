@@ -58,6 +58,7 @@
 #floating-assistant .htrn-aw-dock .htrn-mic-pill { height: 40px; padding: 0 14px 0 12px; font-size: 13px; border-width: 2px; border-color: #C4A574; color: #C4A574; }
 #floating-assistant .htrn-aw-dock .htrn-mic-pill svg { width: 20px; height: 20px; flex-basis: 20px; }
 #floating-assistant .htrn-aw-dock .htrn-mic-cluster.collapsed .htrn-mic-pill { width: 40px; height: 40px; }
+#floating-assistant .htrn-aw-dock .htrn-mic-pill.locked,
 #floating-assistant .htrn-aw-dock .htrn-mic-pill.listening,
 #floating-assistant .htrn-aw-dock .htrn-mic-pill.speaking { background: #C4A574; color: #1C2430; }
 #floating-assistant .htrn-aw-dock .htrn-speaker-pill { height: 28px; }

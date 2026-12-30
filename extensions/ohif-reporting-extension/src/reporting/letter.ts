@@ -1,3 +1,4 @@
+import { stripAiHighlightSpans } from './aiHighlight';
 /**
  * The saved letter: the report text the radiologist works on, stored on the server with a status.
  * Draft -> Preliminary -> Signed. A Signed letter is final: the server refuses every later change.
@@ -62,6 +63,7 @@ export function stripStatusLines(html: string): string {
     }
     node = previous;
   }
+  stripAiHighlightSpans(body);
   return body.innerHTML;
 }
 

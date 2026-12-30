@@ -60,7 +60,7 @@ describe('ReportView: notices of saves that failed', () => {
     service.emit(E.LETTER_CHANGED, { autosave: 'saved' });
     const notice = screen.getByText(/previous report are not saved yet/).closest('[role="alert"]') as HTMLElement;
     expect(notice).toBeTruthy();
-    fireEvent.click(notice.querySelector('button') as HTMLButtonElement);
+    fireEvent.click(notice.closest('.rpt-notice')!.querySelector('.rpt-notice-action') as HTMLButtonElement);
     expect(service.retrySave).toHaveBeenCalledTimes(1);
 
     service.letter.leftUnsaved = false;

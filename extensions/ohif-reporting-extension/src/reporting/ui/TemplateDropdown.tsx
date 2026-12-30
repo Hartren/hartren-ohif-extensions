@@ -9,6 +9,16 @@ import {
   TEMPLATE_SWITCH_WARNING,
 } from './labels';
 import { useServiceVersion } from './useServiceVersion';
+import { resolvePresentation } from '../../sdk/hartrenConfig';
+import { PanelNotices, type NoticeSpec } from './PanelNotices';
+import TemplatePicker, { type PickerFilter, type PickerGroup } from './TemplatePicker';
+
+const OWNER_FILTERS: PickerFilter<TemplateOwnerFilter>[] = [
+  { value: 'all', label: 'All' },
+  { value: 'user', label: 'Mine' },
+  { value: 'tenant', label: '★ Org' },
+];
+import { groupTemplatesForPicker, templateRecommendationBanner, templateRecommendationSwitchCopy } from '../templateRecommendation';
 import {
   effectiveDefaultTemplate,
   filterTemplatesByOwner,
@@ -25,6 +35,7 @@ const EVENTS = [
   REPORTING_EVENTS.INIT_STATE_CHANGED,
   REPORTING_EVENTS.LETTER_CHANGED,
   REPORTING_EVENTS.TEMPLATE_DEFAULTS_CHANGED,
+  REPORTING_EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED,
 ] as const;
 
 interface Props {
@@ -81,9 +92,80 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
   // The saved letter's template could not be found: say so until a template is picked.
   const missing = service.getTemplateWarning?.() ?? null;
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
+  // A suggested template whose switch waits for confirmation.
+  const [pendingSuggestionId, setPendingSuggestionId] = useState<string | null>(null);
+  const recState = service.getTemplateRecommendations?.() ?? { recommendations: [], dismissed: false };
+  const grouped = useMemo(
+    () => groupTemplatesForPicker(shown, recState.recommendations),
+    [shown, recState.recommendations],
+  );
+  const topSuggestions = useMemo(
+    () =>
+      recState.dismissed
+        ? []
+        : templateRecommendationBanner(templates, recState.recommendations, selected).slice(0, 3),
+    [recState.dismissed, templates, recState.recommendations, selected],
+  );
+  const suggestionCopy = pendingSuggestionId
+    ? templateRecommendationSwitchCopy({ regenerates: service.hasRendered() })
+    : null;
+
+  const pick = (next: string) => {
+    if (!next || next === selected?.templateId) return;
+    if (service.shouldWarnBeforeTemplateSwitch()) {
+      setPendingTemplateId(next);
+      return;
+    }
+    service.markManualTemplatePick?.();
+    service.selectTemplate(next);
+  };
+  const switchToSuggestion = (next: string) => {
+    if (service.shouldWarnBeforeTemplateSwitch()) {
+      setPendingSuggestionId(next);
+      return;
+    }
+    void service.switchToRecommendedTemplate?.(next);
+  };
+  const labelOf = (template: (typeof templates)[number]) =>
+    isDefault(template) ? withDefaultMark(templateOptionLabel(template, copies)) : templateOptionLabel(template, copies);
+  const group = (label: string | null, list: typeof templates): PickerGroup => ({
+    label,
+    options: list.map(template => {
+      const owner = isOrgTemplate(template) ? 'tenant' : 'user';
+      return { key: `${label ?? owner}:${owner}:${template.templateId}`, value: template.templateId, label: labelOf(template), owner };
+    }),
+  });
+  const groups = (grouped.suggested.length > 0
+    ? [group('Suggested', grouped.suggested), group('Mine', grouped.mine), group('Enterprise', grouped.enterprise)]
+    : [group(null, shown)]
+  ).filter(entry => entry.options.length > 0);
+
+  const notices: NoticeSpec[] = [];
+  if (missing && !selected) {
+    notices.push({ id: 'template-missing', priority: 'template', tone: 'warning', live: 'status', testId: 'template-missing-notice', text: missing.message });
+  }
+  if (notice?.message) {
+    notices.push({ id: 'template-notice', priority: 'template', live: 'status', testId: 'template-default-notice', text: notice.message, onDismiss: () => service.dismissTemplateNotice() });
+  }
+  const suggestion = topSuggestions[0];
+  if (suggestion && !disabled) {
+    notices.push({
+      id: 'template-suggestion',
+      priority: 'template',
+      live: 'status',
+      testId: 'template-suggestion-banner',
+      text: `Suggested: ${suggestion.name}`,
+      actions: [{ label: 'Switch', onClick: () => switchToSuggestion(suggestion.templateId) }],
+      onDismiss: () => service.dismissTemplateRecommendations?.(),
+      dismissLabel: 'Dismiss template suggestion',
+    });
+  }
+  const native = resolvePresentation().templatePicker === 'select';
 
   return (
     <div className="rr-template-row">
+      {native ? (
+        <>
       <div className="rr-template-pickers">
         <label className="rr-template-label" htmlFor={id}>
           Template:
@@ -113,47 +195,92 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
             id={id}
             value={selected?.templateId ?? ''}
             disabled={disabled || templates.length === 0}
-            onChange={event => {
-              const next = event.target.value;
-              if (!next || next === selected?.templateId) return;
-              if (service.shouldWarnBeforeTemplateSwitch()) {
-                setPendingTemplateId(next);
-                return;
-              }
-              service.selectTemplate(next);
-            }}
+            onChange={event => pick(event.target.value)}
           >
             {!selected && missing && (
               <option value="" disabled>
                 Select a template
               </option>
             )}
-            {shown.map(template => (
-              <option
-                key={`${isOrgTemplate(template) ? 'tenant' : 'user'}:${template.templateId}`}
-                value={template.templateId}
-                data-owner={isOrgTemplate(template) ? 'tenant' : 'user'}
-              >
-                {isDefault(template) ? withDefaultMark(templateOptionLabel(template, copies)) : templateOptionLabel(template, copies)}
-              </option>
-            ))}
+            {grouped.suggested.length > 0 ? (
+              <>
+                <optgroup label="Suggested">
+                  {grouped.suggested.map(template => (
+                    <option
+                      key={`suggested:${template.templateId}`}
+                      value={template.templateId}
+                      data-owner={isOrgTemplate(template) ? 'tenant' : 'user'}
+                    >
+                      {isDefault(template) ? withDefaultMark(templateOptionLabel(template, copies)) : templateOptionLabel(template, copies)}
+                    </option>
+                  ))}
+                </optgroup>
+                {grouped.mine.length > 0 && (
+                  <optgroup label="Mine">
+                    {grouped.mine.map(template => (
+                      <option key={`user:${template.templateId}`} value={template.templateId} data-owner="user">
+                        {isDefault(template) ? withDefaultMark(templateOptionLabel(template, copies)) : templateOptionLabel(template, copies)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {grouped.enterprise.length > 0 && (
+                  <optgroup label="Enterprise">
+                    {grouped.enterprise.map(template => (
+                      <option key={`tenant:${template.templateId}`} value={template.templateId} data-owner="tenant">
+                        {isDefault(template) ? withDefaultMark(templateOptionLabel(template, copies)) : templateOptionLabel(template, copies)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </>
+            ) : (
+              shown.map(template => (
+                <option
+                  key={`${isOrgTemplate(template) ? 'tenant' : 'user'}:${template.templateId}`}
+                  value={template.templateId}
+                  data-owner={isOrgTemplate(template) ? 'tenant' : 'user'}
+                >
+                  {isDefault(template) ? withDefaultMark(templateOptionLabel(template, copies)) : templateOptionLabel(template, copies)}
+                </option>
+              ))
+            )}
           </select>
           <Chevron />
         </div>
       </div>
-      {note && <p className="rr-template-note">{note}</p>}
-      {missing && !selected && (
-        <p className="rr-template-notice" role="status" data-testid="template-missing-notice">
-          <span>{missing.message}</span>
-        </p>
+          {note && <p className="rr-template-note">{note}</p>}
+        </>
+      ) : (
+        <TemplatePicker<TemplateOwnerFilter>
+          value={selected?.templateId ?? ''}
+          valueLabel={selected ? labelOf(selected) : missing ? 'Select a template' : ''}
+          groups={groups}
+          filters={hasOrgTemplates ? OWNER_FILTERS : []}
+          filter={ownerFilter}
+          onFilter={setOwnerFilter}
+          onPick={pick}
+          note={note}
+          disabled={disabled || templates.length === 0}
+        />
       )}
-      {notice?.message && (
-        <p className="rr-template-notice" role="status" data-testid="template-default-notice">
-          <span>{notice.message}</span>
-          <button type="button" className="rr-link" aria-label="Dismiss" onClick={() => service.dismissTemplateNotice()}>
-            Dismiss
-          </button>
-        </p>
+      <PanelNotices notices={notices} />
+      {pendingSuggestionId && suggestionCopy && (
+        <ConfirmDialog
+          title={TEMPLATE_SWITCH_TITLE}
+          body={suggestionCopy.body}
+          cancelLabel={KEEP_MY_REPORT_LABEL}
+          confirmLabel={suggestionCopy.confirmLabel}
+          tone="danger"
+          onCancel={() => setPendingSuggestionId(null)}
+          onConfirm={() => {
+            const next = pendingSuggestionId;
+            setPendingSuggestionId(null);
+            if (next) {
+              void service.switchToRecommendedTemplate?.(next, { confirmed: true });
+            }
+          }}
+        />
       )}
       {pendingTemplateId && (
         <ConfirmDialog
@@ -166,7 +293,10 @@ export default function TemplateDropdown({ service, disabled = false }: Props) {
           onConfirm={() => {
             const next = pendingTemplateId;
             setPendingTemplateId(null);
-            if (next) service.selectTemplate(next);
+            if (next) {
+              service.markManualTemplatePick?.();
+              service.selectTemplate(next);
+            }
           }}
         />
       )}

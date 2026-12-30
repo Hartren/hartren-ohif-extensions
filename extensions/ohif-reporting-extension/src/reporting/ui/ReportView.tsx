@@ -8,7 +8,8 @@ import RichEditor from './RichEditor';
 import { useServiceVersion } from './useServiceVersion';
 
 /** Where a user creates report templates on www.hartren.com (sign-in first when signed out). */
-import { resolveTemplateBuilderUrl } from '../../sdk/hartrenConfig';
+import { resolvePresentation, resolveTemplateBuilderUrl } from '../../sdk/hartrenConfig';
+import { PanelNotices, usePanelChrome, type NoticeSpec } from './PanelNotices';
 
 export const TEMPLATE_BUILDER_URL = 'https://www.hartren.com/user/templateBuilder';
 
@@ -44,12 +45,14 @@ function LockIcon() {
 }
 
 /** The Preview view: the report editor. The template picker sits above both views, in the panel. */
-export default function ReportView({ service }: { service: ReportingDataService }) {
+export default function ReportView({ service, active = true }: { service: ReportingDataService; active?: boolean }) {
+  const chrome = usePanelChrome();
   useServiceVersion(service, EVENTS);
   const [failure, setFailure] = useState<RenderFailure | null>(null);
   const [canRegenerate, setCanRegenerate] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [draftNotice, setDraftNotice] = useState<RenderFailure | null>(null);
+  const [draftNotice, setDraftNotice] = useState<LetterFailed | null>(null);
+  const [conflict, setConflict] = useState<{ failure: RenderFailure; whileNewer: boolean } | null>(null);
   const [leftNotice, setLeftNotice] = useState<RenderFailure | null>(null);
   const [replaced, setReplaced] = useState<LetterReplaced | null>(null);
 
@@ -78,7 +81,9 @@ export default function ReportView({ service }: { service: ReportingDataService 
           // About the report that was just left: the open letter's saves must not clear it.
           setLeftNotice(failed.failure);
         } else if (failed.action === 'autosave') {
-          setDraftNotice(failed.failure);
+          setDraftNotice(failed);
+        } else if (failed.conflict) {
+          setConflict({ failure: failed.failure, whileNewer: !!service.getLetterState().newerElsewhere });
         } else {
           setFailure(failed.failure);
           setCanRegenerate(false);
@@ -87,6 +92,7 @@ export default function ReportView({ service }: { service: ReportingDataService 
       service.subscribe(E.LETTER_CHANGED, (payload: any) => {
         if (payload?.autosave === 'saved') {
           setDraftNotice(null);
+          setConflict(null);
         }
       }),
       service.subscribe(E.LETTER_REPLACED, (payload: any) => {
@@ -99,6 +105,7 @@ export default function ReportView({ service }: { service: ReportingDataService 
         setCanRegenerate(false);
         setNotice(null);
         setDraftNotice(null);
+        setConflict(null);
         setReplaced(null);
       }),
     ];
@@ -145,12 +152,133 @@ export default function ReportView({ service }: { service: ReportingDataService 
       </div>
     );
   } else {
-    body = <RichEditor service={service} />;
+    body = <RichEditor service={service} active={active && !chrome?.hidden} />;
+  }
+
+  const failureText = (f: RenderFailure) => f.messages.filter(Boolean).join(' ');
+  const headerShowsFailure = !!chrome?.saveStatusInHeader && !!draftNotice && !draftNotice.final && !draftNotice.conflict;
+  const headerDetail = headerShowsFailure && draftNotice ? `${draftNotice.failure.title}. ${failureText(draftNotice.failure)}`.trim() : null;
+  const setSaveFailure = chrome?.setSaveFailure;
+  useEffect(() => {
+    setSaveFailure?.(headerDetail);
+  }, [setSaveFailure, headerDetail]);
+  useEffect(() => () => setSaveFailure?.(null), [setSaveFailure]);
+
+  const conflictNotice = conflict && (!conflict.whileNewer || letter.newerElsewhere) ? conflict.failure : null;
+  useEffect(() => {
+    if (!letter.newerElsewhere) setConflict(current => (current?.whileNewer ? null : current));
+  }, [letter.newerElsewhere]);
+  const notices: NoticeSpec[] = [];
+  if (letter.newerElsewhere) {
+    notices.push({
+      id: 'newer-letter',
+      priority: 'save',
+      tone: 'warning',
+      live: 'alert',
+      dataCy: 'newer-letter',
+      title: conflictNotice ? `${conflictNotice.title}.` : 'This report was changed somewhere else.',
+      text: 'Your changes here are not saved. Keep yours to replace the newer version, or show the newer one and drop your changes here.',
+      actions: [
+        { label: 'Keep mine', onClick: () => void service.keepMyLetter() },
+        { label: 'Show newer', onClick: () => void service.showNewerLetter() },
+      ],
+    });
+  } else if (conflictNotice) {
+    notices.push({
+      id: 'save-conflict',
+      priority: 'save',
+      tone: 'warning',
+      live: 'alert',
+      dataCy: 'save-conflict',
+      title: `${conflictNotice.title}.`,
+      text: failureText(conflictNotice),
+    });
+  }
+  if (draftNotice && !headerShowsFailure) {
+    const { failure: failed, final } = draftNotice;
+    notices.push({
+      id: 'autosave-failed',
+      priority: 'save',
+      tone: 'error',
+      live: 'alert',
+      dataCy: 'autosave-failed',
+      title: `${failed.title}.`,
+      text: final
+        ? `${failureText(failed)} Your text is still here.`
+        : `${failed.messages[0] ?? ''} Your text is still here; it is saved again with your next change, or now with Try again.`,
+      actions: [{ label: 'Try again', onClick: () => { setDraftNotice(null); void service.retrySave(); } }],
+    });
+  }
+  if (replaced) {
+    notices.push({
+      id: 'letter-replaced',
+      priority: 'save',
+      tone: replaced.lost ? 'warning' : 'info',
+      live: 'status',
+      dataCy: 'letter-replaced',
+      text: replaced.signed
+        ? `This report was signed somewhere else, so the signed version is shown.${replaced.lost ? ' Your changes here were not saved.' : ''}`
+        : 'This report was changed somewhere else, so the newer version is shown.',
+      onDismiss: () => setReplaced(null),
+    });
+  }
+  if (letter.leftUnsaved) {
+    notices.push({
+      id: 'left-autosave-failed',
+      priority: 'save',
+      tone: 'warning',
+      live: 'alert',
+      dataCy: 'left-autosave-failed',
+      title: 'Your last changes to the previous report are not saved yet.',
+      text: 'They are kept here and tried again on their own, and when you open that report again.',
+      actions: [{ label: 'Try again', onClick: () => void service.retrySave() }],
+    });
+  }
+  if (leftNotice) {
+    notices.push({
+      id: 'left-autosave-lost',
+      priority: 'save',
+      tone: 'warning',
+      live: 'alert',
+      dataCy: 'left-autosave-lost',
+      title: `${leftNotice.title}.`,
+      text: leftNotice.messages[0],
+      onDismiss: () => setLeftNotice(null),
+    });
+  }
+  if (notice) {
+    const one = notice.findings.length === 1;
+    const count = `${notice.findings.length} finding${one ? '' : 's'} did not fit a field in this template`;
+    const text = notice.shown
+      ? `${count} and ${one ? 'was' : 'were'} added under Other.`
+      : `${count}, and the template has no Other field to hold ${one ? 'it' : 'them'}:`;
+    notices.push({
+      id: 'unplaced-findings',
+      priority: 'info',
+      live: 'status',
+      text,
+      detailsLabel: 'Findings that did not fit',
+      detailsAction: notice.shown ? undefined : 'Show',
+      details: notice.shown ? undefined : (
+        <div className="rpt-notice-full">
+          <p>{text}</p>
+          <ul>
+            {notice.findings.map(finding => (
+              <li key={String(finding.itemID)}>
+                {finding.organ ? `${finding.organ}: ` : ''}
+                {finding.itemText}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ),
+      onDismiss: () => setNotice(null),
+    });
   }
 
   return (
     <div className="rr-report">
-      {letter.locked && (
+      {letter.locked && (!chrome || resolvePresentation().signedPresentation === 'banner') && (
         <div className="rr-locked-banner" role="status">
           <LockIcon />
           <span>
@@ -179,96 +307,7 @@ export default function ReportView({ service }: { service: ReportingDataService 
           />
         )}
       </div>
-      {draftNotice && (
-        <div className="rr-notice rr-notice--warning" data-cy="autosave-failed">
-          <div className="rr-notice-text">
-            <strong>{draftNotice.title}.</strong> {draftNotice.messages[0]} Your text is still here; it is saved again
-            with your next change, or now with Try again.
-          </div>
-          <button
-            type="button"
-            className="rpt-outline-button"
-            onClick={() => {
-              setDraftNotice(null);
-              void service.retrySave();
-            }}
-          >
-            Try again
-          </button>
-          <button type="button" className="rpt-icon-button" aria-label="Dismiss" onClick={() => setDraftNotice(null)}>
-            ×
-          </button>
-        </div>
-      )}
-      {letter.newerElsewhere && (
-        <div className="rr-notice rr-notice--warning" role="alert" data-cy="newer-letter">
-          <div className="rr-notice-text">
-            <strong>This report was changed somewhere else.</strong> Your changes here are not saved. Keep yours to
-            replace the newer version, or show the newer one and drop your changes here.
-          </div>
-          <button type="button" className="rpt-outline-button" onClick={() => void service.keepMyLetter()}>
-            Keep mine
-          </button>
-          <button type="button" className="rpt-outline-button" onClick={() => void service.showNewerLetter()}>
-            Show newer
-          </button>
-        </div>
-      )}
-      {replaced && (
-        <div className="rr-notice" role="status" data-cy="letter-replaced">
-          <div className="rr-notice-text">
-            {replaced.signed
-              ? `This report was signed somewhere else, so the signed version is shown.${replaced.lost ? ' Your changes here were not saved.' : ''}`
-              : 'This report was changed somewhere else, so the newer version is shown.'}
-          </div>
-          <button type="button" className="rpt-icon-button" aria-label="Dismiss" onClick={() => setReplaced(null)}>
-            ×
-          </button>
-        </div>
-      )}
-      {letter.leftUnsaved && (
-        <div className="rr-notice rr-notice--warning" role="alert" data-cy="left-autosave-failed">
-          <div className="rr-notice-text">
-            <strong>Your last changes to the previous report are not saved yet.</strong> They are kept here and
-            tried again on their own, and when you open that report again.
-          </div>
-          <button type="button" className="rpt-outline-button" onClick={() => void service.retrySave()}>
-            Try again
-          </button>
-        </div>
-      )}
-      {leftNotice && (
-        <div className="rr-notice rr-notice--warning" role="alert" data-cy="left-autosave-lost">
-          <div className="rr-notice-text">
-            <strong>{leftNotice.title}.</strong> {leftNotice.messages[0]}
-          </div>
-          <button type="button" className="rpt-icon-button" aria-label="Dismiss" onClick={() => setLeftNotice(null)}>
-            ×
-          </button>
-        </div>
-      )}
-      {notice && (
-        <div className="rr-notice" role="status">
-          <div className="rr-notice-text">
-            {notice.shown
-              ? `${notice.findings.length} finding${notice.findings.length === 1 ? '' : 's'} did not fit a field in this template and ${notice.findings.length === 1 ? 'was' : 'were'} added under Other.`
-              : `${notice.findings.length} finding${notice.findings.length === 1 ? '' : 's'} did not fit a field in this template, and the template has no Other field to hold ${notice.findings.length === 1 ? 'it' : 'them'}:`}
-            {!notice.shown && (
-              <ul>
-                {notice.findings.map(finding => (
-                  <li key={String(finding.itemID)}>
-                    {finding.organ ? `${finding.organ}: ` : ''}
-                    {finding.itemText}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <button type="button" className="rpt-icon-button" aria-label="Dismiss" onClick={() => setNotice(null)}>
-            ×
-          </button>
-        </div>
-      )}
+      <PanelNotices notices={notices} />
     </div>
   );
 }

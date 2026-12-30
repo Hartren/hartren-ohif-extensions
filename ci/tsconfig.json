@@ -17,6 +17,7 @@
     "../extensions/ohif-reporting-extension/src/sdk/viewerAdapterContract.ts",
     "../extensions/ohif-reporting-extension/src/sdk/ohifLaunchContext.ts",
     "../extensions/ohif-reporting-extension/src/sdk/hartrenConfig.ts",
-    "../extensions/ohif-reporting-extension/src/sdk/CandidateViewportBridge.ts"
+    "../extensions/ohif-reporting-extension/src/sdk/CandidateViewportBridge.ts",
+    "../extensions/ohif-reporting-extension/src/types/hartren-packages.d.ts"
   ]
 }

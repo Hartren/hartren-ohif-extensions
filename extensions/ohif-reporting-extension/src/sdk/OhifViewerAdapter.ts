@@ -272,6 +272,20 @@ export interface OhifViewerAdapterOptions {
   readonly enableRefinement?: boolean;
 }
 
+const AUXILIARY_MODALITIES = new Set(['SR', 'PR', 'KO', 'SEG', 'DOC', 'OT']);
+
+function modalityText(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    const items = value
+      .map(v => text(v))
+      .filter((v): v is string => Boolean(v));
+    if (items.length === 0) return undefined;
+    const primary = items.find(m => !AUXILIARY_MODALITIES.has(m.toUpperCase()));
+    return primary ?? items[0];
+  }
+  return text(value);
+}
+
 export class OhifViewerAdapter implements ViewerAdapter {
   readonly id = 'ohif';
   get capabilities(): AdapterCapabilities {
@@ -362,7 +376,7 @@ export class OhifViewerAdapter implements ViewerAdapter {
     const set = sets.find(ds => ds?.StudyInstanceUID === studyInstanceUid);
     const instance = set?.instances?.[0] ?? set?.instance;
     const accessionNumber = text(instance?.AccessionNumber) ?? this.getLaunchContext()?.study.accessionNumber;
-    const modality = text(instance?.ModalitiesInStudy) ?? text(instance?.Modality);
+    const modality = modalityText(instance?.ModalitiesInStudy) ?? modalityText(instance?.Modality);
     const description = text(instance?.StudyDescription);
     const bodyPart = text(instance?.BodyPartExamined);
     return {

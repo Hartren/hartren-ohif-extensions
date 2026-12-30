@@ -23,6 +23,7 @@ describe('ReportingColumn uses the stale hint', () => {
   const source = fs.readFileSync(path.join(__dirname, '../../src/ReportingColumn/ReportingColumn.tsx'), 'utf8');
 
   it('shows the hint when captured data is newer than the letter, and hides it while generating or signed', () => {
-    expect(source).toMatch(/<PreviewStaleHint show=\{state\.isStale && !state\.updating && !signed\} \/>/);
+    expect(source).toMatch(/const stale = !!state\.isStale && !state\.updating && !signed;/);
+    expect(source).toMatch(/<PreviewStaleHint show=\{stale\}/);
   });
 });

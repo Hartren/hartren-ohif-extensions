@@ -30,6 +30,20 @@
   /* section labels on paper: the brand's #8c7350 is 4.1:1 there, this one passes 4.5:1 */
   --rpt-paper-label: #7a6340;
   --rpt-danger: #e08a7a;
+  /* Shared panel tokens. Hosts override them here or through reporting.presentation.theme. */
+  --rpt-on-gold: #1c2430;
+  --rpt-warning: #e5a84d;
+  --rpt-accent-soft: color-mix(in srgb, var(--rpt-gold) 16%, transparent);
+  --rpt-warning-soft: color-mix(in srgb, var(--rpt-warning) 12%, var(--rpt-header));
+  --rpt-danger-soft: color-mix(in srgb, var(--rpt-danger) 14%, var(--rpt-header));
+  --rpt-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --rpt-radius: 8px;
+  --rpt-control-h: 28px;
+  --rpt-control-h-lg: 32px;
+  --rpt-gutter: 12px;
+  --rpt-section-gap: 18px;
+  --hartren-ai-hl: var(--rpt-gold);
+  accent-color: var(--rpt-gold);
 
   position: relative;
   display: flex;
@@ -244,16 +258,18 @@ html.rpt-compact .rpt-resize {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 6px var(--rpt-gutter);
   background: var(--rpt-header);
   border-bottom: 1px solid var(--rpt-line);
+  min-height: 44px;
+  box-sizing: border-box;
 }
 
 .rpt-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -268,27 +284,32 @@ html.rpt-compact .rpt-resize {
 
 .rpt-title-text h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--rpt-text);
   letter-spacing: 0.01em;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Who the report is for: patient, id and study date. It is also the first line of the letter. */
 .rpt-study {
-  margin: 1px 0 0;
+  margin: 0;
   max-width: 230px;
   overflow: hidden;
   color: var(--rpt-muted);
-  font-size: 12px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 14px;
 }
 
 .rpt-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
@@ -299,10 +320,10 @@ html.rpt-compact .rpt-resize {
 .rpt-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: 5px;
+  padding: 2px 8px;
   border: 1px solid var(--rpt-line-strong);
-  border-radius: 999px;
+  border-radius: var(--rpt-radius);
   color: var(--rpt-gold);
   font-size: 12px;
   line-height: 1.5;
@@ -325,7 +346,7 @@ html.rpt-compact .rpt-resize {
 .rpt-status-signed {
   border-color: var(--rpt-gold);
   background: var(--rpt-gold);
-  color: #1c2430;
+  color: var(--rpt-on-gold);
   font-weight: 600;
 }
 
@@ -341,13 +362,14 @@ html.rpt-compact .rpt-resize {
   background: transparent;
   color: var(--rpt-text);
   border: 1px solid var(--rpt-line-strong);
-  border-radius: 8px;
-  padding: 5px 11px;
+  border-radius: var(--rpt-radius, 8px);
+  padding: 3px 10px !important;
   cursor: pointer;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
+  line-height: 16px;
 }
 
 /* The one action a dialog or a panel is about: gold, with ink text (6.7:1). */
@@ -355,7 +377,7 @@ html.rpt-compact .rpt-resize {
 .rpt-outline-button[data-emphasis='true'] {
   background: var(--rpt-gold);
   border-color: var(--rpt-gold);
-  color: #1c2430;
+  color: var(--rpt-on-gold);
   font-weight: 600;
 }
 
@@ -363,7 +385,7 @@ html.rpt-compact .rpt-resize {
 .rpt-outline-button[data-emphasis='true']:hover:not(:disabled) {
   background: color-mix(in srgb, var(--rpt-gold) 88%, white);
   border-color: color-mix(in srgb, var(--rpt-gold) 88%, white);
-  color: #1c2430;
+  color: var(--rpt-on-gold);
 }
 
 /* Icon buttons in the header: compact, borderless by default. */
@@ -371,12 +393,12 @@ html.rpt-compact .rpt-resize {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--rpt-control-h, 28px);
+  height: var(--rpt-control-h, 28px);
   padding: 0;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--rpt-radius, 8px);
   cursor: pointer;
   color: var(--rpt-muted, #9aa6b6);
   font-size: 16px;
@@ -386,7 +408,7 @@ html.rpt-compact .rpt-resize {
 
 /* Expand ↔ Dock: gold so it reads as the primary layout control. */
 .rpt-toggle {
-  color: var(--rpt-gold, #c4a574);
+  color: var(--rpt-muted, #9aa6b6);
 }
 
 .rpt-icon-button:hover {
@@ -415,7 +437,7 @@ html.rpt-compact .rpt-resize {
 }
 
 .rpt-column button:disabled {
-  opacity: 0.45;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -426,7 +448,7 @@ html.rpt-compact .rpt-resize {
   background: transparent;
   color: var(--rpt-gold);
   border: 1px solid var(--rpt-gold-dim);
-  border-radius: 8px;
+  border-radius: var(--rpt-radius);
   padding-left: 14px;
   padding-right: 14px;
   font-size: 12px;
@@ -440,7 +462,7 @@ html.rpt-compact .rpt-resize {
 .rpt-sign[data-emphasis='true'] {
   background: var(--rpt-gold);
   border-color: var(--rpt-gold);
-  color: #1c2430;
+  color: var(--rpt-on-gold);
 }
 
 .rpt-sign[data-emphasis='true']:hover:not(:disabled) {
@@ -448,7 +470,7 @@ html.rpt-compact .rpt-resize {
 }
 
 .rpt-sign[aria-disabled='true'] {
-  opacity: 0.55;
+  opacity: 0.65;
   cursor: default;
 }
 
@@ -456,7 +478,8 @@ html.rpt-compact .rpt-resize {
 .rpt-chips {
   display: flex;
   align-items: center;
-  padding: 4px 12px 8px;
+  padding: 0;
+  min-width: 0;
 }
 
 /* The track holds both tabs in one visual unit */
@@ -464,11 +487,12 @@ html.rpt-compact .rpt-resize {
   display: flex;
   align-items: center;
   background: var(--rpt-header);
-  border-radius: 8px;
-  padding: 3px;
-  gap: 5px;
+  border-radius: var(--rpt-radius);
+  padding: 2px;
+  gap: 2px;
   flex: 1 1 auto;
   min-width: 0;
+  border: 1px solid var(--rpt-line);
 }
 
 /* Individual tab — no borders, no padding carried over from .rpt-chip base */
@@ -506,9 +530,9 @@ html.rpt-compact .rpt-resize {
 
 /* Active tab: slightly raised card look */
 .rpt-chip-active {
-  background: var(--rpt-panel) !important;
+  background: var(--rpt-accent-soft) !important;
   color: var(--rpt-gold) !important;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
 }
 
 .rpt-chip:hover:not(.rpt-chip-active) {
@@ -706,7 +730,6 @@ html.rpt-compact .rpt-resize {
  * warning's "Do not show this again". The box and its text always sit together: the viewer's global
  * styles must not stretch the box or spread the two apart on a phone.
  */
-.rpt-auto-generate,
 .rpt-dont-show {
   display: inline-flex;
   align-items: center;
@@ -718,25 +741,14 @@ html.rpt-compact .rpt-resize {
   font-size: 12px;
   text-align: left;
 }
-.rpt-auto-generate input,
 .rpt-dont-show input {
   flex: 0 0 auto;
   width: auto;
   margin: 0;
 }
-.rpt-auto-generate span,
 .rpt-dont-show span {
   flex: 0 1 auto;
   min-width: 0;
-}
-.rpt-auto-generate {
-  flex: 0 0 auto;
-  margin-left: 10px;
-  white-space: nowrap;
-  color: var(--rpt-muted, inherit);
-  font-weight: 400;
-  letter-spacing: normal;
-  text-transform: none;
 }
 .rpt-dont-show {
   margin-top: 10px;
@@ -747,8 +759,8 @@ html.rpt-compact .rpt-resize {
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(176, 106, 32, 0.45);
-  background: rgba(176, 106, 32, 0.12);
+  border: 1px solid color-mix(in srgb, var(--rpt-warning, #e5a84d) 60%, transparent);
+  background: color-mix(in srgb, var(--rpt-warning, #e5a84d) 14%, transparent);
   font-size: 13px;
   text-align: left;
 }
@@ -783,8 +795,8 @@ html.rpt-compact .rpt-resize {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 5px;
-  padding: 10px 12px 12px;
+  gap: 6px;
+  padding: 6px var(--rpt-gutter);
   background: var(--rpt-header);
   border-top: 1px solid var(--rpt-line);
   container-type: inline-size;
@@ -892,12 +904,12 @@ html.rpt-compact .rpt-resize {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 0;
-  z-index: 15;
+  z-index: 40;
   width: max-content;
   max-width: min(240px, 80vw);
   padding: 6px 9px;
   border: 1px solid var(--rpt-line-strong);
-  border-radius: 6px;
+  border-radius: var(--rpt-radius);
   background: var(--rpt-header);
   color: var(--rpt-text);
   font-size: 12px;
@@ -960,14 +972,11 @@ html.rpt-compact .rpt-resize {
 }
 
 /* ---- Template picker, above both views ---- */
-.rpt-order {
-  padding: 6px 12px 0;
-  flex-shrink: 0;
-}
 
 .rpt-template {
   flex-shrink: 0;
-  padding: 2px 12px 6px;
+  padding: 0;
+  min-width: 0;
 }
 
 .rpt-template .rr-template-row {
@@ -1024,9 +1033,9 @@ html.rpt-compact .rpt-resize {
   min-width: 100px;
   background: var(--rpt-header);
   border: 1px solid var(--rpt-line-strong);
-  border-radius: 10px;
+  border-radius: var(--rpt-radius);
   overflow: hidden;
-  z-index: 10;
+  z-index: 40;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
@@ -1079,33 +1088,8 @@ html.rpt-compact .rpt-resize {
   fill: var(--rpt-gold, #c4a574);
 }
 
-/*
- * ---- Expanded ----
- * Header, content and footer all span the full width of the column. The two report views are
- * shown side by side: Report data on the left, the letter (Preview) on the right.
- * Docked and rail keep the single-view layout with the Report data / Preview tabs.
- */
-/* Column headings that stand in for the chips */
-.rpt-split-heads {
-  display: grid;
-  grid-template-columns: var(--rpt-split-left) 1fr;
-  padding: 4px 0 8px;
-}
 
-.rpt-split-head--preview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 
-.rpt-split-head {
-  padding: 0 12px;
-  color: var(--rpt-muted, #9aa6b6);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
 
 /*
  * Where the letter stands with the server (no Save button: it saves itself). Quiet while it saves or
@@ -1123,26 +1107,66 @@ html.rpt-compact .rpt-resize {
 }
 
 .rpt-save-status[data-state='failed'] {
-  color: #f2a7a7;
-  border: 1px solid rgba(242, 120, 120, 0.55);
-  border-radius: 6px;
-  padding: 4px 8px;
+  color: var(--rpt-danger);
+  border: 1px solid color-mix(in srgb, var(--rpt-danger) 60%, transparent);
+  border-radius: var(--rpt-radius);
+  padding: 5px 8px;
   cursor: pointer;
   font-weight: 600;
 }
 
 .rpt-save-status[data-state='failed']:hover {
-  background: rgba(242, 120, 120, 0.12);
+  background: var(--rpt-danger-soft);
 }
 
 /* Optional notice banner (shown only when noticeBanner is a non-empty string). */
-.rpt-notice-banner {
-  flex-shrink: 0;
-  padding: 5px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rpt-gold, #c4a574) 35%, transparent);
-  background: color-mix(in srgb, var(--rpt-gold, #c4a574) 10%, var(--rpt-header, #1c2430));
-  color: var(--rpt-gold, #c4a574);
-  font-size: 11px;
-  line-height: 1.35;
-  letter-spacing: 0.01em;
+
+/* ---- Compact chrome ---- */
+.rpt-header-slot, .rpt-overlay-slot { display: contents; }
+.rpt-status-group { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; }
+.rpt-status-group:not([data-chip]) .rpt-status { order: 1; }
+.rpt-status-group[data-chip] { gap: 0; border: 1px solid var(--rpt-line-strong); border-radius: var(--rpt-radius); }
+.rpt-status-group[data-chip][data-status='preliminary'] { border-color: var(--rpt-gold-dim); background: var(--rpt-accent-soft); }
+.rpt-status-group[data-chip][data-status='signed'] { border-color: var(--rpt-gold); }
+.rpt-status-group[data-chip] .rpt-status { border: 0; background: transparent; }
+.rpt-status-group[data-chip] .rpt-status-signed { background: transparent; color: var(--rpt-gold); font-weight: 500; }
+.rpt-status-group[data-chip] .rpt-save-status { display: inline-flex; align-items: center; margin-left: -3px; padding: 0 7px 0 0; }
+.rpt-save-status[data-chip] { color: var(--rpt-gold); }
+
+.rpt-layout-switch { display: inline-flex; gap: 2px; margin: 0 2px; padding: 2px; border: 1px solid var(--rpt-line-strong); border-radius: var(--rpt-radius); }
+.rpt-layout-switch button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--rpt-muted); cursor: pointer; }
+.rpt-layout-switch button[aria-pressed='true'] { background: var(--rpt-accent-soft); color: var(--rpt-gold); }
+
+.rpt-controls { position: relative; z-index: 25; display: flex; flex-shrink: 0; flex-direction: column; gap: 6px; padding: 4px var(--rpt-gutter); }
+.rpt-view-row { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--rpt-control-h); }
+.rpt-controls-slot { display: flex; margin-left: auto; }
+.rpt-controls-slot:empty { display: none; }
+.rpt-split-stale { margin-left: auto; color: var(--rpt-muted); font-size: 12px; white-space: nowrap; }
+.rpt-split-stale + .rpt-controls-slot { margin-left: 6px; }
+.rpt-controls[data-inline] { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.rpt-controls[data-inline] .rpt-template { flex: 0 1 300px; min-width: 180px; }
+.rpt-controls[data-inline] .rpt-view-row { flex: 1 1 auto; }
+.rpt-column[data-narrow] .rpt-chip { padding: 3px 7px !important; }
+.rpt-column[data-narrow] .rpt-header-actions .rpt-icon-button { width: 26px; }
+
+.rpt-footer .rpt-generate-split { flex: 0 1 auto; }
+.rpt-footer .rpt-generate-split .rpt-generate-wrap { flex: 0 1 auto; max-width: none; }
+.rpt-footer .rpt-split-toggle { flex: none; overflow: visible; padding: 0; }
+.rpt-generate-stale { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.rpt-footer .rpt-generate > span:not(.rpt-generate-stale) { flex: none; }
+.rpt-footer .rpt-prelim { flex-shrink: 0; }
+.rpt-signed-note { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--rpt-muted); font-size: 12px; line-height: 1.3; }
+.rpt-signed-note svg { flex: none; color: var(--rpt-gold); }
+.rpt-footer[data-signed] .rpt-signed-note { flex: 1 1 0; overflow-wrap: anywhere; }
+.rpt-footer[data-signed] .rpt-footer-gap { display: none; }
+.rpt-footer[data-signed] .rpt-export-menu { left: auto; right: 0; }
+.rpt-footer .rpt-signed-new { flex: 0 1 auto; max-width: 60%; }
+.rpt-signed-new span { overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 380px) {
+  /* Too narrow for one line: the stale state moves under the label. */
+  .rpt-footer .rpt-generate[data-stale] { display: inline-grid; grid-auto-flow: column; grid-template-rows: auto auto; column-gap: 4px; align-content: center; line-height: 1.15; }
+  .rpt-footer .rpt-generate[data-stale] > svg { grid-row: 1 / span 2; }
+  .rpt-footer .rpt-generate[data-stale] > span { grid-column: 2; }
+  .rpt-generate-stale { font-size: 10px; }
+  .rpt-generate-sep { display: none; }
 }
