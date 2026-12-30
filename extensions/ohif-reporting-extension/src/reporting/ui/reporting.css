@@ -2192,6 +2192,15 @@ button.rpt-notice-text { display: flex; flex: 1 1 auto; align-items: center; gap
 .rr-check-panel[data-mode='popover'] { position: absolute; top: 4px; right: var(--rpt-gutter, 12px); z-index: 18; width: min(400px, calc(100% - 24px)); border: 1px solid var(--rpt-line-strong, rgba(236, 232, 224, 0.2)); border-radius: var(--rpt-radius, 8px); box-shadow: var(--rpt-shadow, 0 10px 28px rgba(0, 0, 0, 0.5)); }
 .rr-check-panel[data-mode='inline'] { flex-shrink: 0; border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12)); }
 .rpt-column[data-layout='split'] .rr-check-panel[data-mode='drawer'] { left: var(--rpt-split-left, 40%); }
+/* The floating Assistant bar (z-index 9999) sits over the report in its default spot. While the
+   Report Check results are open, the viewport grid becomes its own stacking context at z-index 0,
+   so the viewport's layered elements (scrollbars at 10, the colorbar at 1000) stay inside it, and
+   the Assistant bar drops to z-index 1, above the grid and below the results. The results keep
+   their original level (18) inside the panel, so panel popovers and menus, such as the template
+   picker, Check report options, notice details and Download, stay above them. The Reporting column
+   keeps its own level, so on a narrow stage or phone (z-index 20) it still covers the grid. */
+.rpt-stage:has(.rr-check-panel:not([data-mode='inline'])) .rpt-grid { position: relative; z-index: 0; }
+.rpt-stage:has(.rr-check-panel:not([data-mode='inline'])) #floating-assistant { z-index: 1; }
 .rr-check-panel-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 3px 6px 3px var(--rpt-gutter, 12px); border-bottom: 1px solid var(--rpt-line, rgba(236, 232, 224, 0.12)); }
 .rr-check-head-gap { flex: 1; }
 .rr-check-again { white-space: nowrap; }

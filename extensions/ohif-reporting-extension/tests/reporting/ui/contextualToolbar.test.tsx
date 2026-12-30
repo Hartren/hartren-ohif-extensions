@@ -120,6 +120,57 @@ describe('contextual formatting toolbar', () => {
     expect(document.activeElement).toBe(reportBox());
   });
 
+  it.each(['Font', 'Size'])('Escape on an option of the open %s list closes only the list', async name => {
+    await mount();
+    await type('brain', 'Small nodule');
+    focusField(field('brain'), true);
+    const select = screen.getByRole('combobox', { name }) as HTMLSelectElement;
+    fireEvent.mouseDown(select);
+    const option = select.options[0];
+    act(() => option.focus());
+    fireEvent.mouseUp(select);
+    // With appearance: base-select, Chromium targets the key at the focused option.
+    fireEvent.keyDown(option, { key: 'Escape' });
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(toolbar()).toBeTruthy();
+    fireEvent.keyDown(select, { key: 'Escape' });
+    expect(toolbar()).toBeNull();
+    expect(document.activeElement).toBe(reportBox());
+  });
+
+  it('closes the toolbar on the Escape after the one that closed the colour picker', async () => {
+    await mount();
+    await type('brain', 'Small nodule');
+    focusField(field('brain'), true);
+    const colour = screen.getByLabelText('Text colour') as HTMLInputElement;
+    fireEvent.mouseDown(colour);
+    act(() => colour.focus());
+    fireEvent.mouseUp(colour);
+    // The native colour picker takes the Escape that closes it: only its keyup reaches the page.
+    fireEvent.keyUp(colour, { key: 'Escape' });
+    expect(toolbar()).toBeTruthy();
+    fireEvent.keyDown(colour, { key: 'Escape' });
+    fireEvent.keyUp(colour, { key: 'Escape' });
+    expect(toolbar()).toBeNull();
+    expect(document.activeElement).toBe(reportBox());
+  });
+
+  it('still closes only the colour picker on an Escape whose keydown reaches the page', async () => {
+    await mount();
+    await type('brain', 'Small nodule');
+    focusField(field('brain'), true);
+    const colour = screen.getByLabelText('Text colour') as HTMLInputElement;
+    fireEvent.mouseDown(colour);
+    act(() => colour.focus());
+    fireEvent.mouseUp(colour);
+    fireEvent.keyDown(colour, { key: 'Escape' });
+    fireEvent.keyUp(colour, { key: 'Escape' });
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(toolbar()).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(toolbar()).toBeNull();
+  });
+
   it('is reachable from the keyboard, returns to the field, and Escape dismisses only the toolbar', async () => {
     await mount();
     await type('brain', 'Small nodule');

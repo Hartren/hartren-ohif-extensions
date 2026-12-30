@@ -38,6 +38,11 @@ describe('DICOM SR conformant encoding', () => {
   it('reads the group-level image beside a SCOORD3D', () => {
     expect(srSummary(parseDicomSrDataset(srDoc([srText("121106", "Comment", "Synthetic nodule."), srImage("CONTAINS", { ConceptNameCodeSequence: srCode("121112", "DCM", "Source of Measurement") }), srNum([sr3d()])])))).toEqual([["Synthetic nodule."], "Finding", "1.2.3.30", "1.2.3.20", { kind: "patient", graphicType: "POLYLINE", points: [[1, 2, 3], [4, 5, 6]], sopClassUid: SR_CT, frameOfReferenceUid: "1.2.3.99" }, "103339001"]);
   });
+  it('reads a Comment finding from an export with the registered-root Device Observer UID', () => {
+    const doc = srDoc([srText("121106", "Comment", "Synthetic nodule."), srNum([sr2d()])], { observer: "1.3.6.1.4.1.68283.1.2" });
+    expect(srSummary(parseDicomSrDataset(doc))).toEqual([["Synthetic nodule."], "Finding", "1.2.3.30", "1.2.3.20", { kind: "image", graphicType: "POLYLINE", points: [[10, 20], [30, 40]], sopClassUid: SR_CT }, "103339001"]);
+  });
+
   it('still reads the earlier TEXT Finding and sibling image', () => {
     expect(srSummary(parseDicomSrDataset(srDoc([srText("121071", "Finding", "Synthetic nodule."), srNum([sr3d(), srImage("INFERRED FROM")])], { evidence: false })))).toEqual([["Synthetic nodule."], "Finding", "1.2.3.30", LEGACY_SERIES, null, "103339001"]);
   });

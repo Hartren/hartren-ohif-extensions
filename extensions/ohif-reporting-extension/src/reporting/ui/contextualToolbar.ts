@@ -60,8 +60,19 @@ function tabbableBefore(bar: HTMLElement | null): HTMLElement | null {
   return before.length ? before[before.length - 1] : null;
 }
 
-const isPicker = (element: EventTarget | null): element is HTMLElement =>
-  element instanceof HTMLSelectElement || (element instanceof HTMLInputElement && element.type === 'color');
+const isColorInput = (element: Element | null): element is HTMLInputElement =>
+  element instanceof HTMLInputElement && element.type === 'color';
+
+/**
+ * The Font or Size select or the colour input that `target` belongs to. With `appearance: base-select`,
+ * Chromium moves focus into the open list, so keys pressed there target an `<option>`.
+ */
+function pickerOf(target: EventTarget | null): HTMLElement | null {
+  const element = elementOf(target instanceof Node ? target : null);
+  if (!element) return null;
+  if (element instanceof HTMLSelectElement || isColorInput(element)) return element;
+  return element.closest('select');
+}
 
 function pickerIsOpen(element: HTMLElement): boolean {
   try {
@@ -91,6 +102,8 @@ export function useContextualToolbar({
   const fieldRef = useRef<HTMLElement | null>(null);
   const dismissed = useRef<HTMLElement | null>(null);
   const picker = useRef<HTMLElement | null>(null);
+  // The native colour picker takes the Escape that closes it, so the page sees only that key's keyup.
+  const colorPicker = useRef(false);
   const pressing = useRef(false);
 
   const show = useCallback((next: HTMLElement | null) => {
@@ -98,6 +111,7 @@ export function useContextualToolbar({
     setField(next);
     if (!next) {
       picker.current = null;
+      colorPicker.current = false;
       setPlacement(null);
     }
   }, []);
@@ -160,13 +174,21 @@ export function useContextualToolbar({
       pressing.current = inBar(event.target);
       if (pressing.current) {
         controller.keepSelection();
-        picker.current = isPicker(event.target) ? event.target : (event.target as Element).closest?.('label')?.querySelector('input') ?? null;
+        const pressed = pickerOf(event.target) ?? (event.target as Element).closest?.('label')?.querySelector('input') ?? null;
+        picker.current = pressed;
+        colorPicker.current = isColorInput(pressed);
         return;
       }
       picker.current = null;
+      colorPicker.current = false;
       if (!inRoot(event.target)) {
         dismissed.current = null;
         show(null);
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && colorPicker.current && isColorInput(pickerOf(event.target))) {
+        colorPicker.current = false;
       }
     };
     const onPointerUp = () => {
@@ -192,6 +214,7 @@ export function useContextualToolbar({
     doc.addEventListener('mousedown', onPointerDown, true);
     doc.addEventListener('pointerup', onPointerUp, true);
     doc.addEventListener('mouseup', onPointerUp, true);
+    doc.addEventListener('keyup', onKeyUp, true);
     doc.addEventListener('selectionchange', onSelection);
     root.addEventListener('click', onClick);
     return () => {
@@ -201,6 +224,7 @@ export function useContextualToolbar({
       doc.removeEventListener('mousedown', onPointerDown, true);
       doc.removeEventListener('pointerup', onPointerUp, true);
       doc.removeEventListener('mouseup', onPointerUp, true);
+      doc.removeEventListener('keyup', onKeyUp, true);
       doc.removeEventListener('selectionchange', onSelection);
       root.removeEventListener('click', onClick);
     };
@@ -268,10 +292,17 @@ export function useContextualToolbar({
   const onBarKeyDown = (event: React.KeyboardEvent) => {
     if (!field || !controller) return;
     const target = event.target;
+    const pickerControl = pickerOf(target);
     if (event.key === 'Escape') {
-      if (isPicker(target) && (pickerIsOpen(target) || picker.current === target)) {
+      const closesPicker = !!pickerControl && (
+        isColorInput(pickerControl)
+          ? colorPicker.current
+          : pickerIsOpen(pickerControl) || picker.current === pickerControl
+      );
+      if (closesPicker) {
         // The first Escape closes the picker only.
         picker.current = null;
+        colorPicker.current = false;
         event.stopPropagation();
         window.setTimeout(() => controller.focusSelection(), 0);
         return;
@@ -282,8 +313,9 @@ export function useContextualToolbar({
       show(null);
       return;
     }
-    if (isPicker(target) && (event.key === 'Enter' || event.key === ' ' || (event.altKey && event.key === 'ArrowDown'))) {
-      picker.current = target;
+    if (pickerControl && (event.key === 'Enter' || event.key === ' ' || (event.altKey && event.key === 'ArrowDown'))) {
+      picker.current = pickerControl;
+      colorPicker.current = isColorInput(pickerControl);
       return;
     }
     const tools = Array.from(barRef.current?.querySelectorAll<HTMLElement>(TOOLS) ?? []);
@@ -313,6 +345,7 @@ export function useContextualToolbar({
   const afterCommand = (control: HTMLElement | null, keepFocus: boolean, picking = false) => {
     if (!fieldRef.current || !controller) return;
     picker.current = picking ? control : null;
+    if (!picking || !isColorInput(control)) colorPicker.current = false;
     controller.keepSelection();
     if (keepFocus && control) {
       control.focus();

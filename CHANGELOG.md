@@ -4,6 +4,17 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.3.3-dev.8] - 2026-12-29
+
+Dev prerelease.
+
+### Fixed
+
+- Escape in an open Font or Size list of the formatting toolbar closes only the list, including when focus is on an option of a customizable select. The Escape after the one that closes the text colour picker closes the toolbar, so two Escapes are enough.
+- The Report Check results header no longer offers Check again, which could not run a new check while results were shown. When a check fails, the header offers Try again, which runs the check again.
+- The open Report Check results drawer and popover are shown above the floating Assistant bar, on desktop, narrow stages and phones. While the results are open, the viewport grid becomes its own stacking context, so the viewport's layered elements stay under the report and the Assistant bar, and the Assistant bar sits above the grid and behind the results. The results keep their original level inside the panel, so the template picker, Check report options, notice details and Download menu stay above the results. The Reporting column keeps its own level, so on a narrow stage or phone it still covers the grid. Dialogs stay on top.
+- The @hartren/reporting-ui dependency is 0.5.0-dev.6, so DICOM SR import reads Comment findings from exports with the Device Observer UID under the registered Hartren OID root (1.3.6.1.4.1.68283.1.2).
+
 ## [0.3.3-dev.7] - 2026-12-29
 
 Dev prerelease.

@@ -159,32 +159,42 @@ describe('Report Check drawer', () => {
     expect(panel()).toBeNull();
   });
 
-  it('keeps reopening and rerunning as separate actions', () => {
+  it('keeps reopening separate from checking, and offers Try again only after a failed check', () => {
     const { service, set } = fake(null);
     render(<Host><Controls service={service} /></Host>);
     expect(screen.queryByTestId('check-report-again')).toBeNull();
     fireEvent.click(check());
     expect(service.checkReport).toHaveBeenCalledTimes(1);
     set({ result: three });
-    // Open results: the drawer header offers a rerun.
-    const again = screen.getByRole('button', { name: 'Check again' });
-    fireEvent.click(again);
-    expect(service.checkReport).toHaveBeenCalledTimes(2);
-    set({ loading: true });
-    expect((screen.getByRole('button', { name: 'Check again' }) as HTMLButtonElement).disabled).toBe(true);
-    set({ loading: false, result: { ...three } });
+    // Open results: no rerun action, and no "Check again".
+    expect(screen.queryByTestId('check-report-again')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Collapse report check' }));
     // Collapsed: the indicator reopens the same results without a new check.
     fireEvent.click(check());
     expect(panel()).toBeTruthy();
-    expect(service.checkReport).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-    expect(service.checkReport).toHaveBeenCalledTimes(3);
+    expect(service.checkReport).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('check-report-again')).toBeNull();
     // Dismissed entirely: Check report runs a check again.
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss report check' }));
-    expect(screen.queryByTestId('check-report-again')).toBeNull();
     fireEvent.click(check());
-    expect(service.checkReport).toHaveBeenCalledTimes(4);
+    expect(service.checkReport).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows Try again only when the check failed, and it reruns the check', () => {
+    const { service, set } = fake(null);
+    render(<Host><Controls service={service} /></Host>);
+    set({ error: "Couldn't check the report right now." });
+    expect(screen.getByRole('alert').textContent).toBe("Couldn't check the report right now.");
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    fireEvent.click(retry);
+    expect(service.checkReport).toHaveBeenCalledTimes(1);
+    expect(service.checkReport).toHaveBeenCalledWith({ background: false });
+    set({ loading: true });
+    expect((screen.getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled).toBe(true);
+    set({ loading: false, error: '', result: three });
+    expect(panel()).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('drops the count of stale results and opens new ones', () => {

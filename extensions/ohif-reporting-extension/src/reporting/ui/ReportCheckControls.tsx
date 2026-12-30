@@ -104,16 +104,18 @@ export default function ReportCheckControls({
         <strong>{REPORT_CHECK_HEADING}</strong>
         {result && count > 0 && <span className="rr-check-total">{count}</span>}
         <span className="rr-check-head-gap" />
-        <button
-          type="button"
-          className="rpt-notice-action rr-check-again"
-          data-testid="check-report-again"
-          disabled={state.loading}
-          title="Run the check again"
-          onClick={() => void service.checkReport?.({ background: false })}
-        >
-          Check again
-        </button>
+        {error && !result && (
+          <button
+            type="button"
+            className="rpt-notice-action rr-check-again"
+            data-testid="check-report-again"
+            disabled={state.loading}
+            title="Run the check again"
+            onClick={() => void service.checkReport?.({ background: false })}
+          >
+            Try again
+          </button>
+        )}
         {overlay && (
           <button type="button" className="rpt-icon-button" aria-label="Collapse report check" title="Collapse" onClick={() => collapse(true)}>
             {mode === 'drawer' ? <ChevronDownIcon /> : <ChevronUpIcon />}
