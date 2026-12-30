@@ -1,5 +1,9 @@
 # Changelog
 
+All notable changes to the Hartren Assistant and Reporting extensions for OHIF are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
@@ -28,10 +32,6 @@
 - DICOM SR import reads Comment findings from exports with the Device Observer UID under the registered Hartren OID root (`1.3.6.1.4.1.68283.1.2`).
 
 The entries below record the dev prereleases that make up this release.
-
-All notable changes to the Hartren Assistant and Reporting extensions for OHIF are documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
 ## [0.3.3-dev.8] - 2026-12-29
 
