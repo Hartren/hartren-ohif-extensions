@@ -216,3 +216,136 @@ Dev prerelease.
 ## 0.3.0 - 2026-12-25
 
 ### Added
+- **Prior lesion comparison.** Report data shows a **Prior lesion comparison** table when the report has a prior (a prior report or prior-timepoint candidates) and reviewed current lesions. Rows come from the prior-comparison endpoint and show the lesion, prior and current measurements (including SUVmax), the change, and the match status; unmatched lesions show "No prior match, confirm". Selecting a row (click, Enter or Space) jumps the viewport to that lesion and highlights its overlay through the candidate viewport bridge, and scrolls to its Report data row. Generate sends the rows as comparison facts so the draft follows the matched deltas.
+- Prior lesion comparison rows are cleared when another session opens, a response for a previous report or an older refresh is dropped, and Generate sends comparison facts only when the rows were loaded for the open report from its current report data (after a review edit, the rows are sent again once the comparison is reloaded).
+- **Candidate review in Report data.** External image-AI and DICOM SR candidates show a provenance badge (for example "From external AI" or "From DICOM SR" with the model name and version) and Accept / Reject controls. Rejected candidates move to a collapsed Rejected candidates section with Restore.
+- **Candidate jump and overlay.** `CandidateViewportBridge` and `OhifViewerAdapter` are wired into the Reporting panel, so clicking a candidate jumps the active viewport to its series, instance and frame and highlights its geometry overlay (`box`, `seg` or `slice-range`). The overlay is removed on unmount and when a candidate is rejected.
+- **Box and slice-range overlays.** `OhifViewerAdapter.showOverlay` and `clearOverlay` support `BoundingBox` (`kind: 'box'`) and `SliceRange` (`kind: 'slice-range'`) overlays alongside `SegRef`, navigating to the target image or the middle slice of the range. The default box overlay projects image-space box corners to viewport canvas coordinates and re-projects on camera, image and resize changes. A box whose image is not the one displayed is not drawn. An optional `overlayRenderer` can draw the overlay instead.
+- **Optional refinement hook.** `invokeRefinement(candidate, prompt?)` and `CandidateViewportBridge.onRefine` run a registered refinement provider. Refinement is off by default and does nothing when it is disabled or no provider is registered.
+- **External image-AI viewer bridge and SEG overlay support.** `OhifViewerAdapter` now advertises the `showOverlay` capability (`refinement` stays `false` until interactive refinement runs) and implements `showOverlay` (highlighting loaded DICOM SEG segmentations via `segmentationService` by series, SOP instance, segment number, or tracking identifier, with graceful no-op handling for bounding-box and slice-range overlays), `clearOverlay`, and `registerRefinementHook`. Added `CandidateViewportBridge` to connect candidate jump and overlay actions to `ViewerAdapter`.
+- **Automatic prior reports.** Prior reports from the matching HL7 order, and FHIR priors for an active SMART on FHIR launch, load into Report data's Prior reports when a study or order opens. `reporting.autoLoadPriors` turns this off. `reporting.priorLookbackYears` sets how far back the FHIR lookup searches, and `reporting.getSmartPriorsContext` lets the host supply the SMART launch credentials.
+- **Assistant safety-filter message.** A turn that fails because the AI service's safety filter blocked it shows that message in the chat instead of the generic failure line.
+
+- **Configurable Assistant suggestion chips.** `hartren.reporting.suggestions` (or top-level `hartren.suggestions`) sets the suggestion chips under the greeting in the empty Assistant chat. No chips are configured by default, so the chip row is hidden. A `suggestions=<JSON array of strings>` value in the viewer address fragment takes precedence over the configuration and is read again when the fragment changes (at most 12 chips, 200 characters each).
+- **Confirmation before Generate with no findings.** Clicking Generate when Report data holds no dictated clinical findings asks for confirmation first ("No findings dictated"). Cancel, Escape, or a backdrop click leaves the report unchanged; confirming generates the report with the template defaults, which are labeled as template defaults.
+
+### Changed
+- The Reporting extension and the CI test install use `@hartren/reporting` 0.3.0 and `@hartren/reporting-ui` 0.4.0. `@hartren/reporting-ui` 0.4.0 adds the Prior lesion comparison table in Report data and `--hartren-*` theming with a built-in light preset and `theme-tokens` overrides, custom branding (`brand-logo`, `brand-name` and a `brand` slot) for `<hartren-reporting>`, the admin-only batch `.zip` template import, and the fix for the reporting panel header date overlapping the status pill at narrow container widths.
+
+- Uses `@hartren/reporting-ui` 0.2.2.
+- The report preview formatting toolbar is hidden unless the host sets `hartren.reporting.showFormattingToolbar: true` (or top-level `hartren.showFormattingToolbar: true`).
+- **+ New** in the Assistant chat asks "Start a new report?" when the open report has data. Cancel keeps the report as it is.
+
+- **Viewer configuration under `window.config.hartren`.** Host options (`preset`, `webUrl`, `templateBuilderUrl`, `reportingWebUrl`, `reportApiUrl`, `hostOrigins`, `showInvestigationalUseDialog`, `hostMicControl`, `layout`, `reporting`, `labels`) are read from `window.config.hartren`, with backward-compatible fallbacks for the legacy top-level keys. `preset: 'playground'` replaces `?playground=1`, which still works as a deprecated alias. `webUrl`, `templateBuilderUrl` and `reportingWebUrl` accept only `https:` URLs, `http:` on localhost or 127.0.0.1, or root-relative paths; other values fall back to the default.
+- **Session, FHIRcast and Sign options.** `hartren.sessionStartMode`, `hartren.fhircast` and `hartren.allowSign` configure when a report session starts, whether the viewer follows FHIRcast, and whether Sign is offered.
+- **Report merge fields.** Template placeholders are filled from the report's merge context (study, order and report fields), the merge context is fetched with the report, and stale merge context is dropped after a report switch. Report fields stay live after Prelim.
+
+- **DICOM SR import.** Dropping a TID 1500 measurement report or a TID 2000 text report DICOM SR (.dcm) in Report data adds its measurements as findings, or its text as a prior report. TID 1500 and TID 2000 structured reports already in the study are detected and offered the same way.
+- **DICOM SR export.** A report can be downloaded as a DICOM SR (.dcm).
+- **Finding-measurement links in the draft and exports.** Measurement links on findings are kept in the generated draft, a link whose measurement value was edited is flagged, and the links are carried into the exports.
+- **HTML prior reports.** Prior report uploads accept HTML files (.html, .htm), with HTML-specific messages when a file cannot be read.
+
+### Changed
+
+- Uses `@hartren/reporting-ui` 0.1.3 and `@hartren/assistant-js` 4.0.0-sdk.2.
+- Uses `@hartren/reporting-ui` 0.2.1.
+- OHIF 3.14 support alongside OHIF 3.13. The installer no longer writes a "version" into its `pluginConfig.json` entries, because OHIF 3.14 rejects that field; running the installer again updates entries an older installer wrote. The chatbot, speaker, muted speaker and generate-report icons are inline React components instead of named `ReactComponent` SVG imports, which OHIF 3.14 cannot load. The two extensions accept React 18 and React 19 (`react`/`react-dom` peer range `>=18.3.1 <20`).
+
+### Fixed
+- **Typing in the report document no longer triggers viewer shortcuts.** The viewer binds its shortcuts on the document and skips keys whose target is an editable element. A key whose target is a non-editable node inside the report document (`.rr-doc`, for example a section title marked `contenteditable="false"`), or a target inside a closed shadow root, was treated as a viewport key, so letters such as `r`, `l` or `c` ran viewport commands and were cancelled instead of being typed. The Reporting extension now checks the whole composed path of each key event and pauses the viewer's shortcuts for that key when it starts in `.rr-doc` or in an editable field of the Reporting panel, including editable content inside a shadow root. The key event is not stopped or cancelled, so the editor and its own shortcuts keep working, and viewport shortcuts work again for keys pressed outside editable areas.
+- Switching the active report or study now clears the previous candidate overlay from the viewport. The Reporting panel stays mounted across session changes, so the overlay is cleared whenever the session changes, not only on unmount or candidate rejection.
+- Candidate finding text is no longer wrapped in a jump button, so the markup has no nested button and clicking "Show more" expands the text without jumping the viewport. The candidate provenance badge (or a "Show in viewer" link when there is no badge) jumps to the candidate.
+- **External image-AI SEG overlay.** When two SEG overlay requests overlap while the segmentation representation is loading, the older request no longer removes a representation that the newer overlay on the same segmentation is using, and `clearOverlay` still removes it afterwards. When an overlay reveals a segment that was hidden on a representation that was already on the viewport, `clearOverlay` hides that segment again.
+- **Generate with no usable session.** Generate tells the user why nothing happened when there is no usable report session.
+- **Automatic microphone start.** When the host starts the microphone on load, a failure of that start no longer shows a dictation error toast.
+
+- Starting dictation with the mic button before the Reporting panel or the Assistant chat panel was opened now opens or resumes the session of the study on screen first, so the dictated turns attach to a session. A stop, turning the Assistant off, or another study opened meanwhile cancels that pending start.
+- The mic does not start dictation on a signed report.
+- The Reporting panel no longer shows "Order status is unavailable." with a Try again button when the signed-in token is not allowed to use orders (HTTP 403). The order status stays hidden, as it does when orders are off for the tenant.
+- Generated report measurement links match the right measurement more reliably, including values with decimals, and a mismatch between a link and its measurement is detected correctly.
+
+- `OhifStudyNavigator` keeps a relative viewer address without a leading slash (`viewer?...`) relative when it drops a stale `?StudyInstanceUIDs=` query value, and treats any URL scheme as absolute.
+- `OhifViewerAdapter.showImage` ignores an instance that is not in the matching series instead of showing the series' first image, and ignores a rejected scroll from the viewport.
+
+### Added
+
+- **Show what another app selects.** `OhifViewerAdapter.showImage` (capability `showImage`) shows an image in the active viewport: it scrolls the viewport when it already shows the series, or loads the series at that image (the frame, for a multi-frame instance); an image the viewer does not have is ignored. `startOhifSelectionBridge` follows FHIRcast selections from the Reporting SDK (`DiagnosticReport-select`): a measurement made in this viewer is focused, anything else is shown by its image, and the matching Report data rows go to an optional highlight callback.
+- **Follow a FHIRcast hub in the viewer.** `OhifStudyNavigator` opens the study a launch context source names (for example a FHIRcast hub through the Reporting SDK): `?StudyInstanceUIDs=` for a known study, the accession launch for an accession-only one; it skips the study already open and leaves the viewer as it is on a close. When only the address fragment changes the page is reloaded so the viewer re-routes to the new study, and a stale `?StudyInstanceUIDs=` query value is dropped when it navigates by fragment.
+- **OHIF viewer adapter for the Reporting SDK.** `OhifViewerAdapter` gives the SDK the open study (identifiers only), the current image, the study's measurements, focus on a measurement and a capture of the active viewport, and reads the launch context from the viewer address (`StudyInstanceUIDs`, `accession`, `template`). It passes the SDK's adapter conformance kit, which runs in this repo's tests. `captureImage` honors the `format` (PNG or JPEG) and `maxSize` (longer side, scaled down only) options.
+- **Pull request checks.** A GitHub Actions workflow runs on pull requests into `dev` and `release/**`: both extensions' jest suites and a strict typecheck of the SDK adapter's contract files, from a small test install in `ci/`.
+- **npm packages.** `@hartren/ohif-assistant-extension`, `@hartren/ohif-reporting-extension` and `@hartren/ohif-reporting-mode` are built as prebuilt UMD bundles (`dist/umd/<name>/index.umd.js`) by `npm ci --prefix ci && npm run build --prefix ci`, so they can be installed from the npm registry. The extension styles are bundled into `index.umd.js` and added to the page when it loads.
+
+### Changed
+
+- The study context is sent to the report: `POST /api/StructuredReport/StudyContext` with the session and report, the same call as the SDK's `reports.setStudyContext`. Nothing is sent while a session has no report. The values sent are unchanged.
+- The report-generated note goes to `POST /api/Assistant/Context`.
+- A session's study context is sent once its report id arrives (a session that opened without a report gets it when the report is bound).
+
+### Fixed
+
+- A measurement link on a finding no longer shows the saved amount when the live measurement's value was cleared.
+- A measurement link on a finding (suggested or confirmed) now shows the live measurement, so editing the measurement in the viewer updates the link's label. The finding's text is not changed.
+
+## Q2 release - 2026-12-10
+
+
+### Added
+
+- **Study information as report items.** The patient's age, sex, birth date and weight, the reason for the study and history, and the technique (modality, study date, study and series descriptions, body part, region, view, laterality, contrast, protocol) are filled in Report data from the study's DICOM header and the confirmed HL7 order. Each one shows a **DICOM** or **Order** tag, and can be edited or deleted like any other item. See [What the Assistant sends](patient-and-study-information.md#what-the-assistant-sends).
+- The CSV and JSON export take the patient name, patient ID and accession number from the confirmed HL7 order when the report has one.
+
+### Changed
+
+- The Assistant reads the study information in full, birth date included.
+- The viewer sends only DICOM values for the study context; the order is merged by the server. More general DICOM values are sent: weight, admitting diagnoses, additional history, patient comments, anatomic region, view position, laterality and protocol name.
+- CSV download is a plain download on phones; JSON keeps the share sheet. The section Copy buttons work in every report state.
+
+## Documentation updates - 2026-12-10
+
+### Added
+
+- A short looping demo GIF of the Reporting panel at the top of "See it in action" in the README.
+- The README shows the viewer overview screenshot under "See it in action", and mentions the free Hartren account allowance.
+- Issue templates for bug reports and feature requests, each with a reminder not to include patient information.
+
+### Changed
+
+- Screenshots in the README, `patient-and-study-information.md` and the Reporting extension README now use absolute `raw.githubusercontent.com` URLs, so they also show where relative paths don't resolve, for example in extension listings.
+- Shorter `accessToken` configuration notes in the README, the Assistant extension README and the sample config.
+
+## 0.2.0 - 2026-12-08
+
+### Added
+
+- **CSV and JSON export.** Reporting's Download menu now offers CSV and JSON next to PDF, HTML, Print and Copy. Both files are built in the browser from the report: the study header, the letter sections, findings with their linked measurements, impression, recommendations and all measurements. The CSV opens cleanly in Excel (UTF-8 with a byte-order mark) and guards against spreadsheet formula injection.
+- **Findings linked to measurements.** Each finding in Report data shows its measurement links as chips. Jump to the measurement in the viewer, accept or reject a suggested link, remove a link, or link a finding by hand with the **Link…** picker. A chip says when the measurement has changed since it was linked. Sign never accepts open suggestions, and the Sign dialog tells you how many are still open.
+- **Fields remember their sources.** Generate records which report items each field was written from. This stays in the editor: HTML, PDF, print and copy leave it out, and deleting an item removes it at once.
+- **HL7 orders** (when your Hartren account receives orders):
+  - An order status card at the top of the Reporting panel shows the matched order, or lets you choose when one accession has several orders. Orders whose result was already sent, or that were cancelled, are greyed out and never pre-selected. When every order already has a result, the card links to the signed report and offers an addendum.
+  - The study list's Accession column shows a badge (`Ordered`, `Signed`, `Result sent`, `Result failed`), looked up in one request per page.
+  - Launch by accession: `<viewer>/<mode>/<data-source>#accession=<value>` opens the study the order points to, once you are signed in.
+  - The confirmed order's exam reason is used as the study's indication for the Assistant.
+- The Assistant's study context now includes the patient's date of birth and the study date. See [What the Assistant sends](patient-and-study-information.md#what-the-assistant-sends).
+- This changelog.
+
+### Changed
+
+- **Works with any OHIF 3.x from 3.13.** The installer (`install.mjs`, `install.sh`, `install.ps1`) accepts OHIF 3.13 and newer 3.x releases, up to but not including 4.0, so new OHIF minor releases install without waiting for an update here. Older versions and 4.0 or later still need `--force`. Tested on OHIF 3.13.18.
+- **Measurement sync is on by default.** `reporting.measurementSync` is now on unless you set it to `false`, so findings can link to the measurements they describe. To keep the old behaviour, set `reporting: { measurementSync: false }` in your viewer config.
+- The **Link…** measurement picker follows the Reporting panel's dark theme.
+- The Assistant no longer pops up a "Generate report / Record a finding" suggestion after you type in Report data. The welcome suggestions in an empty chat and the help examples are unchanged.
+- `@hartren/assistant-js` is now 3.0.1.
+- The README has a quick start, a link to the demo video, and a refreshed layout.
+
+### Fixed
+
+- Opening a study for the first time on a desktop-size window no longer creates two report sessions and two empty draft reports.
+- Starting a new report from Reporting now switches the Assistant chat to the new report, instead of keeping the previous report's messages.
+- The Assistant panel's sign-in prompt is readable on the dark panel.
+- The manual install steps in the README list the `@hartren/assistant-js` version the extensions actually use.
+
+## 0.1.0 - 2026-12-01
+
+### Added
+
+- Initial public release: the Assistant extension, the Reporting extension and the Reporting Viewer mode for OHIF 3.13, with an installer for macOS, Linux and Windows.
