@@ -18,6 +18,8 @@ export interface AssistantTurnEnded {
     endsOpenChatTurn?: boolean;
     /** No reply will come (the agent was torn down, or the send was dropped). */
     abandoned?: boolean;
+    /** The message was not sent; the result is a notice, not an Assistant reply. */
+    notSent?: boolean;
 }
 
 export default class AssistantStateService extends PubSubService {

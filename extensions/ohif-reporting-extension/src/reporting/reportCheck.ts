@@ -14,10 +14,17 @@ export {
   reportCheckItemsFingerprint,
   jumpToCheckSection,
   formatCheckItemsForAssistant,
+  REPORT_CHECK_CATEGORIES,
+  REPORT_CHECK_CATEGORY_LABELS,
+  reportCheckCategoryLabel,
+  summarizeReportCheckCategories,
 } from '@hartren/reporting-ui';
 
 export type {
   ReportCheckCategory,
+  ReportCheckCategoryStatus,
+  ReportCheckCategoryEntry,
+  ReportCheckCategorySummary,
   ReportCheckSeverity,
   ReportCheckItem,
   ReportCheckResult,

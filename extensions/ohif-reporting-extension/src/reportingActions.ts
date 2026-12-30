@@ -279,7 +279,8 @@ export async function updateReport(servicesManager, options: { allowZeroFindings
 
     const rendered = await reportingDataService.updateReport({ allowZeroFindings: options.allowZeroFindings === true });
     if (rendered) {
-      reportingStateService.markRendered();
+      // Data added or changed during Generate, including while its draft was saving, is still pending.
+      reportingStateService.markRendered(reportingDataService.isReportStale());
     } else if (reportingDataService.isZeroFindingsConfirmPending?.()) {
       // Nothing was sent: the Reporting column is showing the "No findings dictated" confirmation.
     } else {

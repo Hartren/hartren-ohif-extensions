@@ -147,6 +147,19 @@ describe('Report Check drawer', () => {
     delete (Element.prototype as any).scrollIntoView;
   });
 
+  it('shows no corner dot on the Check report menu chevron while Auto-check is on', () => {
+    const { service } = fake(three);
+    render(<Host><Controls service={service} /></Host>);
+    const menu = screen.getByRole('button', { name: 'Check report options (Auto-check before Sign on)' });
+    expect(menu.querySelector('[data-testid="split-dot"]')).toBeNull();
+    expect(menu.querySelector('.rpt-split-dot')).toBeNull();
+    fireEvent.click(menu);
+    const box = screen.getByTestId('auto-check-before-sign') as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(service.setAutoCheckBeforeSign).toHaveBeenCalledWith(false);
+  });
+
   it('shows empty results and errors, and dismisses both', () => {
     const { service, set } = fake({ checkedVersion: 'v1', items: [] });
     render(<Host><Controls service={service} /></Host>);
@@ -293,5 +306,211 @@ describe('Report data chrome', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss detected DICOM SR' }));
     expect(banner()).toBeNull();
     expect(service.getItems()).toHaveLength(1);
+  });
+});
+
+describe('Report Check category breakdown', () => {
+  const item = (id: string, category: string, over: Record<string, unknown> = {}) => ({
+    id,
+    category,
+    severity: 'warning',
+    summary: `Issue ${id}`,
+    quote: '',
+    section: '',
+    ...over,
+  });
+  function fake(result: any, error = '') {
+    const handlers = new Set<() => void>();
+    let state = { result, loading: false, dismissed: false, error };
+    const set = (next: any) => act(() => {
+      state = { ...state, ...next };
+      handlers.forEach(h => h());
+    });
+    const service: any = {
+      subscribe: (event: string, h: () => void) => {
+        if (event === E.REPORT_CHECK_CHANGED) handlers.add(h);
+        return { unsubscribe: () => handlers.delete(h) };
+      },
+      getReportCheckState: () => state,
+      checkReport: jest.fn(),
+      dismissReportCheck: jest.fn(() => set({ dismissed: true, error: '' })),
+      isAutoCheckBeforeSign: () => true,
+      setAutoCheckBeforeSign: jest.fn(),
+    };
+    return { service, set };
+  }
+  function Controls({ service }: { service: any }) {
+    const ref = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <div ref={ref}><section data-section-name="Findings" data-testid="target"><p>x</p></section></div>
+        <ReportCheckControls service={service} checkEnabled highlightEnabled highlightsVisible onToggleHighlights={() => undefined} documentRef={ref} />
+      </>
+    );
+  }
+  const toggle = () => screen.queryByTestId('report-check-breakdown-toggle');
+  const breakdown = () => screen.queryByTestId('report-check-breakdown');
+  const row = (category: string) => screen.getByTestId(`report-check-category-${category}`);
+  const stateOf = (category: string) => row(category).querySelector('.rr-check-cat-state')!.textContent;
+  const openBreakdown = () => fireEvent.click(toggle()!);
+
+  const withCategories = {
+    checkedVersion: 'v2',
+    items: [
+      item('1', 'laterality', { summary: 'Left and right disagree', quote: 'left lobe', section: 'Findings' }),
+      item('2', 'laterality', { summary: 'Side not stated' }),
+      item('3', 'missing-indication', { summary: 'No indication is stated', section: 'Indication' }),
+    ],
+    categories: [
+      { category: 'laterality', status: 'flagged', count: 2 },
+      { category: 'contradiction', status: 'clear', count: 0 },
+      { category: 'missed-finding', status: 'clear', count: 0 },
+      { category: 'missed-measurement', status: 'not-applicable', count: 0 },
+      { category: 'impression-gap', status: 'clear', count: 0 },
+      { category: 'missing-comparison', status: 'not-applicable', count: 0 },
+      { category: 'missing-indication', status: 'flagged', count: 1 },
+      { category: 'unanswered-indication', status: 'not-applicable', count: 0 },
+    ],
+  };
+
+  it('starts collapsed, expands and collapses, and reports aria-expanded', () => {
+    const { service } = fake(withCategories);
+    render(<Host><Controls service={service} /></Host>);
+    expect(toggle()!.textContent).toBe('Show categories');
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()!.getAttribute('aria-controls')).toBeNull();
+    expect(breakdown()).toBeNull();
+    expect(screen.getByTestId('report-check-panel').querySelector('.rr-check-list')).toBeTruthy();
+
+    openBreakdown();
+    expect(toggle()!.textContent).toBe('Hide categories');
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('true');
+    expect(breakdown()).toBeTruthy();
+    expect(toggle()!.getAttribute('aria-controls')).toBe(breakdown()!.id);
+    expect(breakdown()!.id).toBeTruthy();
+    // The flat list is replaced by the grouped breakdown while it is open.
+    expect(screen.getByTestId('report-check-panel').querySelector(':scope > .rr-check-body > .rr-check-list')).toBeNull();
+    expect(breakdown()!.querySelectorAll(':scope > li')).toHaveLength(8);
+
+    fireEvent.click(toggle()!);
+    expect(toggle()!.textContent).toBe('Show categories');
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(breakdown()).toBeNull();
+    expect(screen.getByText('Left and right disagree')).toBeTruthy();
+  });
+
+  it('renders flagged, clear, and not-applicable categories with their details', () => {
+    const { service } = fake(withCategories);
+    render(<Host><Controls service={service} /></Host>);
+    openBreakdown();
+
+    const laterality = row('laterality');
+    expect(laterality.getAttribute('data-status')).toBe('flagged');
+    expect(laterality.querySelector('.rr-check-cat-label')!.textContent).toBe('Laterality');
+    expect(stateOf('laterality')).toBe('2 flagged');
+    expect(laterality.querySelector('.rr-check-status-icon')!.textContent).toBe('!');
+    expect(within(laterality).getByText('Left and right disagree')).toBeTruthy();
+    expect(within(laterality).getByText('Side not stated')).toBeTruthy();
+    expect(within(laterality).getByText('“left lobe”')).toBeTruthy();
+
+    expect(row('contradiction').getAttribute('data-status')).toBe('clear');
+    expect(stateOf('contradiction')).toBe('No issues flagged');
+    expect(row('contradiction').querySelector('.rr-check-status-icon')!.textContent).toBe('✓');
+    expect(row('contradiction').querySelector('.rr-check-cat-items')).toBeNull();
+
+    expect(row('missed-measurement').getAttribute('data-status')).toBe('not-applicable');
+    expect(stateOf('missed-measurement')).toBe('Not applicable');
+    expect(row('missed-measurement').querySelector('.rr-check-status-icon')!.textContent).toBe('—');
+    expect(row('missing-comparison').getAttribute('data-status')).toBe('not-applicable');
+  });
+
+  it('jumps to the section of a flagged item from the breakdown', () => {
+    const scrolled = jest.fn();
+    (Element.prototype as any).scrollIntoView = scrolled;
+    const { service } = fake(withCategories);
+    render(<Host><Controls service={service} /></Host>);
+    openBreakdown();
+    fireEvent.click(within(row('laterality')).getByRole('button', { name: 'Findings' }));
+    expect(scrolled).toHaveBeenCalled();
+    delete (Element.prototype as any).scrollIntoView;
+  });
+
+  it('shows the missing-indication and unanswered-indication categories', () => {
+    const { service } = fake({
+      checkedVersion: 'v2',
+      items: [item('u1', 'unanswered-indication', { summary: 'The indication asks about a fracture', section: 'Impression' })],
+      categories: [
+        { category: 'missing-indication', status: 'clear', count: 0 },
+        { category: 'unanswered-indication', status: 'flagged', count: 1 },
+      ],
+    });
+    render(<Host><Controls service={service} /></Host>);
+    openBreakdown();
+    expect(row('missing-indication').querySelector('.rr-check-cat-label')!.textContent).toBe('Missing indication');
+    expect(row('missing-indication').getAttribute('data-status')).toBe('clear');
+    const unanswered = row('unanswered-indication');
+    expect(unanswered.querySelector('.rr-check-cat-label')!.textContent).toBe('Unanswered indication');
+    expect(unanswered.getAttribute('data-status')).toBe('flagged');
+    expect(stateOf('unanswered-indication')).toBe('1 flagged');
+    expect(within(unanswered).getByText('The indication asks about a fracture')).toBeTruthy();
+    expect(within(unanswered).getByRole('button', { name: 'Impression' })).toBeTruthy();
+  });
+
+  it('marks missing indication as not applicable when the server says so', () => {
+    const { service } = fake({
+      checkedVersion: 'v2',
+      items: [],
+      categories: [
+        { category: 'missing-indication', status: 'not-applicable', count: 0 },
+        { category: 'unanswered-indication', status: 'not-applicable', count: 0 },
+      ],
+    });
+    render(<Host><Controls service={service} /></Host>);
+    openBreakdown();
+    expect(row('missing-indication').getAttribute('data-status')).toBe('not-applicable');
+    expect(row('unanswered-indication').getAttribute('data-status')).toBe('not-applicable');
+  });
+
+  it('falls back to flagged or clear for older results without categories', () => {
+    const { service } = fake({ checkedVersion: 'v1', items: [item('1', 'contradiction', { summary: 'Conflicting sizes' })] });
+    render(<Host><Controls service={service} /></Host>);
+    openBreakdown();
+    expect(breakdown()!.querySelectorAll(':scope > li')).toHaveLength(8);
+    expect(row('contradiction').getAttribute('data-status')).toBe('flagged');
+    expect(stateOf('contradiction')).toBe('1 flagged');
+    expect(within(row('contradiction')).getByText('Conflicting sizes')).toBeTruthy();
+    for (const category of ['laterality', 'missed-finding', 'missed-measurement', 'impression-gap', 'missing-comparison', 'missing-indication', 'unanswered-indication']) {
+      expect(row(category).getAttribute('data-status')).toBe('clear');
+      expect(stateOf(category)).toBe('No issues flagged');
+    }
+  });
+
+  it('lists every category as clear for an empty result', () => {
+    const { service } = fake({ checkedVersion: 'v1', items: [] });
+    render(<Host><Controls service={service} /></Host>);
+    expect(screen.getByTestId('report-check-panel').textContent).toContain('No possible issues flagged');
+    openBreakdown();
+    const rows = Array.from(breakdown()!.querySelectorAll(':scope > li'));
+    expect(rows).toHaveLength(8);
+    expect(rows.every(li => li.getAttribute('data-status') === 'clear')).toBe(true);
+  });
+
+  it('offers no breakdown when the check failed', () => {
+    const { service } = fake(null, 'Could not check.');
+    render(<Host><Controls service={service} /></Host>);
+    expect(screen.getByTestId('report-check-error').textContent).toBe('Could not check.');
+    expect(toggle()).toBeNull();
+    expect(breakdown()).toBeNull();
+  });
+
+  it('collapses the breakdown again when a new check result arrives', () => {
+    const { service, set } = fake(withCategories);
+    render(<Host><Controls service={service} /></Host>);
+    openBreakdown();
+    expect(breakdown()).toBeTruthy();
+    set({ result: { ...withCategories, checkedVersion: 'v3' } });
+    expect(breakdown()).toBeNull();
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()!.textContent).toBe('Show categories');
   });
 });

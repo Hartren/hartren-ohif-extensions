@@ -18,7 +18,7 @@ import { ReportApiClient } from '../api/ReportApiClient';
 import { ReportApiError, toFailure } from '../api/ReportApiError';
 import { blobToDataUrl, isStoredImageSrc, itemIdOfStoredSrc } from '../editor/images';
 import type { EditorPort } from '../editor/EditorPort';
-import { hasClinicalFindings, isImageItem, itemKey, parseMeasurement, viewType } from '../itemGroups';
+import { hasClinicalFindings, isAutomaticStudyItem, isImageItem, itemKey, parseMeasurement, viewType } from '../itemGroups';
 import {
   LetterAction,
   LetterStatus,
@@ -68,6 +68,7 @@ import {
   structuredReportCsv,
   structuredReportJson,
 } from '../exportStructured';
+import { injectExportHeaderIntoHtml } from '@hartren/reporting';
 import { buildExportHtml, downloadHtml, downloadPdf, embedImages, exportFileName, printHtml, saveBlob } from '../template/exportHtml';
 import { downloadBlob } from '../downloadFile';
 import {
@@ -468,6 +469,8 @@ export default class ReportingDataService extends PubSubService {
    * itself never waits on the network (a phone only opens the saved file from the tap itself).
    */
   private orderHeader: Report['header'] = null;
+  private reportStudyMetadata: Report['studyMetadata'] = null;
+  private reportStudyInstanceUid: string | null = null;
   /** A letter loaded from the server, waiting for the editor and the template it was written in. */
   private restored: { html: string; templateId: string | null } | null = null;
   private edited = false;
@@ -601,6 +604,8 @@ export default class ReportingDataService extends PubSubService {
       const report = await this.api.getReport(session.sessionId, reportId);
       if (this.session?.sessionId === session.sessionId && this.reportId === reportId) {
         this.orderHeader = report?.header ?? null;
+        this.reportStudyMetadata = report?.studyMetadata ?? null;
+        this.reportStudyInstanceUid = typeof report?.studyID === 'string' && report.studyID.trim() ? report.studyID.trim() : null;
       }
     } catch {
       // Keep the last header; the export falls back to the DICOM values for anything missing.
@@ -695,6 +700,8 @@ export default class ReportingDataService extends PubSubService {
     this.letterStatus = null;
     this.letterUpdatedAt = null;
     this.orderHeader = null;
+    this.reportStudyMetadata = null;
+    this.reportStudyInstanceUid = null;
     this.restored = null;
     this.edited = false;
     this.handEdited = false;
@@ -779,6 +786,8 @@ export default class ReportingDataService extends PubSubService {
 
         this.items = report.items;
         this.orderHeader = report.header ?? null;
+        this.reportStudyMetadata = report.studyMetadata ?? null;
+        this.reportStudyInstanceUid = typeof report.studyID === 'string' && report.studyID.trim() ? report.studyID.trim() : this.reportStudyInstanceUid;
         this.adoptReportStudy(report);
         this.stale.reset();
         this.dirty = new Map();
@@ -2908,6 +2917,8 @@ export default class ReportingDataService extends PubSubService {
     }
     this.items = report.items;
     this.orderHeader = report.header ?? null;
+    this.reportStudyMetadata = report.studyMetadata ?? null;
+    this.reportStudyInstanceUid = typeof report.studyID === 'string' && report.studyID.trim() ? report.studyID.trim() : this.reportStudyInstanceUid;
     this.adoptReportStudy(report);
     this.broadcast(ReportingDataService.EVENTS.ITEMS_CHANGED, { items: this.getItems() });
     this.refreshKeyImages();
@@ -3098,7 +3109,8 @@ export default class ReportingDataService extends PubSubService {
   // ---- stale state ------------------------------------------------------------------------
 
   isReportStale(): boolean {
-    return this.stale.isStale(this.getDataItems().length);
+    // Study details the server added on its own are not new data waiting for Generate.
+    return this.stale.isStale(this.getDataItems().filter(item => !isAutomaticStudyItem(item)).length);
   }
 
   hasRendered(): boolean {
@@ -3591,12 +3603,77 @@ export default class ReportingDataService extends PubSubService {
 
   // ---- export -----------------------------------------------------------------------------
 
-  /** The report as a standalone document: controls as text, pictures inside the file. */
+  /** DICOM values for the report's own study, even when another study is in the active viewport. */
+  private dicomStudyForExport(reportUid: string | null): StudyMetadata | null {
+    if (!reportUid) {
+      return null;
+    }
+    const active = this.getStudyMetadata?.() ?? null;
+    if (active?.studyInstanceUID === reportUid && active.instance) {
+      return active;
+    }
+    const displaySets = this.getDisplaySets?.() ?? [];
+    for (const raw of displaySets) {
+      if (!raw || typeof raw !== 'object') {
+        continue;
+      }
+      const displaySet = raw as { StudyInstanceUID?: unknown; instances?: unknown; instance?: unknown };
+      if (displaySet.StudyInstanceUID !== reportUid) {
+        continue;
+      }
+      const instances = Array.isArray(displaySet.instances) ? displaySet.instances : null;
+      const instance = instances?.[0] ?? displaySet.instance;
+      if (!instance) {
+        continue;
+      }
+      return { studyInstanceUID: reportUid, instance };
+    }
+    return null;
+  }
+
+  /** The report as a standalone document: controls as text, export header applied, pictures inside the file. */
   private async buildPrintableHtml(): Promise<string | null> {
     if (!this.editor || !this.editor.hasContent()) {
       return null;
     }
-    const document = buildExportHtml(this.editor.getHtml());
+    const baseDoc = buildExportHtml(this.editor.getHtml());
+    const studyMeta = this.dicomStudyForExport(this.reportStudyInstanceUid ?? this.reportStudy ?? null);
+    const dicomHeader = studyMeta?.instance ? studyHeaderOf(studyMeta.instance) : null;
+    const document = injectExportHeaderIntoHtml(
+      baseDoc,
+      {
+        reportStudyInstanceUid: this.reportStudyInstanceUid ?? this.reportStudy ?? null,
+        reportHeader: this.orderHeader
+          ? {
+              patientName: this.orderHeader.patientName ?? undefined,
+              patientId: this.orderHeader.patientId ?? undefined,
+              accessionNumber: this.orderHeader.accessionNumber ?? undefined,
+              studyDate: this.orderHeader.studyDate ?? undefined,
+              modality: this.orderHeader.modality ?? undefined,
+              studyDescription: this.orderHeader.studyDescription ?? undefined,
+            }
+          : null,
+        reportStudyMetadata: this.reportStudyMetadata
+          ? {
+              studyDate: this.reportStudyMetadata.studyDate ?? undefined,
+              modality: this.reportStudyMetadata.modality ?? undefined,
+              studyDescription: this.reportStudyMetadata.studyDescription ?? undefined,
+            }
+          : null,
+        dicom: dicomHeader
+          ? {
+              studyInstanceUid: studyMeta?.studyInstanceUID ?? null,
+              patientName: dicomHeader.patientName,
+              patientId: dicomHeader.patientId,
+              accessionNumber: dicomHeader.accessionNumber,
+              studyDate: dicomHeader.studyDate,
+              modality: dicomHeader.modality,
+              studyDescription: dicomHeader.studyDescription,
+            }
+          : null,
+      },
+      resolveHartrenConfig().reporting.exportHeader,
+    );
     return embedImages(document, (storedSrc, id) => this.fetchPictureBytes(storedSrc, id));
   }
 

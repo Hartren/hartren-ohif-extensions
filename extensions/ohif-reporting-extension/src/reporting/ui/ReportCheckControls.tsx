@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { resolvePresentation } from '../../sdk/hartrenConfig';
-import { REPORT_CHECK_HEADING, jumpToCheckSection, type ReportCheckResult } from '../reportCheck';
+import { REPORT_CHECK_HEADING, jumpToCheckSection, reportCheckCategoryLabel, summarizeReportCheckCategories, type ReportCheckResult } from '../reportCheck';
 import type ReportingDataService from '../service/ReportingDataService';
 import { useServiceVersion } from './useServiceVersion';
 import { REPORTING_EVENTS } from '../service/events';
@@ -42,14 +42,17 @@ export default function ReportCheckControls({
   const current: ReportCheckResult | string | null = result ?? (error || null);
   // Collapsed only for the results it was collapsed on: new results open again.
   const [collapsedFor, setCollapsedFor] = useState<ReportCheckResult | string | null>(null);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const collapsed = overlay && current !== null && collapsedFor === current;
   const open = current !== null && !collapsed;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const breakdownId = useId();
   const [announcement, setAnnouncement] = useState('');
 
   useEffect(() => {
     setCollapsedFor(previous => (previous === current ? previous : null));
+    setBreakdownOpen(false);
     setAnnouncement(result ? `${REPORT_CHECK_HEADING}: ${result.items.length === 0 ? 'no possible issues' : `${result.items.length} possible ${result.items.length === 1 ? 'issue' : 'issues'}`}` : '');
   }, [current, result]);
 
@@ -65,9 +68,15 @@ export default function ReportCheckControls({
     setCollapsedFor(current);
     if (refocus) buttonRef.current?.focus();
   };
+  const dispatchViewerEvent = (detail: Record<string, unknown>) => {
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('hartren:playground-viewer-event', { detail }));
+    }
+  };
   const dismiss = () => {
     setCollapsedFor(null);
     service.dismissReportCheck?.();
+    dispatchViewerEvent({ type: 'report.checkItemResolved', action: 'dismissed' });
     buttonRef.current?.focus();
   };
   const onCheck = () => {
@@ -77,9 +86,10 @@ export default function ReportCheckControls({
     }
     void service.checkReport?.({ background: false });
   };
-  const jump = (section: string) => {
+  const jump = (section: string, itemId?: string, category?: string) => {
     if (overlay && narrow) collapse(false);
     jumpToCheckSection(documentRef.current, section);
+    dispatchViewerEvent({ type: 'report.checkItemJumped', itemId, category });
   };
   const highlightTip = highlightsVisible ? 'Hide AI highlights' : 'Show AI highlights';
 
@@ -91,6 +101,7 @@ export default function ReportCheckControls({
       role="region"
       aria-label={REPORT_CHECK_HEADING}
       data-testid="report-check-panel"
+      data-tour="reporting-check-drawer"
       style={{ '--rpt-check-max': `${presentation.reportCheckMaxHeight}%` } as React.CSSProperties}
       onKeyDown={event => {
         if (overlay && event.key === 'Escape') {
@@ -104,6 +115,18 @@ export default function ReportCheckControls({
         <strong>{REPORT_CHECK_HEADING}</strong>
         {result && count > 0 && <span className="rr-check-total">{count}</span>}
         <span className="rr-check-head-gap" />
+        {result && (
+          <button
+            type="button"
+            className="rr-check-breakdown-toggle"
+            data-testid="report-check-breakdown-toggle"
+            aria-expanded={breakdownOpen}
+            aria-controls={breakdownOpen ? breakdownId : undefined}
+            onClick={() => setBreakdownOpen(open => !open)}
+          >
+            {breakdownOpen ? 'Hide categories' : 'Show categories'}
+          </button>
+        )}
         {error && !result && (
           <button
             type="button"
@@ -130,14 +153,14 @@ export default function ReportCheckControls({
           <p className="rr-check-error" role="alert" data-testid="report-check-error">{error}</p>
         ) : result && count === 0 ? (
           <p className="rr-check-empty">No possible issues flagged in the current draft.</p>
-        ) : (
+        ) : !breakdownOpen ? (
           <ul className="rr-check-list">
             {result?.items.map(item => (
-              <li key={item.id} className={`rr-check-item rr-check-item--${item.severity}`}>
+              <li key={item.id} data-tour="reporting-check-item" className={`rr-check-item rr-check-item--${item.severity}`}>
                 <div className="rr-check-item-main">
-                  <span className="rr-check-cat">{item.category}</span>
+                  <span className="rr-check-cat">{reportCheckCategoryLabel(item.category)}</span>
                   {item.section ? (
-                    <button type="button" className="rr-link rr-check-jump" onClick={() => jump(item.section)}>
+                    <button type="button" className="rr-link rr-check-jump" onClick={() => jump(item.section, item.id, item.category)}>
                       {item.section}
                     </button>
                   ) : null}
@@ -147,7 +170,50 @@ export default function ReportCheckControls({
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
+        {result && breakdownOpen ? (
+          <ul id={breakdownId} className="rr-check-breakdown" data-testid="report-check-breakdown">
+            {summarizeReportCheckCategories(result).map(entry => (
+              <li
+                key={entry.category}
+                className={`rr-check-cat-row rr-check-cat-row--${entry.status}`}
+                data-testid={`report-check-category-${entry.category}`}
+                data-status={entry.status}
+              >
+                <div className="rr-check-cat-row-head">
+                  <span className={`rr-check-status-icon rr-check-status-icon--${entry.status}`} aria-hidden="true">
+                    {entry.status === 'flagged' ? '!' : entry.status === 'clear' ? '✓' : '—'}
+                  </span>
+                  <span className="rr-check-cat-label">{entry.label}</span>
+                  <span className="rr-check-cat-state">
+                    {entry.status === 'flagged'
+                      ? `${entry.count} flagged`
+                      : entry.status === 'clear'
+                        ? 'No issues flagged'
+                        : 'Not applicable'}
+                  </span>
+                </div>
+                {entry.items.length > 0 ? (
+                  <ul className="rr-check-list rr-check-cat-items">
+                    {entry.items.map(item => (
+                      <li key={item.id} data-tour="reporting-check-item" className={`rr-check-item rr-check-item--${item.severity}`}>
+                        <div className="rr-check-item-main">
+                          {item.section ? (
+                            <button type="button" className="rr-link rr-check-jump" onClick={() => jump(item.section, item.id, item.category)}>
+                              {item.section}
+                            </button>
+                          ) : null}
+                          <span className="rr-check-summary">{item.summary}</span>
+                          {item.quote ? <em className="rr-check-quote">“{item.quote}”</em> : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     </div>
   ) : null;
@@ -173,6 +239,7 @@ export default function ReportCheckControls({
                 type="button"
                 className="rr-review-btn"
                 data-testid="check-report-btn"
+                data-tour="reporting-check"
                 disabled={state.loading}
                 aria-label={name}
                 title={tip}
@@ -198,6 +265,7 @@ export default function ReportCheckControls({
               type="button"
               className="rr-review-btn rr-review-btn--subtle rr-highlight-toggle"
               data-testid="toggle-ai-highlights"
+              data-tour="reporting-ai-highlights"
               aria-pressed={highlightsVisible}
               aria-label="AI highlights"
               title={highlightTip}

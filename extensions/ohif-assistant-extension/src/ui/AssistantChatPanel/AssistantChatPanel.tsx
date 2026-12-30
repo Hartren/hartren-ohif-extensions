@@ -11,6 +11,12 @@ import { getReportId, mapHistoryMessages, SessionMessage } from '../../utils/ses
 import { userMessageOf } from '../../utils/reviseUserBubble';
 import { isAudioFile, NOT_AUDIO_MESSAGE } from '../../utils/audioFile';
 import { fitComposer, isSendKey, observeComposer, revealCaret } from '../../utils/composerAutoGrow';
+import {
+  emitPlaygroundViewerEvent,
+  isPlaygroundMode,
+  registerPlaygroundComposer,
+  type PlaygroundComposerReceiver,
+} from '../../utils/playgroundBridge';
 import { errorLabel } from '../../utils/errorLabel';
 import { resolveHartrenConfig } from '../../utils/hartrenConfig';
 import { openReportHasData } from '../../utils/openReportHasData';
@@ -97,7 +103,10 @@ const AssistantChatPanel = ({
   const replaceComposer = reportLocked && resolveHartrenConfig().reporting.presentation.signedPresentation === 'compact';
   const chat = useAssistantChatSession(
     {
-      sendToAssistant: (text: string) => service.addMessage(text),
+      sendToAssistant: (text: string) => {
+        emitPlaygroundViewerEvent({ type: 'assistant.submitted', textLength: text.length });
+        return service.addMessage(text);
+      },
       transcribeAudio: (file: File) => service.transcribeAudio(file),
       typeOutReplies,
       typeOutStepMs,
@@ -121,7 +130,11 @@ const AssistantChatPanel = ({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const activeSessionRef = useRef(activeSessionId);
   activeSessionRef.current = activeSessionId;
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  // In Playground, start loading before passive effects run so a queued host insertion
+  // cannot be applied before the initial session has loaded.
+  const [isLoadingSession, setIsLoadingSession] = useState(
+    () => isPlaygroundMode() && !pendingHistory && !(!!kept && toLines(kept.messages).length > 0)
+  );
   // The study the lines on screen belong to (the viewer can open another study without a reload).
   const transcriptStudyRef = useRef<string>(study);
   const logRef = useRef<HTMLDivElement>(null);
@@ -392,6 +405,60 @@ const AssistantChatPanel = ({
     fitComposer(inputRef.current);
   }, [chatState.draft, replaceComposer]);
   useEffect(() => observeComposer(inputRef.current, () => fitComposer(inputRef.current)), [replaceComposer]);
+  // Passive data-tour landmark on the composer container.
+  useEffect(() => {
+    const input = inputRef.current;
+    const composerHost = (input?.closest?.('.composer') as HTMLElement | null) ?? input;
+    composerHost?.setAttribute('data-tour', 'assistant-composer');
+  }, [replaceComposer, isLoadingSession]);
+
+  // Host composer.insert: only in Playground mode. The persistent bridge keeps one insertion
+  // while this panel is closed or its session is loading.
+  const loadStateRef = useRef({ isLoadingSession, historyPending: chatState.historyPending });
+  loadStateRef.current = {
+    isLoadingSession,
+    historyPending: Boolean(chatState.historyPending),
+  };
+  const receiveComposerRef = useRef<PlaygroundComposerReceiver>(() => 'ignored');
+  receiveComposerRef.current = ({ text, submit }) => {
+    if (readReportLocked(reportingStateService) || service.isReportLocked?.()) {
+      return 'ignored';
+    }
+    if (loadStateRef.current.isLoadingSession || loadStateRef.current.historyPending) {
+      return 'deferred';
+    }
+    const s = current();
+    const draft = s.state.draft;
+    if (draft.trim().length > 0) {
+      // Keep unsent text the user wrote. Never submit it on the host's behalf.
+      inputRef.current?.focus();
+      return 'ignored';
+    }
+    if (s.state.inputDisabled || s.state.replying) {
+      return 'ignored';
+    }
+    s.setDraft(text);
+    if (submit) {
+      s.sendDraft();
+    } else {
+      inputRef.current?.focus();
+    }
+    return 'applied';
+  };
+  const composerConnection = useRef<ReturnType<typeof registerPlaygroundComposer> | null>(null);
+  useEffect(() => {
+    if (!isPlaygroundMode()) return undefined;
+    const connection = registerPlaygroundComposer(insertion => receiveComposerRef.current(insertion));
+    composerConnection.current = connection;
+    return () => {
+      connection.unregister();
+      composerConnection.current = null;
+    };
+  }, [service]);
+  useEffect(() => {
+    composerConnection.current?.flush();
+  }, [isLoadingSession, chatState.historyPending, replaceComposer]);
+
   useEffect(() => {
     const log = logRef.current;
     if (log) {
@@ -435,7 +502,7 @@ const AssistantChatPanel = ({
   const empty = !isLoadingSession && chatProps.empty && !waiting;
 
   return (
-    <div className="htrn-viewer-chat" data-testid="assistant-chat">
+    <div className="htrn-viewer-chat" data-testid="assistant-chat" data-tour="assistant-chat">
       {confirmNewSession && (
         <ConfirmDialog
           title={NEW_SESSION_CONFIRM_TITLE}

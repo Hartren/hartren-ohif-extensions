@@ -41,6 +41,7 @@ const EDITOR_ONLY_CLASSES = ['rr-ai-applied', 'rr-section-focus', 'rr-placed-ima
 const DOCUMENT_STYLE = `
   body { margin: 18mm; color: #1c2430; font-family: "Palatino Linotype", Palatino, Georgia, serif; font-size: 16.5px; line-height: 1.45; }
   header { margin: 18px 0 6px; font-family: Roboto, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #8c7350; }
+  header.hartren-export-header { font-weight: normal; letter-spacing: normal; text-transform: none; }
   section { margin: 0 0 22px; }
   p { margin: 0 0 10px; }
   ul, ol { margin: 6px 0 12px; padding-left: 22px; }

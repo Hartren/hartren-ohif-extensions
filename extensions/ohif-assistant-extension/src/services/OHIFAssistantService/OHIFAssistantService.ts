@@ -1260,6 +1260,7 @@ export default class OHIFAssistantService {
                 try {
                     this._assistantStateService?.publishTurnEnded?.({
                         result: NOT_SENT_VIEWER_HIDDEN,
+                        notSent: true,
                         toolCalls: 0,
                         failed: false,
                         hadExecutionError: false,

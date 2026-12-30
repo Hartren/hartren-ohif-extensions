@@ -1552,6 +1552,7 @@ describe('OHIFAssistantService session after destroy', () => {
         failed: false,
         hadExecutionError: false,
         forOpenChat: true,
+        notSent: true,
       });
       expect(NOT_SENT_VIEWER_HIDDEN).toBe('Not sent: the viewer was hidden.');
     } finally {
