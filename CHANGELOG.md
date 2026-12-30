@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.0] - 2026-12-29
+
+### Added
+- **Reporting panel presentation:** optional choices under `window.config.hartren.reporting.presentation` (formatting toolbar placement, expanded layout, layout controls, notice row, template picker, Report Check results placement, signed presentation, and theme overrides). See "Panel presentation" in the README.
+- Single view and Split view controls in the expanded Reporting header. Expanding Reporting keeps the current view at full width; Split view shows Report data and Report preview side by side.
+- **Report Check:** flags for synced measurements that no finding references in the Sign dialog, an on-demand **Check report** action with an advisory results panel and jump-to-section links, an optional **Auto-check before Sign** toggle (off by default), and Assistant `checkReport` routing.
+- **Template recommendation:** a **Suggested** section in the template picker and a dismissible suggestion banner on new reports, with confirmation before switching.
+- **AI content highlights** in the report preview, with a visibility toggle.
+- Measurement geometry is stored with synced measurements for DICOM SR export.
+- OHIF Viewer 3.14 compatibility: `@ohif/*` peer dependencies `>=3.13.0 <3.15.0`, `react-router` / `react-router-dom` `^6.8.1 || ^7.0.0`, `ModalitiesInStudy` array handling for dcmjs 1.0, and a guard for hosts without the `SegmentationDisplay` tool name.
+
+### Changed
+- The formatting toolbar appears beside the report field being edited. Alt+F10 or Shift+Tab moves into it and Escape dismisses it.
+- Orders, FHIRcast warnings, template suggestions, save conflicts and the host notice share one notice row, with further notices behind +N.
+- The header, template picker, view row and footer are more compact. Report Check results open in a drawer over the report.
+- For a signed report, a lock replaces the microphone in the Assistant bar and opens the signed message with Start new report. The Assistant chat shows the same message in place of its input, and the Reporting footer shows the signed time, Download and Start new report.
+- Panel controls, notices, menus and form controls share one set of colors, sizes and spacing.
+- Depends on `@hartren/reporting` `0.4.0` and `@hartren/reporting-ui` `0.5.0`.
+
+### Fixed
+- Escape in an open Font or Size list of the formatting toolbar closes only the list. Two Escapes close the toolbar after the text colour picker.
+- The Report Check results header offers Try again when a check fails.
+- The Report Check results drawer and popover are shown above the floating Assistant bar, and the template picker, Check report options, notice details and Download menu stay above the results.
+- Exporting DICOM SR or signing a report no longer crashes the OHIF 3.14 viewer. The generated SR is no longer added to OHIF's display sets.
+- Viewer measurement sync keeps a measurement's structured Finding Site code.
+- DICOM SR import reads Comment findings from exports with the Device Observer UID under the registered Hartren OID root (`1.3.6.1.4.1.68283.1.2`).
+
+The entries below record the dev prereleases that make up this release.
+
 All notable changes to the Hartren Assistant and Reporting extensions for OHIF are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
