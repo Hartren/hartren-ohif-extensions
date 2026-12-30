@@ -1,6 +1,23 @@
 import type { SmartPriorsContextProvider } from '../reporting/autoLoadPriors';
 import { resolvePresentationConfig, type HartrenPresentationConfig, type ResolvedPresentationConfig } from './presentationConfig';
 
+export type ExportHeaderFieldKey =
+  | 'patientName'
+  | 'patientId'
+  | 'accessionNumber'
+  | 'studyDate'
+  | 'modality'
+  | 'studyDescription';
+
+export type ExportHeaderWhenNoOrder = 'dicomFallback' | 'hide';
+
+export interface ExportHeaderConfig {
+  readonly enabled?: boolean;
+  readonly fields?: readonly ExportHeaderFieldKey[];
+  readonly labels?: Readonly<Partial<Record<ExportHeaderFieldKey, string>>>;
+  readonly whenNoOrder?: ExportHeaderWhenNoOrder;
+}
+
 export type { HartrenPresentationConfig, ResolvedPresentationConfig } from './presentationConfig';
 
 export const PLAYGROUND_PARAM = 'playground';
@@ -66,6 +83,8 @@ export interface HartrenReportingConfig {
   enableAiHighlight?: boolean;
   /** Presentation choices of the panel (toolbar, layout, notices, controls, Report Check, signed state, theme). */
   presentation?: HartrenPresentationConfig;
+  /** Patient and accession header configuration for PDF, HTML, and print exports. */
+  exportHeader?: ExportHeaderConfig;
 }
 
 export interface HartrenLabelsConfig {
@@ -150,6 +169,7 @@ export interface ResolvedHartrenExtensionConfig {
     readonly enableTemplateRecommendations: boolean;
     readonly enableAiHighlight: boolean;
     readonly presentation: ResolvedPresentationConfig;
+    readonly exportHeader?: ExportHeaderConfig;
   };
   readonly labels: {
     readonly signDisabledReason: string | undefined;
@@ -354,6 +374,7 @@ export function resolveHartrenConfig(
   const enableReportCheck = rawReporting.enableReportCheck !== false;
   const enableTemplateRecommendations = rawReporting.enableTemplateRecommendations !== false;
   const enableAiHighlight = rawReporting.enableAiHighlight !== false;
+  const exportHeader = parseExportHeaderConfig(rawReporting.exportHeader ?? legacyReporting.exportHeader);
   const lookbackRaw = rawReporting.priorLookbackYears;
   const priorLookbackYears =
     typeof lookbackRaw === 'number' && Number.isInteger(lookbackRaw) && lookbackRaw > 0 ? lookbackRaw : undefined;
@@ -388,7 +409,7 @@ export function resolveHartrenConfig(
     templateBuilderUrl,
     reportingWebUrl,
     layout,
-    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext, enableReportCheck, enableTemplateRecommendations, enableAiHighlight, presentation: resolvePresentationConfig(rawReporting.presentation) },
+    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext, enableReportCheck, enableTemplateRecommendations, enableAiHighlight, presentation: resolvePresentationConfig(rawReporting.presentation), ...(exportHeader ? { exportHeader } : {}) },
     labels,
   };
 }
@@ -419,4 +440,43 @@ export function resolveSignedBannerText(win: WindowLike | undefined = currentWin
 
 export function resolveStartNewReportLabel(win: WindowLike | undefined = currentWindow()): string {
   return resolveHartrenConfig(win).labels.startNewReportLabel;
+}
+
+const ALLOWED_EXPORT_HEADER_FIELDS: ReadonlySet<string> = new Set<ExportHeaderFieldKey>([
+  'patientName',
+  'patientId',
+  'accessionNumber',
+  'studyDate',
+  'modality',
+  'studyDescription',
+]);
+
+function parseExportHeaderConfig(raw: unknown): ExportHeaderConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : undefined;
+  const fields = Array.isArray(obj.fields)
+    ? obj.fields.filter((f): f is ExportHeaderFieldKey => typeof f === 'string' && ALLOWED_EXPORT_HEADER_FIELDS.has(f))
+    : undefined;
+  let labels: Partial<Record<ExportHeaderFieldKey, string>> | undefined;
+  if (obj.labels && typeof obj.labels === 'object' && !Array.isArray(obj.labels)) {
+    const next: Partial<Record<ExportHeaderFieldKey, string>> = {};
+    for (const [k, v] of Object.entries(obj.labels as Record<string, unknown>)) {
+      if (ALLOWED_EXPORT_HEADER_FIELDS.has(k) && typeof v === 'string' && v.trim()) {
+        next[k as ExportHeaderFieldKey] = v.trim();
+      }
+    }
+    if (Object.keys(next).length > 0) labels = next;
+  }
+  const whenNoOrder: ExportHeaderWhenNoOrder | undefined =
+    obj.whenNoOrder === 'hide' || obj.whenNoOrder === 'dicomFallback' ? obj.whenNoOrder : undefined;
+  if (enabled === undefined && fields === undefined && labels === undefined && whenNoOrder === undefined) {
+    return undefined;
+  }
+  return {
+    ...(enabled !== undefined ? { enabled } : {}),
+    ...(fields !== undefined ? { fields } : {}),
+    ...(labels !== undefined ? { labels } : {}),
+    ...(whenNoOrder !== undefined ? { whenNoOrder } : {}),
+  };
 }

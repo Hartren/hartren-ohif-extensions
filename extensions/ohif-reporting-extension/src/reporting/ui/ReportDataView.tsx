@@ -380,7 +380,19 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
           return (
             <span key={link.linkId} className="rr-tag rr-link rr-link--suggested">
               Suggested: {label}
-              <button type="button" className="rpt-icon-button" aria-label={`Accept link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, state: 'linked' }])}>
+              <button
+                type="button"
+                className="rpt-icon-button"
+                data-tour="reporting-link-accept"
+                aria-label={`Accept link to ${label}`}
+                disabled={disabled}
+                onClick={() => {
+                  change([{ linkId: link.linkId, state: 'linked' }]);
+                  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('hartren:playground-viewer-event', { detail: { type: 'findingLink.accepted', findingId: String(link.linkId) } }));
+                  }
+                }}
+              >
                 ✓
               </button>
               <button type="button" className="rpt-icon-button" aria-label={`Reject link to ${label}`} disabled={disabled} onClick={() => change([{ linkId: link.linkId, state: 'rejected' }])}>
@@ -390,7 +402,7 @@ export function FindingLinks({ item, locked, service, onError }: ViewProps & { i
           );
         }
         return (
-          <span key={link.linkId} className={['rr-tag', 'rr-link', 'rr-link--linked', notes ? 'rr-link--stale' : ''].filter(Boolean).join(' ')}>
+          <span key={link.linkId} data-tour="reporting-linked-measurement" className={['rr-tag', 'rr-link', 'rr-link--linked', notes ? 'rr-link--stale' : ''].filter(Boolean).join(' ')}>
             <button
               type="button"
               className="rr-link-jump"
@@ -1062,7 +1074,7 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
         {group.label} <span className="rr-group-hint">Text only</span>
       </h3>
       <p className="rr-why">PDF, HTML, text, or DICOM SR (.dcm). The draft reads the text. The report never shows it.</p>
-      <ul className="rr-files" aria-label="Prior reports">
+      <ul className="rr-files" aria-label="Prior reports" data-tour="reporting-prior-preview">
         {items.map((item, index) => {
           const label = priorReportLabel(index, item.itemText);
           const sourceMark = priorReportSourceMark(item.source);

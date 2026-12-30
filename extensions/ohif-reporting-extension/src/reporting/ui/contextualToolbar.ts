@@ -8,21 +8,21 @@ const TOOLS = 'select:not(:disabled), button:not(:disabled), input:not(:disabled
 const elementOf = (node: Node | null | undefined): Element | null =>
   !node ? null : node.nodeType === 1 ? (node as Element) : node.parentElement;
 
+/** A formattable rich-text field: an AI field, or the data-generative part of one. */
+const RICH_TEXT_FIELD = '[data-field-type="GENERATIVE"], [data-generative]';
+
 /**
- * The editable field holding `node` in the report: a template field, else its section, else the
- * top-level block. Null for controls, locked titles and pictures, which take no formatting.
+ * The formattable rich-text field holding `node` in the report. Null for anything else: controls,
+ * locked titles, field labels, pictures, and the empty space of a section or heading row, which take
+ * no formatting.
  */
 export function editableFieldOf(root: HTMLElement, node: Node | null | undefined): HTMLElement | null {
   const element = elementOf(node);
   if (!element || !root.contains(element)) return null;
   const blocked = element.closest(NON_TEXT);
   if (blocked && blocked !== root && root.contains(blocked)) return null;
-  const field = element.closest<HTMLElement>('[data-field-type], [data-field-name], [data-generative]') ??
-    element.closest<HTMLElement>('section, .form-section');
-  if (field && field !== root && root.contains(field)) return field;
-  let block: Element = element;
-  while (block.parentElement && block.parentElement !== root && block !== root) block = block.parentElement;
-  return block as HTMLElement;
+  const field = element.closest<HTMLElement>(RICH_TEXT_FIELD);
+  return field && field !== root && root.contains(field) ? field : null;
 }
 
 /** The node at the caret. A caret between children points at the child beside it. */
@@ -152,7 +152,12 @@ export function useContextualToolbar({
         return;
       }
       if (inBar(event.relatedTarget) && fieldRef.current) return;
-      activate(caretField() ?? (root.firstElementChild ? editableFieldOf(root, root.firstElementChild) : root));
+      const caret = caretField();
+      if (caret) {
+        activate(caret);
+      } else {
+        show(null); // focus or the caret is not in a formattable rich-text field
+      }
     };
     const onFocusOut = (event: FocusEvent) => {
       if (!inRoot(event.target) && !inBar(event.target)) return;
@@ -201,11 +206,16 @@ export function useContextualToolbar({
         show(null);
         return;
       }
-      activate(clicked === root ? caretField() ?? root : clicked, true);
+      activate(clicked, true);
     };
     const onSelection = () => {
       if (doc.activeElement !== root || pressing.current) return;
-      activate(caretField());
+      const caret = caretField();
+      if (caret) {
+        activate(caret);
+      } else {
+        show(null); // the caret moved to a heading, a label or other space that takes no formatting
+      }
     };
 
     doc.addEventListener('focusin', onFocusIn);

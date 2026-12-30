@@ -75,6 +75,16 @@ export function itemSourceLabel(item: Pick<ReportItem, 'source'> | null | undefi
   return null;
 }
 
+/**
+ * True for an item the server added on its own from the study (the images' header or the confirmed
+ * order). Such items are part of a new report from the start, so they are not new data waiting for
+ * Generate. An item the radiologist edits gets their own source and counts as their data.
+ */
+export function isAutomaticStudyItem(item: Pick<ReportItem, 'source'> | null | undefined): boolean {
+  const source = String(item?.source ?? '').trim().toLowerCase();
+  return source === 'dicom' || source === 'order';
+}
+
 /** Inputs to the draft. They have their own controls in the view and do not print on their own. */
 export const DRAFT_GROUPS: ItemGroupDefinition[] = [
   { type: REPORT_INSTRUCTION_TYPE, label: 'Report instructions', addLabel: 'Add instruction', placeholder: 'Add an instruction' },

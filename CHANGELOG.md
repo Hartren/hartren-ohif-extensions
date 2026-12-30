@@ -4,6 +4,24 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.4.1] - 2026-12-30
+
+### Added
+- **Expandable per-category Report Check breakdown:** Added a `Show categories` / `Hide categories` toggle in the Report Check panel showing every category's status (`flagged` with item details, check with `"No issues flagged"`, or muted `"Not applicable"`), plus `missing-indication`, `unanswered-indication`, and `missing-comparison` category support.
+- **Export header on PDF, HTML, and print:** Added optional `window.config.hartren.reporting.exportHeader` (`enabled`, `fields`, `labels`, `whenNoOrder`) and wired the shared `@hartren/reporting` export header renderer into PDF, HTML, and print exports using confirmed order metadata, typed report study metadata, and Study-Instance-UID-matched DICOM fallback.
+- **Interactive embed host bridge:** Added an opt-in v1 `postMessage` host bridge (gated behind `playgroundBridge` configuration), a passive spotlight ring overlay, and `data-tour` landmarks across the Reporting and Assistant panels.
+
+### Changed
+- Depends on `@hartren/reporting` `0.4.1` and `@hartren/reporting-ui` `0.5.1`.
+
+### Fixed
+- Split-button chevron indicator: removed the corner dot badge from the shared split-button chevron on Generate/Update and Check report menus; checked auto-action states remain inside their dropdown menus and accessible labels.
+- Report preview: each section's Copy button stays at the right end of its heading row when the panel is resized, expanded, docked, or switched between Single and Split view, and is centred on its heading so it does not reach into the field below.
+- Report preview: the formatting toolbar appears only while a rich-text field is being edited, not when the empty space of a section heading row, a label or a plain field is clicked.
+- Report preview: Backspace, Delete and word deletion work in plain input and textarea fields whatever the selection elsewhere in the report. Section headings and field labels stay protected.
+- The Generate button shows no pending indicator on a new report that only holds study details added automatically, and it clears after Generate completes. Data added or changed while Generate is running keeps the pending indicator until the next Generate.
+- Linked measurement card: shows the Key image of the linked measurement when that image was added or replaced after the link was made, updates while the card is open, and shows a loading state while the picture loads. The close button stays at the top right of the card.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

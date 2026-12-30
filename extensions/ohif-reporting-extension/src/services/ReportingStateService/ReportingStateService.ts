@@ -110,8 +110,8 @@ export default class ReportingStateService extends PubSubService {
     this._commit(setUpdating(this._state, updating));
   }
 
-  markRendered(): void {
-    this._commit(markRendered(this._state));
+  markRendered(isStale = false): void {
+    this._commit(markRendered(this._state, isStale));
   }
 
   /** The letter's status, time, hand edits and saving, as the data service reports them. */

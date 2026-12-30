@@ -126,6 +126,8 @@ export interface Report {
    * Absent when the report has no confirmed order.
    */
   header?: ReportHeader | null;
+  /** Explicit typed study metadata saved at intake (studyDate, modality, studyDescription). */
+  studyMetadata?: ReportStudyMetadata | null;
   [extra: string]: unknown;
 }
 
@@ -134,6 +136,16 @@ export interface ReportHeader {
   patientName?: string | null;
   patientId?: string | null;
   accessionNumber?: string | null;
+  studyDate?: string | null;
+  modality?: string | null;
+  studyDescription?: string | null;
+}
+
+/** Explicit typed study metadata saved at intake for export headers. */
+export interface ReportStudyMetadata {
+  studyDate?: string | null;
+  modality?: string | null;
+  studyDescription?: string | null;
 }
 
 export type StaleReason = 'data' | 'rendered' | 'template' | 'loaded' | 'reset';

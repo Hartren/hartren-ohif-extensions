@@ -4,6 +4,16 @@ All notable changes to `@hartren/ohif-reporting-extension` are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). This extension shares its version number with `@hartren/ohif-assistant-extension` and `@hartren/ohif-reporting-mode`; the repository [changelog](https://github.com/Hartren/hartren-ohif-extensions/blob/main/CHANGELOG.md) lists every change across the three packages.
 
+## [0.4.1] - 2026-12-30
+
+### Added
+- **Expandable per-category Report Check breakdown:** Added a `Show categories` / `Hide categories` toggle in the Report Check panel showing every category's status (`flagged` with item details, subtle check with `"No issues flagged"`, or muted `"Not applicable"`), plus `missing-indication` and `unanswered-indication` category support.
+- **Export header on PDF, HTML, and print:** Added optional `window.config.hartren.reporting.exportHeader` (`enabled`, `fields`, `labels`, `whenNoOrder`) and wired the shared `@hartren/reporting` export header renderer into PDF, HTML, and print exports using confirmed order metadata, typed report study metadata, and Study-Instance-UID-matched DICOM fallback.
+- **Report Check `missing-comparison` category:** Added `missing-comparison` category support and display labels in the Report Check panel.
+
+### Fixed
+- **Split-button chevron indicator:** Removed the corner dot badge (`rpt-split-dot`) from the shared split-button chevron, so neither the Generate/Update menu nor the Check report menu (Auto-check before Sign) shows it. The checked Auto-generate and Auto-check states stay inside their dropdown menus and in the menu's accessible label.
+
 ## [0.3.2] - 2026-12-28
 
 ### Added

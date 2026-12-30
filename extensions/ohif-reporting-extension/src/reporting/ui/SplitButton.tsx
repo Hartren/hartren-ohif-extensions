@@ -23,7 +23,7 @@ function Option({ option }: { option: SplitButtonOption }) {
 
 /**
  * A main action with a menu of related settings beside it. Opening the menu or changing a setting never
- * runs the main action. A dot on the menu button shows that a setting is on.
+ * runs the main action. Checked states are shown inside the menu and reflected in its accessible label.
  */
 export default function SplitButton({
   children,
@@ -69,7 +69,6 @@ export default function SplitButton({
         trigger={props => (
           <button {...props} type="button" className="rpt-split-toggle" aria-label={description} title={description}>
             <ChevronDownIcon size={12} />
-            {on.length > 0 && <i className="rpt-split-dot" data-testid="split-dot" aria-hidden="true" />}
           </button>
         )}
       >

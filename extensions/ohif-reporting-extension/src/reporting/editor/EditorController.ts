@@ -160,10 +160,14 @@ export class EditorController implements EditorPort {
     this.listen(root, 'paste', event => this.onPaste(event as ClipboardEvent));
     // Section titles take no typing, deleting, merging or pasting over.
     this.listen(root, 'beforeinput', event => {
-      guardSectionTitles(this.root, event);
+      if (!isControl(event.target)) {
+        guardSectionTitles(this.root, event);
+      }
     });
     this.listen(root, 'cut', event => {
-      guardSectionTitles(this.root, event);
+      if (!isControl(event.target)) {
+        guardSectionTitles(this.root, event);
+      }
     });
     this.listen(root.ownerDocument, 'selectionchange', () => {
       if (this.selectionInside()) {

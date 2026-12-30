@@ -159,7 +159,9 @@ describe('compact header and footer', () => {
   it('puts Auto-generate in a menu beside Generate without generating', async () => {
     const { api } = await mountPanel();
     expect(screen.queryByTestId('auto-generate')).toBeNull();
-    fireEvent.click(btn('Generate options (Auto-generate on)'));
+    const splitTrigger = btn('Generate options (Auto-generate on)');
+    expect(splitTrigger.querySelector('[data-testid="split-dot"]')).toBeNull();
+    fireEvent.click(splitTrigger);
     const box = screen.getByTestId('auto-generate') as HTMLInputElement;
     expect(box.checked).toBe(true);
     fireEvent.click(box);

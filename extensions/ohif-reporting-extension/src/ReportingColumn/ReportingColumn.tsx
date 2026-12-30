@@ -212,6 +212,7 @@ export function GenerateButton({
     <span className="rpt-generate-wrap">
       <button
         type="button"
+        data-tour="reporting-generate"
         className="rpt-outline-button rpt-generate"
         data-emphasis={emphasis ? 'true' : undefined}
         onClick={onClick}
@@ -822,6 +823,7 @@ export default function ReportingColumn({ servicesManager }) {
                   <button
                     type="button"
                     role="tab"
+                    data-tour="reporting-data-tab"
                     aria-selected={state.view === 'data'}
                     className={`rpt-chip${state.view === 'data' ? ' rpt-chip-active' : ''}`}
                     disabled={!sessionReady}
@@ -832,6 +834,7 @@ export default function ReportingColumn({ servicesManager }) {
                   <button
                     type="button"
                     role="tab"
+                    data-tour="reporting-preview-tab"
                     aria-selected={state.view === 'reporting'}
                     className={`rpt-chip${state.view === 'reporting' ? ' rpt-chip-active' : ''}`}
                     disabled={!sessionReady}
@@ -1021,6 +1024,7 @@ export default function ReportingColumn({ servicesManager }) {
                 </button>
                 <button
                   type="button"
+                  data-tour="reporting-sign"
                   className="rpt-sign"
                   data-emphasis={signAllowed && canSign(state) ? 'true' : undefined}
                   onClick={onSign}

@@ -257,6 +257,6 @@ describe('contextual formatting toolbar', () => {
     const root = document.createElement('div');
     root.innerHTML = '<section><h4 contenteditable="false">T</h4><p>x</p></section>';
     expect(editableFieldOf(root, root.querySelector('h4'))).toBeNull();
-    expect(editableFieldOf(root, root.querySelector('p'))).toBe(root.querySelector('section'));
+    expect(editableFieldOf(root, root.querySelector('p'))).toBeNull();
   });
 });

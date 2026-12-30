@@ -1,3 +1,4 @@
+import { frameFromMeasurement, keyImageIdentity, parseKeyImageId } from "./keyImageIdentity";
 
 /**
  * Finding to measurement links in the generated draft.
@@ -354,6 +355,47 @@ export function findingLinkFromEvent(target: any, root?: ParentNode | null): Ele
   return span && (!root || root.contains(span)) ? span : null;
 }
 
+const identityParts = (identity: string) => {
+  const [series, instance, frame] = identity.split("|");
+  return { series: series.slice(2), instance: instance.slice(2), frame: frame ? frame.slice(2) : null };
+};
+
+/** True when a Key image identity and a measurement identity name the same image and frame. */
+function sameImage(imageIdentity: string, measurementIdentity: string): boolean {
+  const image = identityParts(imageIdentity);
+  const measured = identityParts(measurementIdentity);
+  if (image.series !== measured.series || image.instance !== measured.instance) return false;
+  // An identity without a frame names the only frame of a single-frame image.
+  return image.frame === null || measured.frame === null || image.frame === measured.frame;
+}
+
+/**
+ * The Key image of the image a measurement was drawn on, found by the structured series, instance
+ * and frame identity, whether the image was captured automatically or added by hand.
+ */
+export function keyImageOfMeasurement(items: any, measurementId: string | null | undefined): any {
+  const list = Array.isArray(items) ? items : [];
+  const measurement = measurementId ? list.find((i) => idOf(i) === String(measurementId) && typeOf(i) === "measurement") : null;
+  if (!measurement) return null;
+  const row = rowOf(measurement);
+  const wanted = keyImageIdentity({
+    series: row.series != null ? String(row.series) : undefined,
+    instance: row.instance != null ? String(row.instance) : undefined,
+    frame: row.frame != null ? String(row.frame) : frameFromMeasurement(row),
+  });
+  if (!wanted) return null;
+  const study = row.studyUid ? String(row.studyUid) : null;
+  return (
+    list.find((i) => {
+      if (typeOf(i) !== "image") return false;
+      const parsed = parseKeyImageId(i.imageId);
+      if (!parsed || !sameImage(parsed.identity, wanted)) return false;
+      const imageStudy = i.studyUid ? String(i.studyUid) : null;
+      return !study || !imageStudy || study === imageStudy;
+    }) ?? null
+  );
+}
+
 /**
  * What to show beside a clicked linked sentence: the measurement label, its state, whether it is flagged,
  * and the key image item (or null). Reads the live items, so it follows edits to the measurement.
@@ -365,7 +407,10 @@ export function findingLinkDetails(span: Element | null | undefined, items: any)
   const candidate = draftLinkCandidates(list).find((c) => c.linkId === linkId);
   const measurementId = candidate?.measurementId ?? span.getAttribute("data-measurement");
   const keyImageId = candidate?.keyImageId ?? span.getAttribute("data-key-image");
-  const image = keyImageId ? list.find((i) => idOf(i) === keyImageId && typeOf(i) === "image") : null;
+  const stored = keyImageId ? list.find((i) => idOf(i) === keyImageId && typeOf(i) === "image") : null;
+  // The stored key image is the one that existed when the link was made. When there was none, or it
+  // was removed and added again, use the Key image of the same image as the measurement now.
+  const image = stored ?? keyImageOfMeasurement(list, measurementId);
   return {
     linkId,
     measurementId,
@@ -373,7 +418,7 @@ export function findingLinkDetails(span: Element | null | undefined, items: any)
     mismatch: span.getAttribute(FINDING_LINK_MISMATCH_ATTRIBUTE) === "true",
     label: candidate?.label ?? "Measurement",
     measurementExists: !!candidate,
-    keyImageItemId: image ? keyImageId : null,
+    keyImageItemId: image ? idOf(image) : null,
     keyImageItem: image ?? null,
   };
 }

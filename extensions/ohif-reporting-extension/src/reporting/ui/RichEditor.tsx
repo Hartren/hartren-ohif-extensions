@@ -29,7 +29,12 @@ interface Props {
   active?: boolean;
 }
 
-const LETTER_EVENTS = [REPORTING_EVENTS.LETTER_CHANGED, REPORTING_EVENTS.REPORT_CHECK_CHANGED] as const;
+const LETTER_EVENTS = [
+  REPORTING_EVENTS.LETTER_CHANGED,
+  REPORTING_EVENTS.REPORT_CHECK_CHANGED,
+  // Key images added or removed change the picture on an open linked measurement card.
+  REPORTING_EVENTS.ITEMS_CHANGED,
+] as const;
 
 const icon = (path: React.ReactNode) => (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -109,6 +114,8 @@ const isFormControl = (target: EventTarget | null): boolean =>
 
 /** A section's Copy button sits this far in from the paper's right edge (as in the standalone report editor). */
 const SECTION_COPY_INSET_PX = 32;
+/** Width and height of a section's Copy button (.rr-section-copy). */
+const SECTION_COPY_SIZE_PX = 26;
 /** How long a section's Copy button shows its check mark, and the status line keeps its words. */
 const SECTION_COPY_STATUS_MS = 2500;
 /** Same words as the Download menu's Copy. */
@@ -177,7 +184,9 @@ export function sectionCopyButtons(paper: HTMLElement, wrap: HTMLElement): Secti
       {
         name,
         label,
-        top: Math.round(box.top - wrapBox.top + wrap.scrollTop),
+        // Centred on the heading: the button is taller than a heading, so its lower part stays in the
+        // gap under the heading instead of reaching into the field below.
+        top: Math.round(box.top - wrapBox.top + wrap.scrollTop + (box.height - SECTION_COPY_SIZE_PX) / 2),
         left: Math.round(paperBox.right - wrapBox.left + wrap.scrollLeft - SECTION_COPY_INSET_PX),
       },
     ];
@@ -249,10 +258,62 @@ export default function RichEditor({ service, active = true }: Props) {
     measurementExists: boolean;
     jumped: boolean | null;
     src: string | null;
+    /** The Key image item shown, to reload the picture only when it changes. */
+    imageId: string | null;
+    /** True while the picture of the Key image is being read. */
+    loading: boolean;
     top: number;
     left: number;
   } | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  // The linked sentence whose card is open, so the card follows later Key image changes.
+  const linkSpanRef = useRef<Element | null>(null);
+  const linkImageRequestRef = useRef(0);
+
+  const showLinkImage = (item: unknown, imageId: string | null) => {
+    const request = ++linkImageRequestRef.current;
+    if (!item) {
+      setLinkCard(card => (card ? { ...card, src: null, imageId: null, loading: false } : card));
+      return;
+    }
+    setLinkCard(card => (card ? { ...card, src: null, imageId, loading: true } : card));
+    service
+      .getImageUrl(item as Parameters<ReportingDataService['getImageUrl']>[0])
+      .then(src => {
+        if (request === linkImageRequestRef.current) {
+          setLinkCard(card => (card ? { ...card, src: src ?? null, loading: false } : card));
+        }
+      })
+      .catch(() => {
+        if (request === linkImageRequestRef.current) {
+          setLinkCard(card => (card ? { ...card, loading: false } : card));
+        }
+      });
+  };
+
+  const closeLinkCard = () => {
+    showLinkImage(null, null);
+    linkSpanRef.current = null;
+    setLinkCard(null);
+  };
+
+  // An open card follows the Key images: one added, replaced or removed after the link was made.
+  useEffect(() => {
+    const span = linkSpanRef.current;
+    if (!linkCard || !span) {
+      return;
+    }
+    if (!span.isConnected) {
+      closeLinkCard();
+      return;
+    }
+    const details = findingLinkDetails(span, service.getItems());
+    const imageId = details?.keyImageItem ? String(details.keyImageItemId) : null;
+    if (imageId !== linkCard.imageId) {
+      showLinkImage(details?.keyImageItem ?? null, imageId);
+    }
+  });
+
   const copiedTimerRef = useRef<number | undefined>(undefined);
   const uploadPastedImagesRef = useRef<(data: DataTransfer) => void>(() => undefined);
 
@@ -447,13 +508,14 @@ export default function RichEditor({ service, active = true }: Props) {
     const root = documentRef.current;
     const span = findingLinkFromEvent(event.target, root);
     if (!span) {
-      setLinkCard(null);
+      closeLinkCard();
       return false;
     }
     const details = findingLinkDetails(span, service.getItems());
     if (!details) {
       return false;
     }
+    linkSpanRef.current = span;
     const jumped = details.measurementExists ? service.jumpToMeasurement(String(details.measurementId)) : null;
     const rect = span.getBoundingClientRect();
     const wrap = paperWrapRef.current?.getBoundingClientRect();
@@ -464,14 +526,16 @@ export default function RichEditor({ service, active = true }: Props) {
       measurementExists: details.measurementExists,
       jumped,
       src: null,
+      imageId: details.keyImageItem ? String(details.keyImageItemId) : null,
+      loading: !!details.keyImageItem,
       top: rect.bottom - (wrap?.top ?? 0) + (paperWrapRef.current?.scrollTop ?? 0) + 6,
       left: Math.max(4, rect.left - (wrap?.left ?? 0) + (paperWrapRef.current?.scrollLeft ?? 0)),
     });
+    // Every opened card invalidates the previous card's pending image request.
     if (details.keyImageItem) {
-      service
-        .getImageUrl(details.keyImageItem)
-        .then(src => setLinkCard(card => (card && src ? { ...card, src } : card)))
-        .catch(() => undefined);
+      showLinkImage(details.keyImageItem, String(details.keyImageItemId));
+    } else {
+      showLinkImage(null, null);
     }
     return true;
   };
@@ -596,6 +660,18 @@ export default function RichEditor({ service, active = true }: Props) {
     };
     layoutCopiesRef.current();
     window.addEventListener('resize', update);
+    // The paper and its wrapper change size or place without a window resize: the panel is dragged
+    // wider or narrower, Reporting is expanded or docked, or Single and Split view are switched.
+    // A window resize can also be measured before the panel has finished reflowing.
+    const wrap = paperWrapRef.current;
+    const sizedPaper = documentRef.current;
+    const sizes = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    if (sizedPaper) {
+      sizes?.observe(sizedPaper);
+    }
+    if (wrap) {
+      sizes?.observe(wrap);
+    }
     // Titles move when text above them changes, a picture loads, or a save rewrites the letter. A field
     // getting or losing its value shows or hides its section's button.
     const paper = documentRef.current;
@@ -613,6 +689,7 @@ export default function RichEditor({ service, active = true }: Props) {
     return () => {
       window.removeEventListener('resize', update);
       observer?.disconnect();
+      sizes?.disconnect();
       paper?.removeEventListener('load', update, true);
       paper?.removeEventListener('input', update, true);
       paper?.removeEventListener('change', update, true);
@@ -659,7 +736,7 @@ export default function RichEditor({ service, active = true }: Props) {
   };
 
   return (
-    <div className="rr-editor" ref={editorRef} data-locked={locked ? 'true' : undefined}>
+    <div className="rr-editor" ref={editorRef} data-tour="reporting-editor" data-locked={locked ? 'true' : undefined}>
       {/* Shown unless the host sets showFormattingToolbar: false. */}
       {cfg.showFormattingToolbar && (!contextual || floating.visible) && (
       <div
@@ -813,7 +890,8 @@ export default function RichEditor({ service, active = true }: Props) {
             data-testid="finding-link-card"
             style={{ top: linkCard.top, left: linkCard.left }}
           >
-            <div>
+            <div className="rr-finding-link-head">
+              <span className="rr-finding-link-title">
               <strong>
                 {linkCard.suggested ? 'Suggested: ' : 'Linked: '}
                 {linkCard.label}
@@ -821,12 +899,20 @@ export default function RichEditor({ service, active = true }: Props) {
               {linkCard.mismatch ? <span className="rr-finding-link-flag"> The text no longer matches this measurement.</span> : null}
               {!linkCard.measurementExists ? <span> (measurement removed)</span> : null}
               {linkCard.jumped === false ? <span> Not shown in the viewer.</span> : null}
-              <button type="button" className="rpt-icon-button" aria-label="Close linked measurement" onClick={() => setLinkCard(null)}>
+              </span>
+              <button
+                type="button"
+                className="rpt-icon-button rr-finding-link-close"
+                aria-label="Close linked measurement"
+                onClick={closeLinkCard}
+              >
                 ×
               </button>
             </div>
             {linkCard.src ? (
               <img className="rr-finding-link-image" alt="Key image of the linked measurement" src={linkCard.src} />
+            ) : linkCard.loading ? (
+              <span className="rr-finding-link-none" role="status">Loading key image…</span>
             ) : (
               <span className="rr-finding-link-none">No key image for this measurement.</span>
             )}

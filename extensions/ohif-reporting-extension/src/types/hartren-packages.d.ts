@@ -33,24 +33,45 @@ declare module '@hartren/reporting-ui' {
   export const REPORT_CHECK_HEADING: string;
   export const UNREFERENCED_MEASUREMENTS_LABEL: string;
   export type ReportCheckCategory =
-    | 'contradiction'
     | 'laterality'
+    | 'contradiction'
     | 'missed-finding'
     | 'missed-measurement'
-    | 'impression-gap';
+    | 'impression-gap'
+    | 'missing-comparison'
+    | 'missing-indication'
+    | 'unanswered-indication';
+  export const REPORT_CHECK_CATEGORIES: readonly ReportCheckCategory[];
   export type ReportCheckSeverity = 'info' | 'warning';
+  export type ReportCheckCategoryStatus = 'flagged' | 'clear' | 'not-applicable';
   export interface ReportCheckItem {
-    id: string;
-    category: ReportCheckCategory;
-    severity: ReportCheckSeverity;
-    summary: string;
-    quote: string;
-    section: string;
+    readonly id: string;
+    readonly category: ReportCheckCategory;
+    readonly severity: ReportCheckSeverity;
+    readonly summary: string;
+    readonly quote: string;
+    readonly section: string;
+  }
+  export interface ReportCheckCategoryEntry {
+    readonly category: ReportCheckCategory;
+    readonly status: ReportCheckCategoryStatus;
+    readonly count: number;
   }
   export interface ReportCheckResult {
-    checkedVersion: string;
-    items: ReportCheckItem[];
+    readonly checkedVersion: string;
+    readonly items: readonly ReportCheckItem[];
+    readonly categories?: readonly ReportCheckCategoryEntry[];
   }
+  export interface ReportCheckCategorySummary {
+    readonly category: ReportCheckCategory;
+    readonly label: string;
+    readonly status: ReportCheckCategoryStatus;
+    readonly count: number;
+    readonly items: readonly ReportCheckItem[];
+  }
+  export function summarizeReportCheckCategories(
+    result: Pick<ReportCheckResult, 'items' | 'categories'>,
+  ): readonly ReportCheckCategorySummary[];
   export interface UnreferencedMeasurement {
     measurementItemId: string;
     label: string;
@@ -72,6 +93,8 @@ declare module '@hartren/reporting-ui' {
   ): UnreferencedMeasurementsCheck;
   export function jumpToCheckSection(root: ParentNode | null | undefined, sectionName: string): boolean;
   export function formatCheckItemsForAssistant(result: ReportCheckResult): string;
+  export const REPORT_CHECK_CATEGORY_LABELS: Readonly<Record<ReportCheckCategory, string>>;
+  export function reportCheckCategoryLabel(category: ReportCheckCategory): string;
 
   export interface TemplateRecommendStudyContext {
     modality?: string;

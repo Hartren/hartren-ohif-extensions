@@ -108,10 +108,10 @@ export function setUpdating(state: ReportingState, updating: boolean): Reporting
   return state.updating === updating ? state : { ...state, updating };
 }
 
-/** A completed render: data is no longer newer than the rendered report, and Preview shows it. */
-export function markRendered(state: ReportingState): ReportingState {
+/** A completed render: Preview shows it, and isStale says whether data changed while it was running. */
+export function markRendered(state: ReportingState, isStale = false): ReportingState {
   // Preview shows the new letter, unless the user picked a view: their choice stands.
-  return { ...state, hasRendered: true, isStale: false, updating: false, view: state.viewChosen ? state.view : 'reporting' };
+  return { ...state, hasRendered: true, isStale, updating: false, view: state.viewChosen ? state.view : 'reporting' };
 }
 
 /**
