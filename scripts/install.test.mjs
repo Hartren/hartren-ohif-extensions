@@ -531,10 +531,10 @@ test('every @ohif package our code imports is a bounded OHIF 3.13 peer, resolved
     };
     walk(path.join(REPO, dir, 'src'));
     for (const pkg of imported) {
-      assert.equal(manifest.peerDependencies?.[pkg], '>=3.13.0 <3.14.0', `${dir} imports ${pkg}`);
+      assert.equal(manifest.peerDependencies?.[pkg], '>=3.13.0 <3.15.0', `${dir} imports ${pkg}`);
     }
     for (const [pkg, range] of Object.entries(manifest.peerDependencies ?? {})) {
-      if (pkg.startsWith('@ohif/')) assert.equal(range, '>=3.13.0 <3.14.0', `${dir}: ${pkg} is the supported OHIF 3.13 line`);
+      if (pkg.startsWith('@ohif/')) assert.equal(range, '>=3.13.0 <3.15.0', `${dir}: ${pkg} is the supported OHIF 3.13 and 3.14 line`);
     }
   }
 });
