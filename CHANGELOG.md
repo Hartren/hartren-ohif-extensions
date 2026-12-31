@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Dev prerelease.
 
+### Changed
+- Both extensions and the CI test install now use @hartren/reporting-ui 0.5.1-dev.4 for the current template metadata format and order-based recommendations.
+
 ### Added
 - **Draft template persistence and configurable fallback template:** The viewer Reporting panel saves each draft's selected template and how it was chosen, and restores that choice when the draft is reopened. Writes are serialized per report so an automatic choice cannot overwrite an explicit pick. Hosts can set `reporting.fallbackTemplateId` to choose the template used when no other template applies. Only explicit template picks carry over to subsequent reports.
 - **Order-based template recommendations:** When a confirmed order belongs to the current report, its coded procedure is sent as structured `orderContext.procedureCodes` for template recommendation. Responses from superseded requests are discarded. Without a confirmed order, recommendations continue to use DICOM metadata.
