@@ -347,6 +347,33 @@ describe('draft template persistence, fallbackTemplateId, and automatic carry-ov
     expect(svc.getSelectedTemplate()?.templateId).toBe('tpl-2');
   });
 
+  it('shows the save state of a template choice, retries a failure, and clears it for another report', async () => {
+    let fail = false;
+    const saveTemplateChoice = jest.fn(async () => {
+      if (fail) throw new Error('Synthetic failure');
+      return { items: [] };
+    });
+    const svc = new ReportingDataService({ api: makeApi({ saveTemplateChoice }) as any });
+    await svc.setSession({ sessionId: 's1', reportId: 'r1' });
+    await svc.initialize();
+    await tick();
+    expect(svc.getLetterState().templateSave).toBe('saved');
+
+    fail = true;
+    svc.selectTemplate('tpl-2');
+    expect(svc.getLetterState().templateSave).toBe('saving');
+    await tick();
+    expect(svc.getLetterState().templateSave).toBe('failed');
+
+    fail = false;
+    await expect(svc.retrySave()).resolves.toBe(true);
+    expect(saveTemplateChoice).toHaveBeenLastCalledWith('s1', 'r1', 'tpl-2', 'manual');
+    expect(svc.getLetterState().templateSave).toBe('saved');
+
+    await svc.setSession({ sessionId: 's2', reportId: 'r2' });
+    expect(svc.getLetterState().templateSave).toBeUndefined();
+  });
+
   it('serializes template-choice writes per report so a late automatic write never overwrites a manual pick', async () => {
     const order: string[] = [];
     let resolveAuto!: () => void;

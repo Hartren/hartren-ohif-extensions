@@ -596,6 +596,7 @@ export function bindReporting(servicesManager): () => void {
       previewEdited: letter.previewEdited,
       saving: letter.saving,
       autosave: letter.autosave,
+      templateSave: letter.templateSave,
       unsaved: letter.unsaved,
     });
   reportingStateService.setStale(reportingDataService.isReportStale());
