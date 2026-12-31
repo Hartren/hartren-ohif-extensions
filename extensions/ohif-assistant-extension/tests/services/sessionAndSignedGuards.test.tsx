@@ -13,7 +13,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe('OHIFAssistantService Playground & signed-report guards', () => {
+describe('OHIFAssistantService sessionStartMode & signed-report guards', () => {
   function makeService(reportStatus: string) {
     const reportingStateService = {
       getState: jest.fn(() => ({ status: reportStatus })),
@@ -43,8 +43,8 @@ describe('OHIFAssistantService Playground & signed-report guards', () => {
     return { svc, fakeAgent, reportingStateService };
   }
 
-  it('skips resumeLatestSessionIfNeeded and creates a fresh session in Playground mode', async () => {
-    setUrl('?playground=1');
+  it('skips resumeLatestSessionIfNeeded and creates a fresh session when sessionStartMode is new', async () => {
+    (window as any).config = { hartren: { sessionStartMode: 'new' } };
     const { svc } = makeService('draft');
     jest.spyOn(svc, 'getClientId').mockReturnValue('study-1');
     const fetchSpy = jest.spyOn(svc, 'fetchSessions').mockResolvedValue([

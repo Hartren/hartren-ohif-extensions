@@ -736,7 +736,7 @@ export default function RichEditor({ service, active = true }: Props) {
   };
 
   return (
-    <div className="rr-editor" ref={editorRef} data-tour="reporting-editor" data-locked={locked ? 'true' : undefined}>
+    <div className="rr-editor" ref={editorRef} data-hartren-slot="reporting.editor" data-locked={locked ? 'true' : undefined}>
       {/* Shown unless the host sets showFormattingToolbar: false. */}
       {cfg.showFormattingToolbar && (!contextual || floating.visible) && (
       <div

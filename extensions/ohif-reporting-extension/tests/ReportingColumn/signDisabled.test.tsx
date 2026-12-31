@@ -71,12 +71,14 @@ describe('ReportingColumn Sign button and allowSign', () => {
     expect(sign.disabled).toBe(false);
   });
 
-  it('disables Sign in the Playground (playground=1) and says why', () => {
-    window.history.replaceState({}, '', '/?playground=1');
+  it('disables Sign with a custom host signDisabledMessage when allowSign is false', () => {
+    (window as any).config = {
+      hartren: { allowSign: false, signDisabledMessage: 'Signing is disabled in demo mode' },
+    };
     render(<ReportingColumn servicesManager={makeServicesManager()} />);
     const sign = signButton();
     expect(sign.disabled).toBe(true);
-    expect(sign.getAttribute('title')).toBe('Sign is disabled in the Playground');
+    expect(sign.getAttribute('title')).toBe('Signing is disabled in demo mode');
   });
 
   it('disables Sign when window.config.hartren.allowSign is false', () => {
@@ -87,9 +89,8 @@ describe('ReportingColumn Sign button and allowSign', () => {
     expect(sign.getAttribute('title')).toBe('Signing is disabled in this viewer');
   });
 
-  it('keeps Sign enabled when allowSign is explicitly true in the Playground', () => {
+  it('ignores ?playground=1 query param and keeps Sign enabled unless allowSign is false', () => {
     window.history.replaceState({}, '', '/?playground=1');
-    (window as any).config = { hartren: { allowSign: true } };
     render(<ReportingColumn servicesManager={makeServicesManager()} />);
     expect(signButton().disabled).toBe(false);
   });

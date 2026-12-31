@@ -1,8 +1,6 @@
 import React from 'react';
 import { render } from '@testing-library/react';
 import {
-  isPlaygroundMode,
-  PLAYGROUND_SIGN_DISABLED_MESSAGE,
   resolveHartrenConfig,
   SIGN_DISABLED_MESSAGE,
 } from '../../src/sdk/hartrenConfig';
@@ -26,24 +24,26 @@ function FhircastProbe({ servicesManager }: { servicesManager: unknown }) {
 }
 
 describe('resolveHartrenConfig', () => {
-  it('defaults to resume / fhircast on / allowSign on in a normal viewer', () => {
+  it('defaults to resume / fhircast on / allowSign on / hostBridge disabled', () => {
     expect(resolveHartrenConfig({ location: { search: '' } })).toMatchObject({
       sessionStartMode: 'resume',
       fhircast: true,
       allowSign: true,
+      hostBridge: { enabled: false, allowedOrigins: [], allowMicControl: false },
     });
   });
 
-  it('defaults to new / fhircast off / allowSign off when playground=1', () => {
-    expect(isPlaygroundMode({ location: { search: '?playground=1' } })).toBe(true);
+  it('does not sniff ?playground=1 from the query string', () => {
     expect(resolveHartrenConfig({ location: { search: '?playground=1' } })).toMatchObject({
-      sessionStartMode: 'new',
-      fhircast: false,
-      allowSign: false,
+      sessionStartMode: 'resume',
+      fhircast: true,
+      allowSign: true,
+      showInvestigationalUseDialog: undefined,
+      hostBridge: { enabled: false, allowedOrigins: [], allowMicControl: false },
     });
   });
 
-  it('honors explicit window.config.hartren options in normal and Playground modes', () => {
+  it('honors explicit window.config.hartren options', () => {
     expect(
       resolveHartrenConfig({
         location: { search: '' },
@@ -52,6 +52,13 @@ describe('resolveHartrenConfig', () => {
             sessionStartMode: 'new',
             fhircast: false,
             allowSign: false,
+            signDisabledMessage: 'Custom disabled message',
+            showInvestigationalUseDialog: false,
+            hostBridge: {
+              enabled: true,
+              allowedOrigins: ['https://host.example.com'],
+              allowMicControl: true,
+            },
           },
         },
       })
@@ -59,37 +66,22 @@ describe('resolveHartrenConfig', () => {
       sessionStartMode: 'new',
       fhircast: false,
       allowSign: false,
-    });
-
-    expect(
-      resolveHartrenConfig({
-        location: { search: '?playground=1' },
-        config: {
-          hartren: {
-            sessionStartMode: 'resume',
-            fhircast: true,
-            allowSign: true,
-          },
-        },
-      })
-    ).toMatchObject({
-      sessionStartMode: 'resume',
-      fhircast: true,
-      allowSign: true,
+      signDisabledMessage: 'Custom disabled message',
+      showInvestigationalUseDialog: false,
+      hostBridge: {
+        enabled: true,
+        allowedOrigins: ['https://host.example.com'],
+        allowMicControl: true,
+      },
     });
   });
 });
 
 describe('useOhifFhircast & Sign config guards', () => {
-  it('skips startOhifFhircast when fhircast is false in config or in Playground mode', () => {
+  it('skips startOhifFhircast when fhircast is false in config', () => {
     const startSpy = jest.spyOn(ohifFhircast, 'startOhifFhircast').mockResolvedValue(null);
 
     (window as any).config = { hartren: { fhircast: false } };
-    render(<FhircastProbe servicesManager={{ services: {} }} />);
-    expect(startSpy).not.toHaveBeenCalled();
-
-    delete (window as any).config;
-    setUrl('?playground=1');
     render(<FhircastProbe servicesManager={{ services: {} }} />);
     expect(startSpy).not.toHaveBeenCalled();
   });
@@ -101,7 +93,7 @@ describe('useOhifFhircast & Sign config guards', () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks openSignConfirmation and signReport when allowSign is false or in Playground mode', async () => {
+  it('blocks openSignConfirmation and signReport when allowSign is false', async () => {
     const sign = jest.fn(async () => true);
     const requestSignConfirm = jest.fn();
     const servicesManager = {
@@ -117,11 +109,10 @@ describe('useOhifFhircast & Sign config guards', () => {
     expect(requestSignConfirm).not.toHaveBeenCalled();
     expect(sign).not.toHaveBeenCalled();
 
-    delete (window as any).config;
-    setUrl('?playground=1');
-    expect(await openSignConfirmation(servicesManager)).toBe(PLAYGROUND_SIGN_DISABLED_MESSAGE);
+    (window as any).config = {
+      hartren: { allowSign: false, signDisabledMessage: 'Sign is off in host mode' },
+    };
+    expect(await openSignConfirmation(servicesManager)).toBe('Sign is off in host mode');
     expect(await signReport(servicesManager)).toBe(false);
-    expect(requestSignConfirm).not.toHaveBeenCalled();
-    expect(sign).not.toHaveBeenCalled();
   });
 });

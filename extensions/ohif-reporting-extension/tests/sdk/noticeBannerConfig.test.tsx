@@ -7,7 +7,7 @@ describe('optional noticeBanner config', () => {
 
     const playground = resolveHartrenConfig({
       location: { search: '?playground=1' },
-      config: { hartren: { preset: 'playground' } },
+      config: { hartren: { allowSign: false } },
     });
     expect(playground.noticeBanner).toBeUndefined();
   });
@@ -55,10 +55,10 @@ describe('optional noticeBanner config', () => {
     });
     expect(flagged.noticeBanner).toBeUndefined();
 
-    const playgroundFlagged = resolveHartrenConfig({
+    const hostFlagged = resolveHartrenConfig({
       location: { search: '?demo=1&playground=1' },
-      config: { hartren: { preset: 'playground' } },
+      config: { hartren: { allowSign: false } },
     });
-    expect(playgroundFlagged.noticeBanner).toBeUndefined();
+    expect(hostFlagged.noticeBanner).toBeUndefined();
   });
 });

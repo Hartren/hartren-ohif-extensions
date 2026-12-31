@@ -1,5 +1,5 @@
 import OHIFAssistantService from '../../src/services/OHIFAssistantService/OHIFAssistantService';
-import { createPlaygroundMicStarter } from '../../src/utils/playgroundBridge';
+import { createHostBridge, createHostMicStarter, HOST_BRIDGE_SOURCE_HOST, HOST_BRIDGE_VERSION } from '../../src/utils/hostBridge';
 import { created } from '../__mocks__/assistant';
 
 const servicesManager: any = {
@@ -127,20 +127,47 @@ describe('A host start that arrives after the user already used the mic', () => 
   });
 });
 
-describe('Playground microphone start is automatic', () => {
+describe('Host bridge microphone start is automatic', () => {
   const HOST = 'https://portal.example.org';
   it('uses startListeningAutomatically when the service has it', () => {
-    const parent = { postMessage: jest.fn() };
-    const win: any = {
-      parent,
-      config: { hartrenAuthHostOrigins: [HOST], hartren: { hostMicControl: true } },
-      location: { search: '?playground=1', ancestorOrigins: [HOST] },
-      document,
-    };
     const service = { startListening: jest.fn(), startListeningAutomatically: jest.fn() };
-    const onMessage = createPlaygroundMicStarter(service, win);
-    onMessage({ data: { type: 'hartren:playground-start-mic' }, origin: HOST, source: parent } as unknown as MessageEvent);
+    const startMic = createHostMicStarter(service);
+    startMic();
+    startMic(); // idempotent: only starts once per document
     expect(service.startListeningAutomatically).toHaveBeenCalledTimes(1);
     expect(service.startListening).not.toHaveBeenCalled();
+  });
+
+  it('invokes startListeningAutomatically on a trusted mic.start command when allowMicControl is true', () => {
+    const parent = { postMessage: jest.fn() };
+    const listeners = new Map<string, Set<EventListener>>();
+    const win: any = {
+      parent,
+      config: {
+        hartren: {
+          hostBridge: { enabled: true, allowedOrigins: [HOST], allowMicControl: true },
+        },
+      },
+      location: { search: '', ancestorOrigins: [HOST] },
+      document,
+      addEventListener: (type: string, fn: EventListener) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    const service = { startListening: jest.fn(), startListeningAutomatically: jest.fn() };
+    const bridge = createHostBridge({ servicesManager: { services: { ohifAssistantService: service } } }, win);
+    const msg = {
+      data: { source: HOST_BRIDGE_SOURCE_HOST, version: HOST_BRIDGE_VERSION, command: { type: 'mic.start' } },
+      origin: HOST,
+      source: parent,
+    } as unknown as MessageEvent;
+    for (const fn of listeners.get('message') ?? []) fn(msg as unknown as Event);
+    expect(service.startListeningAutomatically).toHaveBeenCalledTimes(1);
+    expect(service.startListening).not.toHaveBeenCalled();
+    bridge.destroy();
   });
 });
