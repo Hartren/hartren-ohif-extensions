@@ -22,6 +22,7 @@ import {
   updateReport,
 } from '../reportingActions';
 import {
+  type AutosaveStatus,
   canGenerate,
   canPrelim,
   canSign,
@@ -244,7 +245,16 @@ export function GenerateButton({
  * The header's save state. Saving… and Saved change with every pause in typing, so they are not
  * announced; a failure is, and so is the Saved that ends it.
  */
-export function SaveStatus({ state, onRetry, detail = null, chip = false }: { state: any; onRetry: () => void; detail?: string | null; chip?: boolean }) {
+function displayedSaveStatus(state: any): AutosaveStatus {
+  if (state.autosave === 'pending' || state.autosave === 'saving' || state.autosave === 'failed') return state.autosave;
+  return state.templateSave ?? state.autosave;
+}
+
+export function SaveStatus({ state: reportState, onRetry, detail = null, chip = false }: { state: any; onRetry: () => void; detail?: string | null; chip?: boolean }) {
+  const templateShown = reportState.templateSave && !['pending', 'saving', 'failed'].includes(reportState.autosave);
+  const state = { ...reportState, autosave: displayedSaveStatus(reportState) };
+  if (templateShown && reportState.templateSave === 'saved') state.letterUpdatedAt = null;
+  if (templateShown && reportState.templateSave === 'failed') detail = 'The template could not be saved.';
   const detailId = useId();
   const signed = isSigned(state);
   const failed = !signed && state.autosave === 'failed';
@@ -655,12 +665,13 @@ export default function ReportingColumn({ servicesManager }) {
   const signedNote = `Signed${signedAt ? ` ${signedAt}` : ''} · read-only`;
   const newReportDisabled = !sessionReady || startingNew || state.updating || state.saving;
   const saveInChip = presentation.saveStatus === 'chip';
-  const saveFailed = !signed && state.autosave === 'failed';
-  const savedAt = !signed && state.autosave === 'saved' ? formatLetterTime(state.letterUpdatedAt) : '';
+  const shownSave = displayedSaveStatus(state);
+  const saveFailed = !signed && shownSave === 'failed';
+  const savedAt = !signed && shownSave === 'saved' && !state.templateSave ? formatLetterTime(state.letterUpdatedAt) : '';
   const statusChip = (
     <span
       className={`rpt-status rpt-status-${state.status}`}
-      title={signed && signedAt ? `Signed ${signedAt}` : saveInChip && state.autosave === 'saved' ? (savedAt ? `Saved ${savedAt}` : 'Saved') : undefined}
+      title={signed && signedAt ? `Signed ${signedAt}` : saveInChip && shownSave === 'saved' ? (savedAt ? `Saved ${savedAt}` : 'Saved') : undefined}
     >
       {signed ? <LockIcon /> : !saveInChip && <i className="rpt-status-dot" aria-hidden="true" />}
       {statusLabel}

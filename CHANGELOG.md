@@ -4,6 +4,16 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.4.2-dev.4] - 2026-12-31
+
+Dev prerelease.
+
+### Fixed
+- **Template save indicator:** The Reporting panel shows Saved after saving a draft's template choice, and Not saved with a retry if that save fails.
+
+### Changed
+- Both extensions and the CI test install now use @hartren/reporting-ui 0.5.1-dev.5, which saves the selected draft template and restores it when the report is reopened.
+
 ## [0.4.2-dev.3] - 2026-12-31
 
 Dev prerelease.

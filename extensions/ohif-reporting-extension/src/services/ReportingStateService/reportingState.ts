@@ -24,6 +24,8 @@ export interface ReportingState {
   saving: boolean;
   /** The letter saves itself: where that stands ('failed' stays until a save succeeds). */
   autosave: AutosaveStatus;
+  /** Save state of the draft's template choice. */
+  templateSave?: 'saving' | 'saved' | 'failed';
   /** The letter on screen has changes the server does not have yet. */
   unsaved: boolean;
   /** The letter was changed by hand since it was generated or saved. */
@@ -77,6 +79,7 @@ export interface LetterSnapshot {
   saving: boolean;
   /** Missing in older callers: 'idle'. */
   autosave?: AutosaveStatus;
+  templateSave?: 'saving' | 'saved' | 'failed';
   unsaved?: boolean;
 }
 
@@ -142,6 +145,7 @@ export function setLetter(state: ReportingState, letter: LetterSnapshot): Report
     state.previewEdited === previewEdited &&
     state.saving === letter.saving &&
     state.autosave === autosave &&
+    state.templateSave === letter.templateSave &&
     state.unsaved === unsaved &&
     state.view === view
   ) {
@@ -157,6 +161,7 @@ export function setLetter(state: ReportingState, letter: LetterSnapshot): Report
     previewEdited,
     saving: letter.saving,
     autosave,
+    templateSave: letter.templateSave,
     unsaved,
     view,
   };
@@ -171,6 +176,7 @@ export function resetReport(state: ReportingState): ReportingState {
     updating: false,
     saving: false,
     autosave: 'idle',
+    templateSave: undefined,
     unsaved: false,
     edited: false,
     handEdited: false,

@@ -335,6 +335,8 @@ export interface LetterState {
   unsaved: boolean;
   /** The letter saves itself: where that stands. `failed` stays until a save succeeds. */
   autosave: AutosaveStatus;
+  /** Save state of the draft's template choice. */
+  templateSave?: 'saving' | 'saved' | 'failed';
   /**
    * Edits of a report that was left (another study or session opened) could not be saved yet. They
    * are kept and retried; the panel says so until they are saved. Saves of the open letter do not
@@ -677,6 +679,7 @@ export default class ReportingDataService extends PubSubService {
     this.letterRevision = 0;
     this.savedRevision = 0;
     this.autosaveStatus = 'idle';
+    this.templateSave = null;
     this.editor?.setLoading(false);
 
     this.session = session ? { ...session } : null;
@@ -1259,6 +1262,7 @@ export default class ReportingDataService extends PubSubService {
       saving: this.saving,
       unsaved: this.hasUnsavedLetter(),
       autosave: this.autosaveStatus,
+      ...(this.currentTemplateSave() ? { templateSave: this.currentTemplateSave()!.status } : {}),
       leftUnsaved: this.leftCopies.size > 0,
       newerElsewhere: this.newerElsewhere !== null,
     };
@@ -1299,13 +1303,17 @@ export default class ReportingDataService extends PubSubService {
    * were left and are still unsaved. Reported like any automatic save (the notice and the header).
    */
   retrySave(): Promise<boolean> {
+    const templateSave = this.currentTemplateSave();
     this.cancelAutosave();
     this.leftRetryCount = 0; // asked for: the automatic retries start over if this fails too
     const left = this.leftCopies.size > 0 ? this.retryLeftLetters() : Promise.resolve(true);
     const open = this.hasUnsavedLetter() || this.autosaveStatus === 'failed'
       ? this.saveLetter('SaveDraft', { automatic: true })
       : Promise.resolve(true);
-    return Promise.all([left, open]).then(([a, b]) => a && b);
+    const templateRetry = templateSave?.status === 'failed'
+      ? templateSave.retry().then(() => this.currentTemplateSave()?.status !== 'failed')
+      : Promise.resolve(true);
+    return Promise.all([left, open, templateRetry]).then(([a, b, c]) => a && b && c);
   }
 
   /** Letters of reports that were left still have changes the server does not have (they are retried). */
@@ -2026,6 +2034,8 @@ export default class ReportingDataService extends PubSubService {
         this.edited = false;
       }
       this.autosaveStatus = this.autosaveTimer !== null ? 'pending' : 'saved';
+      // The letter save includes the template; a later successful letter save replaces an older template indicator.
+      if (this.templateSave?.status === 'saved') this.templateSave = null;
       if (!background && typeof report.letterHtml === 'string' && report.letterHtml.trim() !== '') {
         // What the server stored: sanitised, with the status line it wrote.
         this.editor?.setHtml(report.letterHtml, { resetHistory: true });
@@ -3549,6 +3559,12 @@ export default class ReportingDataService extends PubSubService {
 
   private templateChoiceChain = new Map<string, Promise<void>>();
   private templateChoiceExplicitSeq = new Map<string, number>();
+  private templateSaveSeq = 0;
+  private templateSave: { reportId: string; status: 'saving' | 'saved' | 'failed'; retry: () => Promise<void> } | null = null;
+
+  private currentTemplateSave() {
+    return this.templateSave && this.templateSave.reportId === this.reportId ? this.templateSave : null;
+  }
 
   private persistTemplateChoice(templateId: string | null | undefined, choiceState: TemplateChoiceState): Promise<void> {
     const session = this.session;
@@ -3560,6 +3576,17 @@ export default class ReportingDataService extends PubSubService {
       this.templateChoiceExplicitSeq.set(reportId, (this.templateChoiceExplicitSeq.get(reportId) ?? 0) + 1);
     }
     const capturedExplicitSeq = this.templateChoiceExplicitSeq.get(reportId) ?? 0;
+    const saveSeq = ++this.templateSaveSeq;
+    const epoch = this.epoch;
+    const retry = () => this.epoch === epoch && this.reportId === reportId
+      ? this.persistTemplateChoice(templateId, choiceState)
+      : Promise.resolve();
+    const show = (status: 'saving' | 'saved' | 'failed') => {
+      if (saveSeq !== this.templateSaveSeq || epoch !== this.epoch || this.reportId !== reportId) return;
+      this.templateSave = { reportId, status, retry };
+      this.emitLetter();
+    };
+    show('saving');
     const run = async (): Promise<void> => {
       // Drop a late automatic write if an explicit choice (manual/accepted/dismissed) superseded it.
       if (choiceState === 'automatic' && (this.templateChoiceExplicitSeq.get(reportId) ?? 0) !== capturedExplicitSeq) {
@@ -3567,8 +3594,10 @@ export default class ReportingDataService extends PubSubService {
       }
       try {
         await this.api.saveTemplateChoice(session.sessionId, reportId, templateId, choiceState);
+        show('saved');
       } catch {
         // Non-blocking: older APIs or transient errors never block editing.
+        show('failed');
       }
     };
     const prev = this.templateChoiceChain.get(reportId);

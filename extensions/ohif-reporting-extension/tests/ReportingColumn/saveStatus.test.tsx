@@ -54,6 +54,19 @@ describe('the Reporting panel has no Save button: the letter saves itself', () =
     expect(live().textContent).toBe('The report is saved.');
   });
 
+  it('shows Saved after a template save and gives unsaved letter edits precedence', () => {
+    const onRetry = jest.fn();
+    const { rerender } = render(<SaveStatus state={at({ templateSave: 'saving' })} onRetry={onRetry} />);
+    expect(screen.getByText('Saving…')).toBeTruthy();
+    rerender(<SaveStatus state={at({ templateSave: 'saved' })} onRetry={onRetry} />);
+    expect(screen.getByText('Saved')).toBeTruthy();
+    rerender(<SaveStatus state={at({ templateSave: 'failed' })} onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole('button', { name: /Not saved/ }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    rerender(<SaveStatus state={at({ templateSave: 'saved', autosave: 'pending' })} onRetry={onRetry} />);
+    expect(screen.getByText('Saving…')).toBeTruthy();
+  });
+
   it('a signed letter shows no save state', () => {
     const { container } = render(<SaveStatus state={at({ status: 'signed', autosave: 'saved' })} onRetry={() => undefined} />);
     expect(container.textContent).toBe('');
