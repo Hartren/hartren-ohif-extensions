@@ -40,7 +40,7 @@ import {
   type ParsedDicomSr,
 } from '../dicomSr';
 import type { PriorFileLike } from '../priorReport';
-import { extractNonPhiStudyContext, studyHeaderOf, studyLineOf, withOrderHeader } from '../studyMetadata';
+import { extractConfirmedOrderRecommendContext, extractNonPhiStudyContext, studyHeaderOf, studyLineOf, withOrderHeader } from '../studyMetadata';
 import {
   AUTO_CHECK_BEFORE_SIGN_KEY,
   findUnreferencedSyncedMeasurements,
@@ -81,7 +81,8 @@ import {
 import { jumpToField, requiredFieldCheck, requiredFieldMessage } from '../template/omitEmptyOptional';
 import { reportClipboardHtml, reportPlainText, writeReportToClipboard } from '../copyReport';
 import { renderPdf } from '../template/exportPdf';
-import { findListedTemplate, pickInitialTemplate, savedTemplateMissingMessage } from '../template/templateOwner';
+import { findListedTemplate, normalizeTemplateChoiceState, pickInitialTemplate, savedTemplateMissingMessage } from '../template/templateOwner';
+import type { TemplateChoiceState } from '../template/templateOwner';
 import type { TemplateDefaultNotice, TemplateDefaults } from '../template/templateOwner';
 import { normaliseTemplates, withGenerativeContainers } from '../template/normaliseTemplates';
 import { formatDateIso, formatSignedAtIso, readPath, readUserPath, resolvePlaceholders, type ServerMergeContextResponse } from '../template/placeholders';
@@ -269,6 +270,8 @@ export interface ReportingDataServiceDeps {
   getDisplaySets?: () => readonly unknown[];
   /** The template uid the site asked this study to open in, if any (`template=<uid>`). */
   getPreferredTemplateId?: () => string | null | undefined;
+  /** Host-configured fallback template ID when no saved, preferred, default, or recently chosen template applies. */
+  getFallbackTemplateId?: () => string | null | undefined;
   now?: () => Date;
   /** Makes a `blob:` URL for fetched picture bytes. Replaced in tests. */
   createObjectUrl?: (blob: Blob) => string;
@@ -395,6 +398,7 @@ export default class ReportingDataService extends PubSubService {
   private readonly getStudyMetadata?: () => StudyMetadata | null | undefined;
   private readonly getDisplaySets?: () => readonly unknown[];
   private readonly getPreferredTemplateId?: () => string | null | undefined;
+  private readonly getFallbackTemplateId?: () => string | null | undefined;
   private readonly autoLoadPriorsOption?: boolean;
   private readonly priorLookbackYearsOption?: number;
   private readonly getSmartPriorsContext: SmartPriorsContextProvider;
@@ -561,6 +565,7 @@ export default class ReportingDataService extends PubSubService {
     this.getStudyMetadata = deps.getStudyMetadata;
     this.getDisplaySets = deps.getDisplaySets;
     this.getPreferredTemplateId = deps.getPreferredTemplateId;
+    this.getFallbackTemplateId = deps.getFallbackTemplateId ?? (() => resolveHartrenConfig().reporting.fallbackTemplateId);
     this.autoLoadPriorsOption = deps.autoLoadPriors;
     this.priorLookbackYearsOption = deps.priorLookbackYears;
     this.getSmartPriorsContext = deps.getSmartPriorsContext ?? (() => readStoredSmartPriorsContext());
@@ -590,6 +595,7 @@ export default class ReportingDataService extends PubSubService {
       if (state.kind === 'ready' && !state.confirming) {
         void this.refreshOrderHeader(state.reportId);
         void this.autoLoadOrderPriorsForState(state.reportId, state.match);
+        void this.triggerTemplateRecommendation();
       }
     });
   }
@@ -847,6 +853,14 @@ export default class ReportingDataService extends PubSubService {
         // default (each only while published), then, only when no default applies, the last used and the
         // flagged one, then the first.
         // The saved template could not be found: no template is picked for this letter until the user picks one.
+        const persistedChoice = normalizeTemplateChoiceState(report.templateChoiceState);
+        if (persistedChoice === 'manual' || persistedChoice === 'accepted') {
+          this.manualTemplatePick = true;
+          this.templateRecDismissed = true;
+        } else if (persistedChoice === 'dismissed') {
+          this.templateRecDismissed = true;
+        }
+
         const initial = missingTemplateId
           ? undefined
           : pickInitialTemplate(this.templates, {
@@ -854,6 +868,7 @@ export default class ReportingDataService extends PubSubService {
               preferredTemplateId: this.getPreferredTemplateId?.(),
               defaults: this.templateDefaults,
               lastTemplateId: this.lastTemplateId,
+              fallbackTemplateId: this.getFallbackTemplateId?.(),
             });
 
         // The saved letter's template can be listed under another form of its id ("{userId}/{uid}" saved, a bare
@@ -865,7 +880,10 @@ export default class ReportingDataService extends PubSubService {
 
         this.setInitState('ready');
         if (initial) {
-          this.selectTemplate(initial.templateId, { quiet: true });
+          this.selectTemplate(initial.templateId, { quiet: true, choiceState: 'automatic' });
+          if (!report.templateId && !this.isLocked()) {
+            void this.persistTemplateChoice(initial.templateId, 'automatic');
+          }
         } else if (missingTemplateId) {
           this.showTemplate();
           this.syncEditorLock();
@@ -1014,7 +1032,7 @@ export default class ReportingDataService extends PubSubService {
    * Switches the template. What was typed into the current one is kept (it stays in that template's
    * working copy) and the editor is rebuilt for the new one. A signed report keeps its template.
    */
-  selectTemplate(templateId: string, options: { quiet?: boolean } = {}): boolean {
+  selectTemplate(templateId: string, options: { quiet?: boolean; choiceState?: TemplateChoiceState } = {}): boolean {
     if (this.isLocked() && !options.quiet) {
       return false;
     }
@@ -1034,7 +1052,15 @@ export default class ReportingDataService extends PubSubService {
     }
     const previous = this.selected;
     this.selected = next;
-    this.lastTemplateId = next.templateId;
+    const explicitChoice = options.choiceState === 'manual' || options.choiceState === 'accepted' || (!options.quiet && options.choiceState === undefined);
+    if (explicitChoice) {
+      // Only explicit (manual or accepted) picks carry over to the next report; automatic/fallback picks never do.
+      this.lastTemplateId = next.templateId;
+    }
+    if (!options.quiet && !this.isLocked()) {
+      const stateToSave: TemplateChoiceState = options.choiceState ?? 'manual';
+      void this.persistTemplateChoice(next.templateId, stateToSave);
+    }
     this.showTemplate();
     this.syncEditorLock();
     this.broadcast(ReportingDataService.EVENTS.TEMPLATE_CHANGED, { selectedTemplate: next });
@@ -3521,6 +3547,42 @@ export default class ReportingDataService extends PubSubService {
     };
   }
 
+  private templateChoiceChain = new Map<string, Promise<void>>();
+  private templateChoiceExplicitSeq = new Map<string, number>();
+
+  private persistTemplateChoice(templateId: string | null | undefined, choiceState: TemplateChoiceState): Promise<void> {
+    const session = this.session;
+    const reportId = this.reportId;
+    if (!session || !reportId || typeof this.api.saveTemplateChoice !== 'function') {
+      return Promise.resolve();
+    }
+    if (choiceState !== 'automatic') {
+      this.templateChoiceExplicitSeq.set(reportId, (this.templateChoiceExplicitSeq.get(reportId) ?? 0) + 1);
+    }
+    const capturedExplicitSeq = this.templateChoiceExplicitSeq.get(reportId) ?? 0;
+    const run = async (): Promise<void> => {
+      // Drop a late automatic write if an explicit choice (manual/accepted/dismissed) superseded it.
+      if (choiceState === 'automatic' && (this.templateChoiceExplicitSeq.get(reportId) ?? 0) !== capturedExplicitSeq) {
+        return;
+      }
+      try {
+        await this.api.saveTemplateChoice(session.sessionId, reportId, templateId, choiceState);
+      } catch {
+        // Non-blocking: older APIs or transient errors never block editing.
+      }
+    };
+    const prev = this.templateChoiceChain.get(reportId);
+    const task = prev ? prev.catch(() => undefined).then(run) : run();
+    this.templateChoiceChain.set(reportId, task);
+    void task.finally(() => {
+      if (this.templateChoiceChain.get(reportId) === task) {
+        this.templateChoiceChain.delete(reportId);
+      }
+    });
+    this.chainLeft(reportId, task);
+    return task;
+  }
+
   markManualTemplatePick(): void {
     this.manualTemplatePick = true;
     this.templateRecommendations = [];
@@ -3532,6 +3594,9 @@ export default class ReportingDataService extends PubSubService {
     this.templateRecDismissed = true;
     this.templateRecommendations = [];
     this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
+    if (!this.isLocked()) {
+      void this.persistTemplateChoice(this.selected?.templateId ?? null, 'dismissed');
+    }
   }
 
   /**
@@ -3549,7 +3614,7 @@ export default class ReportingDataService extends PubSubService {
     this.templateRecDismissed = true;
     this.templateRecommendations = [];
     this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
-    const switched = this.selectTemplate(templateId);
+    const switched = this.selectTemplate(templateId, { choiceState: 'accepted' });
     if (switched && hadRendered) {
       await this.render(!this.items.some(i => i.itemType === 'Finding'));
     }
@@ -3573,8 +3638,14 @@ export default class ReportingDataService extends PubSubService {
     if (!this.templates.length) return;
     const meta = this.getStudyMetadata?.();
     const studyCtx = extractNonPhiStudyContext(meta?.instance, meta?.seriesDescriptions);
-    const signal = extractRecommendSignal(studyCtx, this.items);
-    if (!hasRecommendSignal(signal)) return;
+    const baseSignal = extractRecommendSignal(studyCtx, this.items);
+    const orderState = this.orders.getState();
+    const orderContext =
+      orderState.kind === 'ready' && !orderState.confirming && orderState.reportId === this.reportId
+        ? extractConfirmedOrderRecommendContext(orderState.match)
+        : null;
+    const signal = orderContext ? { ...baseSignal, orderContext } : baseSignal;
+    if (!orderContext && !hasRecommendSignal(baseSignal)) return;
 
     const epoch = this.epoch;
     const sigKey = `${epoch}:${JSON.stringify(signal)}`;
@@ -3588,9 +3659,9 @@ export default class ReportingDataService extends PubSubService {
         modality: (t as any).modality || '',
       }));
       const raw = await this.api.recommendTemplates({ ...signal, templates: candidates });
-      if (epoch !== this.epoch || this.templateRecDismissed || this.manualTemplatePick) return;
+      if (epoch !== this.epoch || this.templateRecRequestedKey !== sigKey || this.templateRecDismissed || this.manualTemplatePick) return;
       const normalized = normalizeTemplateRecommendResponse(raw);
-      if (normalized.recommendations.length > 0) {
+      if (normalized.recommendations.length > 0 || (orderContext && this.templateRecommendations.length > 0)) {
         this.templateRecommendations = normalized.recommendations;
         this.broadcast(ReportingDataService.EVENTS.TEMPLATE_RECOMMENDATIONS_CHANGED, {});
       }

@@ -30,6 +30,7 @@ export interface OrderSummary {
   fillerOrderNumber: string | null;
   accession: string | null;
   procedureCode: string | null;
+  procedureCodingSystem: string | null;
   procedureText: string | null;
   orderingProviderName: string | null;
   orderedUtc: string | null;
@@ -95,6 +96,7 @@ function parseOrder(raw: unknown): OrderSummary | null {
     fillerOrderNumber: textOrNull(raw.fillerOrderNumber),
     accession: textOrNull(raw.accession),
     procedureCode: textOrNull(raw.procedureCode),
+    procedureCodingSystem: textOrNull(raw.procedureCodingSystem),
     procedureText: textOrNull(raw.procedureText),
     orderingProviderName: textOrNull(raw.orderingProviderName),
     orderedUtc: textOrNull(raw.orderedUtc),

@@ -1,5 +1,7 @@
 import { normalizePersonName, readPath } from './template/placeholders';
 import type { StudyMetadata } from './service/ReportingDataService';
+import { isActiveOrder } from './orders/orderMatch';
+import type { OrderMatch } from './orders/orderMatch';
 
 /**
  * The study open in the active viewport, for `{{D:...}}` placeholders: its UID and one naturalised
@@ -183,4 +185,45 @@ export function extractNonPhiStudyContext(
   if (sDesc) ctx.seriesDescription = sDesc;
 
   return Object.keys(ctx).length > 0 ? ctx : null;
+}
+
+export const TEMPLATE_CONTRAST_VALUES = ['with', 'without', 'with-and-without', 'not-applicable'] as const;
+export type TemplateContrast = (typeof TEMPLATE_CONTRAST_VALUES)[number];
+
+export interface ProcedureCodeRef {
+  code: string;
+  scheme?: string;
+}
+
+export interface TemplateRecommendOrderContext {
+  procedureCodes?: ProcedureCodeRef[];
+  contrast?: TemplateContrast;
+  modality?: string;
+  bodyPart?: string;
+}
+
+/**
+ * Extracts confirmed-order procedure codes ({ code, scheme }) for template recommendation.
+ * Returns null when no order is confirmed (ambiguous, no order, cancelled, or disabled),
+ * so callers fall back to DICOM metadata ranking unchanged.
+ */
+export function extractConfirmedOrderRecommendContext(
+  match: OrderMatch | null | undefined,
+): TemplateRecommendOrderContext | null {
+  if (!match || match.status !== 'matched' || !Array.isArray(match.orders)) {
+    return null;
+  }
+  const codes: ProcedureCodeRef[] = [];
+  const seen = new Set<string>();
+  for (const order of match.orders) {
+    if (!order.confirmed || !isActiveOrder(order)) continue;
+    const code = typeof order.procedureCode === 'string' ? order.procedureCode.trim() : '';
+    if (!code) continue;
+    const scheme = typeof order.procedureCodingSystem === 'string' ? order.procedureCodingSystem.trim() : '';
+    const key = `${code.toLowerCase()}\u001f${scheme.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    codes.push(scheme ? { code, scheme } : { code });
+  }
+  return codes.length > 0 ? { procedureCodes: codes } : null;
 }

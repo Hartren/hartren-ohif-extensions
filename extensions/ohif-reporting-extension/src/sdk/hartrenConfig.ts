@@ -91,6 +91,8 @@ export interface HartrenReportingConfig {
   enableReportCheck?: boolean;
   /** Enable non-intrusive auto template recommendations on new reports. Default true. */
   enableTemplateRecommendations?: boolean;
+  /** Host-configured fallback template ID used when no saved, preferred, default, or recently chosen template applies. */
+  fallbackTemplateId?: string;
   /** Enable UI-side AI content highlights with 50% opacity decay across Generates. Default true. */
   enableAiHighlight?: boolean;
   /** Presentation choices of the panel (toolbar, layout, notices, controls, Report Check, signed state, theme). */
@@ -179,6 +181,7 @@ export interface ResolvedHartrenExtensionConfig {
     readonly getSmartPriorsContext: SmartPriorsContextProvider | undefined;
     readonly enableReportCheck: boolean;
     readonly enableTemplateRecommendations: boolean;
+    readonly fallbackTemplateId: string | undefined;
     readonly enableAiHighlight: boolean;
     readonly presentation: ResolvedPresentationConfig;
     readonly exportHeader?: ExportHeaderConfig;
@@ -358,6 +361,7 @@ export function resolveHartrenConfig(
   const autoLoadPriors = rawReporting.autoLoadPriors !== false;
   const enableReportCheck = rawReporting.enableReportCheck !== false;
   const enableTemplateRecommendations = rawReporting.enableTemplateRecommendations !== false;
+  const fallbackTemplateId = nonEmptyString(rawReporting.fallbackTemplateId ?? legacyReporting.fallbackTemplateId);
   const enableAiHighlight = rawReporting.enableAiHighlight !== false;
   const exportHeader = parseExportHeaderConfig(rawReporting.exportHeader ?? legacyReporting.exportHeader);
   const lookbackRaw = rawReporting.priorLookbackYears;
@@ -407,6 +411,7 @@ export function resolveHartrenConfig(
       getSmartPriorsContext,
       enableReportCheck,
       enableTemplateRecommendations,
+      fallbackTemplateId,
       enableAiHighlight,
       presentation: resolvePresentationConfig(rawReporting.presentation),
       ...(exportHeader ? { exportHeader } : {}),
