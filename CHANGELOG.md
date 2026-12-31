@@ -4,6 +4,14 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.4.2-dev.1] - 2026-12-30
+
+Dev prerelease.
+
+### Changed
+- The optional v1 `postMessage` host bridge is now a generic, opt-in parent-application bridge. It is enabled only by `window.config.hartren.hostBridge` and no longer reads any URL query parameter. Host commands and viewer events use the `hartren-host` / `hartren-viewer` envelope, and highlight targets use passive `data-hartren-slot` attributes.
+- Queued host text insertions are cleared when the signed-in account changes locally, and host messages are accepted only from an allowed parent origin.
+
 ## [0.4.1] - 2026-12-30
 
 ### Added

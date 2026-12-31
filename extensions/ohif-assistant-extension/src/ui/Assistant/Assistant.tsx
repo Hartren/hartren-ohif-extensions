@@ -21,7 +21,7 @@ import { syncAssistantToolbarButton } from '../../utils/syncAssistantToolbarButt
 import '../AssistantWidget/assistantWidget.css';
 import './Assistant.css';
 import { isTrustedHostMessage } from '../../utils/hostOrigins';
-import { createPlaygroundHostBridge, createPlaygroundMicStarter, notifyPlaygroundStudyDisplayed } from '../../utils/playgroundBridge';
+import { createHostBridge } from '../../utils/hostBridge';
 
 function readSpeakerOn(service) {
     const state = service.getExistingAgent?.()?.getState?.();
@@ -230,20 +230,14 @@ function Assistant({ servicesManager, commandsManager, srReport = false }) {
         return () => window.removeEventListener('message', onMessage);
     }, [ohifAssistantService]);
 
-    // Playground (playground=1): the page asks the viewer to start the microphone, and the viewer
-    // tells the page when the first image is displayed and runs the tutorial-agnostic v1 host bridge.
-    // Only the trusted parent window is heard.
+    // Opt-in parent-application host bridge (window.config.hartren.hostBridge).
+    // Only the trusted parent window at an allowed origin is heard.
     useEffect(() => {
-        const onMessage = createPlaygroundMicStarter(ohifAssistantService);
-        window.addEventListener('message', onMessage as EventListener);
-        const stopStudyDisplayed = notifyPlaygroundStudyDisplayed();
-        const hostBridge = createPlaygroundHostBridge({ servicesManager, commandsManager });
+        const hostBridge = createHostBridge({ servicesManager, commandsManager });
         return () => {
-            window.removeEventListener('message', onMessage as EventListener);
-            stopStudyDisplayed();
             hostBridge.destroy();
         };
-    }, [ohifAssistantService, servicesManager, commandsManager]);
+    }, [servicesManager, commandsManager]);
 
     useEffect(() => {
         let current = null;

@@ -1,60 +1,61 @@
 /**
- * Playground mode: the public Playground page frames this viewer and marks its URLs with
- * `playground=1` in the query string. Only then the viewer:
- *   - leaves out the investigational-use dialog,
- *   - starts the microphone when the page asks (`hartren:playground-start-mic`),
- *   - tells the page when the first image is displayed (`hartren:playground-study-displayed`),
- *   - runs the tutorial-agnostic v1 host bridge (`hartren-tutorial-host` / `hartren-tutorial-viewer`).
+ * Opt-in parent-application postMessage bridge for embedding hosts.
  *
- * Messages are accepted only from the parent window at an origin listed in
- * `hartrenAuthHostOrigins` (see hostOrigins.ts), and replies go only to such an origin.
+ * Activated strictly when `window.config.hartren.hostBridge` sets `enabled: true` and lists
+ * one or more exact trusted origins in `allowedOrigins`. Incoming messages are accepted only
+ * from `window.parent` at an origin in `allowedOrigins`, and outgoing events are posted only
+ * to that verified parent origin.
  */
-import { hostOrigins, isTrustedHostMessage } from './hostOrigins';
 import { ASSISTANT_PANEL_ID } from '../commands/activateAssistant';
-import {
-  PLAYGROUND_PARAM,
-  isPlaygroundMode,
-  resolveHartrenConfig,
-} from '../../../ohif-reporting-extension/src/sdk/hartrenConfig';
+import { resolveHartrenConfig } from '../../../ohif-reporting-extension/src/sdk/hartrenConfig';
 
-export { PLAYGROUND_PARAM, isPlaygroundMode };
-export const PLAYGROUND_START_MIC_MESSAGE = 'hartren:playground-start-mic';
-export const PLAYGROUND_STUDY_DISPLAYED_MESSAGE = 'hartren:playground-study-displayed';
 /** Dispatched by Cornerstone on a viewport element once an image has been drawn. */
 export const IMAGE_RENDERED_EVENT = 'CORNERSTONE_IMAGE_RENDERED';
 
-export const TUTORIAL_BRIDGE_SOURCE_HOST = 'hartren-tutorial-host' as const;
-export const TUTORIAL_BRIDGE_SOURCE_VIEWER = 'hartren-tutorial-viewer' as const;
-export const TUTORIAL_BRIDGE_VERSION = 1 as const;
+export const HOST_BRIDGE_SOURCE_HOST = 'hartren-host' as const;
+export const HOST_BRIDGE_SOURCE_VIEWER = 'hartren-viewer' as const;
+export const HOST_BRIDGE_VERSION = 1 as const;
 
-export const PLAYGROUND_VIEWER_EVENT_NAME = 'hartren:playground-viewer-event' as const;
-export const PLAYGROUND_SPOTLIGHT_ATTR = 'data-playground-spotlight' as const;
+export const HOST_VIEWER_EVENT_NAME = 'hartren:host-viewer-event' as const;
+export const HOST_HIGHLIGHT_ATTR = 'data-hartren-highlight' as const;
+export const HOST_SLOT_ATTR = 'data-hartren-slot' as const;
 
-export const PLAYGROUND_COMPOSER_MAX_LENGTH = 4000;
-export const PLAYGROUND_ALLOWED_TOOLS: readonly string[] = [
+export const HOST_COMPOSER_MAX_LENGTH = 4000;
+export const HOST_ALLOWED_TOOLS: readonly string[] = [
   'Length', 'Angle', 'EllipticalROI', 'Zoom', 'Pan', 'WindowLevel', 'StackScroll',
 ];
-export const PLAYGROUND_ALLOWED_PANELS: readonly string[] = [
+export const HOST_ALLOWED_PANELS: readonly string[] = [
   'assistant', 'reporting', 'reporting-data', 'reporting-preview',
 ];
 
-export interface PlaygroundComposerInsertion {
+export const HOST_BRIDGE_BASE_CAPABILITIES = [
+  'highlight',
+  'composer.insert',
+  'tool.select',
+  'panel.open',
+] as const;
+
+export interface HostComposerInsertion {
   readonly text: string;
   readonly submit: boolean;
 }
 
 /** 'deferred' keeps the insertion until the mounted panel is ready and flushes it. */
-export type PlaygroundComposerReceiver = (
-  insertion: PlaygroundComposerInsertion
+export type HostComposerReceiver = (
+  insertion: HostComposerInsertion
 ) => 'applied' | 'deferred' | 'ignored';
+
+type AnyWindow = any;
+
+const currentWindow = (): AnyWindow => (typeof window === 'undefined' ? undefined : window);
 
 const composerBridges = new WeakMap<object, () => void>();
 // Panels may mount before the persistent bridge, or the bridge may be recreated.
-const mountedComposers = new WeakMap<object, PlaygroundComposerReceiver>();
+const mountedComposers = new WeakMap<object, HostComposerReceiver>();
 
-/** Connects a mounted Assistant chat panel to the persistent Playground bridge. */
-export function registerPlaygroundComposer(
-  receive: PlaygroundComposerReceiver,
+/** Connects a mounted Assistant chat panel to the persistent host bridge. */
+export function registerHostComposer(
+  receive: HostComposerReceiver,
   win: AnyWindow = currentWindow()
 ): { flush: () => void; unregister: () => void } {
   if (!win || typeof win !== 'object') return { flush: () => {}, unregister: () => {} };
@@ -71,14 +72,7 @@ export function registerPlaygroundComposer(
   };
 }
 
-export const PLAYGROUND_BRIDGE_CAPABILITIES = [
-  'spotlight',
-  'composer.insert',
-  'tool.select',
-  'panel.open',
-] as const;
-
-export type TutorialViewerEvent =
+export type HostViewerEvent =
   | {
       readonly type: 'bridge.ready';
       readonly version?: number;
@@ -87,6 +81,15 @@ export type TutorialViewerEvent =
   | {
       readonly type: 'study.displayed';
       readonly studyInstanceUid?: string;
+    }
+  | {
+      readonly type: 'slot.status';
+      readonly slotId: string;
+      readonly found: boolean;
+    }
+  | {
+      readonly type: 'slot.clicked';
+      readonly slotId: string;
     }
   | {
       readonly type: 'assistant.submitted';
@@ -110,11 +113,11 @@ export type TutorialViewerEvent =
       readonly measurementId?: string;
     }
   | {
-      readonly type: 'findingLink.accepted';
+      readonly type: 'measurement.linked';
       readonly findingId?: string;
     }
   | {
-      readonly type: 'report.generated';
+      readonly type: 'report.drafted';
       readonly sectionCount?: number;
     }
   | {
@@ -136,82 +139,100 @@ export type TutorialViewerEvent =
       readonly action?: 'resolved' | 'dismissed';
     }
   | {
-      readonly type: 'anchor.clicked';
-      readonly anchorId: string;
-    }
-  | {
-      readonly type: 'anchor.status';
-      readonly anchorId: string;
-      readonly found: boolean;
+      readonly type: 'report.signed';
     };
 
-export type TutorialHostCommand =
+export type HostBridgeCommand =
   | { readonly type: 'bridge.ping' }
-  | { readonly type: 'spotlight.set'; readonly anchorId: string | null }
+  | { readonly type: 'bridge.teardown' }
+  | { readonly type: 'mic.start' }
+  | { readonly type: 'highlight.show'; readonly slotId: string }
+  | { readonly type: 'highlight.clear' }
   | { readonly type: 'viewport.cue.show'; readonly cue: unknown }
   | { readonly type: 'viewport.cue.clear' }
   | { readonly type: 'composer.insert'; readonly text: string; readonly submit?: boolean }
   | { readonly type: 'tool.select'; readonly toolName: string }
-  | { readonly type: 'panel.open'; readonly panelId: string }
-  | { readonly type: 'bridge.teardown' };
+  | { readonly type: 'panel.open'; readonly panelId: string };
 
-export interface TutorialHostEnvelope {
-  readonly source: typeof TUTORIAL_BRIDGE_SOURCE_HOST;
-  readonly version: typeof TUTORIAL_BRIDGE_VERSION;
-  readonly command: TutorialHostCommand;
+export interface HostCommandEnvelope {
+  readonly source: typeof HOST_BRIDGE_SOURCE_HOST;
+  readonly version: typeof HOST_BRIDGE_VERSION;
+  readonly command: HostBridgeCommand;
 }
 
-export interface TutorialViewerEnvelope {
-  readonly source: typeof TUTORIAL_BRIDGE_SOURCE_VIEWER;
-  readonly version: typeof TUTORIAL_BRIDGE_VERSION;
-  readonly event: TutorialViewerEvent;
+export interface HostViewerEnvelope {
+  readonly source: typeof HOST_BRIDGE_SOURCE_VIEWER;
+  readonly version: typeof HOST_BRIDGE_VERSION;
+  readonly event: HostViewerEvent;
 }
 
-export interface PlaygroundHostBridgeHandlers {
+export interface HostMicService {
+  startListening?: () => unknown;
+  /** Preferred when present: marks the start as automatic, so its failure shows no toast. */
+  startListeningAutomatically?: () => unknown;
+  isAssistantEnabled?: () => boolean;
+  setAssistantEnabled?: (enabled: boolean) => void;
+  isReportLocked?: () => boolean;
+}
+
+export interface HostBridgeHandlers {
   readonly insertComposerText?: (text: string, submit: boolean) => void;
   readonly selectTool?: (toolName: string) => void;
   readonly openPanel?: (panelId: string) => void;
+  readonly startMic?: () => void;
   readonly getStudyInstanceUid?: () => string | undefined;
 }
 
-export interface PlaygroundHostBridgeOptions {
+export interface HostBridgeOptions {
   readonly servicesManager?: any;
   readonly commandsManager?: any;
-  readonly handlers?: PlaygroundHostBridgeHandlers;
+  readonly handlers?: HostBridgeHandlers;
 }
 
-export interface PlaygroundHostBridge {
-  readonly emit: (event: TutorialViewerEvent) => void;
+export interface HostBridge {
+  readonly emit: (event: HostViewerEvent) => void;
   readonly destroy: () => void;
 }
 
-type AnyWindow = any;
+/** True when `window.config.hartren.hostBridge` is explicitly enabled with at least one allowed origin. */
+export function isHostBridgeEnabled(win: AnyWindow = currentWindow()): boolean {
+  const hb = resolveHartrenConfig(win).hostBridge;
+  return hb.enabled && hb.allowedOrigins.length > 0;
+}
 
-const currentWindow = (): AnyWindow => (typeof window === 'undefined' ? undefined : window);
+/** True for a postMessage from `window.parent` whose origin is in `hostBridge.allowedOrigins`. */
+export function isTrustedHostBridgeMessage(event: MessageEvent, win: AnyWindow = currentWindow()): boolean {
+  if (!win || win.parent === win || event?.source !== win.parent) {
+    return false;
+  }
+  const hb = resolveHartrenConfig(win).hostBridge;
+  if (!hb.enabled || hb.allowedOrigins.length === 0) {
+    return false;
+  }
+  return hb.allowedOrigins.includes(event.origin);
+}
 
-/** The investigational-use dialog setting: suppressed when `showInvestigationalUseDialog === false` (including `preset: 'playground'`), otherwise the configured one. */
+/**
+ * The investigational-use dialog setting: suppressed when `showInvestigationalUseDialog === false`,
+ * otherwise the configured setting is preserved.
+ */
 export function investigationalUseDialogConfiguration(configured: unknown, win: AnyWindow = currentWindow()): unknown {
   return resolveHartrenConfig(win).showInvestigationalUseDialog === false ? { option: 'never' } : configured;
 }
 
-/** True for a host request to start the microphone, from a trusted parent window when `hostMicControl` is enabled. */
-export function isPlaygroundStartMicMessage(event: MessageEvent, win: AnyWindow = currentWindow()): boolean {
-  if (!resolveHartrenConfig(win).hostMicControl || !isTrustedHostMessage(event, win)) {
-    return false;
-  }
-  const data: unknown = event?.data;
-  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === PLAYGROUND_START_MIC_MESSAGE;
-}
-
 /**
- * The origin of the page that frames this viewer, when it is listed in `hartrenAuthHostOrigins`:
- * from `location.ancestorOrigins` or the referrer. Null when it cannot be told.
+ * The origin of the page that frames this viewer when `hostBridge` is enabled and the origin
+ * matches `hostBridge.allowedOrigins`, resolved from `location.ancestorOrigins` or `document.referrer`.
+ * Returns null when the bridge is disabled or the parent origin cannot be verified.
  */
 export function trustedParentOrigin(win: AnyWindow = currentWindow()): string | null {
   if (!win || win.parent === win) {
     return null;
   }
-  const allowed = hostOrigins(win.config);
+  const hb = resolveHartrenConfig(win).hostBridge;
+  if (!hb.enabled || hb.allowedOrigins.length === 0) {
+    return null;
+  }
   const candidates: string[] = [];
   try {
     const ancestor = win.location?.ancestorOrigins?.[0];
@@ -224,7 +245,7 @@ export function trustedParentOrigin(win: AnyWindow = currentWindow()): string | 
   } catch {
     // not a URL
   }
-  return candidates.find(origin => allowed.includes(origin)) ?? null;
+  return candidates.find(origin => hb.allowedOrigins.includes(origin)) ?? null;
 }
 
 /**
@@ -268,36 +289,36 @@ export function readActiveStudyInstanceUid(
 }
 
 /**
- * Dispatches a semantic viewer event on the current window so the Playground host bridge can
- * forward it to the trusted parent when running in Playground mode. Safe no-op outside a browser.
+ * Dispatches a semantic viewer event on the current window so the active host bridge can
+ * forward it to the trusted parent. Safe no-op outside a browser or when the bridge is disabled.
  */
-export function emitPlaygroundViewerEvent(
-  event: TutorialViewerEvent,
+export function emitHostViewerEvent(
+  event: HostViewerEvent,
   win: AnyWindow = currentWindow()
 ): void {
-  if (!win || typeof win.dispatchEvent !== 'function' || !isPlaygroundMode(win)) {
+  if (!win || typeof win.dispatchEvent !== 'function' || !isHostBridgeEnabled(win)) {
     return;
   }
   try {
     const CustomEventCtor = win.CustomEvent ?? (typeof CustomEvent !== 'undefined' ? CustomEvent : null);
     if (!CustomEventCtor) return;
-    win.dispatchEvent(new CustomEventCtor(PLAYGROUND_VIEWER_EVENT_NAME, { detail: event }));
+    win.dispatchEvent(new CustomEventCtor(HOST_VIEWER_EVENT_NAME, { detail: event }));
   } catch {
     // ignore dispatch failures
   }
 }
 
 /**
- * Tells the Playground page that the study is displayed, once. Returns an unsubscribe function.
- * Does nothing outside the Playground, or when the parent origin cannot be confirmed as trusted.
+ * Notifies a trusted parent host once that the first study image has been rendered.
+ * Returns an unsubscribe function. Does nothing when `hostBridge` is disabled or parent origin is untrusted.
  */
-export function notifyPlaygroundStudyDisplayed(win: AnyWindow = currentWindow()): () => void {
+export function notifyHostStudyDisplayed(
+  servicesManager?: any,
+  win: AnyWindow = currentWindow()
+): () => void {
   const noop = () => {};
-  if (!win || !resolveHartrenConfig(win).hostMicControl) {
-    return noop;
-  }
   const target = trustedParentOrigin(win);
-  if (!target) {
+  if (!win || !target) {
     return noop;
   }
   let sent = false;
@@ -305,10 +326,18 @@ export function notifyPlaygroundStudyDisplayed(win: AnyWindow = currentWindow())
     if (sent) return;
     sent = true;
     win.document.removeEventListener(IMAGE_RENDERED_EVENT, onRendered, true);
+    const envelope: HostViewerEnvelope = {
+      source: HOST_BRIDGE_SOURCE_VIEWER,
+      version: HOST_BRIDGE_VERSION,
+      event: {
+        type: 'study.displayed',
+        studyInstanceUid: readActiveStudyInstanceUid(servicesManager, win),
+      },
+    };
     try {
-      win.parent.postMessage({ type: PLAYGROUND_STUDY_DISPLAYED_MESSAGE }, target);
+      win.parent.postMessage(envelope, target);
     } catch {
-      // the page went away
+      // parent window went away
     }
   };
   win.document.addEventListener(IMAGE_RENDERED_EVENT, onRendered, true);
@@ -316,27 +345,15 @@ export function notifyPlaygroundStudyDisplayed(win: AnyWindow = currentWindow())
 }
 
 /**
- * Starts the microphone for a Playground request, once per viewer document. A denied microphone
- * permission or an autoplay refusal is ignored: the viewer keeps its usual microphone button.
- * The start is automatic (startListeningAutomatically), so a microphone failure on load shows no
- * error toast; the failure is explained when the user tries the microphone.
+ * Starts the microphone once per viewer document for a host `mic.start` command.
+ * Uses `startListeningAutomatically` when present so a load-time failure does not show a toast.
  */
-export function createPlaygroundMicStarter(
-  service: {
-    startListening?: () => unknown;
-    /** Preferred when present: marks the start as automatic, so its failure shows no toast. */
-    startListeningAutomatically?: () => unknown;
-    isAssistantEnabled?: () => boolean;
-    setAssistantEnabled?: (enabled: boolean) => void;
-    isReportLocked?: () => boolean;
-  },
-  win: AnyWindow = currentWindow()
-): (event: MessageEvent) => void {
+export function createHostMicStarter(
+  service: HostMicService | undefined
+): () => void {
   let started = false;
-  return (event: MessageEvent) => {
-    if (started || !isPlaygroundStartMicMessage(event, win)) {
-      return;
-    }
+  return () => {
+    if (started) return;
     started = true;
     if (service?.isReportLocked?.()) {
       return;
@@ -363,18 +380,26 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseHostCommand(value: unknown): TutorialHostCommand | null {
+const SLOT_ID_PATTERN = /^[a-z0-9._-]{1,64}$/;
+
+function parseHostCommand(value: unknown, allowMicControl: boolean): HostBridgeCommand | null {
   if (!isPlainRecord(value) || typeof value.type !== 'string') {
     return null;
   }
   switch (value.type) {
     case 'bridge.ping':
       return { type: 'bridge.ping' };
-    case 'spotlight.set':
-      if (value.anchorId === null || (typeof value.anchorId === 'string' && /^[a-z0-9-]{1,64}$/.test(value.anchorId))) {
-        return { type: 'spotlight.set', anchorId: value.anchorId };
+    case 'bridge.teardown':
+      return { type: 'bridge.teardown' };
+    case 'mic.start':
+      return allowMicControl ? { type: 'mic.start' } : null;
+    case 'highlight.show':
+      if (typeof value.slotId === 'string' && SLOT_ID_PATTERN.test(value.slotId)) {
+        return { type: 'highlight.show', slotId: value.slotId };
       }
       return null;
+    case 'highlight.clear':
+      return { type: 'highlight.clear' };
     case 'viewport.cue.show':
       return { type: 'viewport.cue.show', cue: value.cue };
     case 'viewport.cue.clear':
@@ -383,60 +408,56 @@ function parseHostCommand(value: unknown): TutorialHostCommand | null {
       if (
         typeof value.text === 'string' &&
         value.text.trim().length > 0 &&
-        value.text.length <= PLAYGROUND_COMPOSER_MAX_LENGTH &&
+        value.text.length <= HOST_COMPOSER_MAX_LENGTH &&
         (value.submit === undefined || typeof value.submit === 'boolean')
       ) {
         return { type: 'composer.insert', text: value.text, submit: value.submit };
       }
       return null;
     case 'tool.select':
-      if (typeof value.toolName === 'string' && PLAYGROUND_ALLOWED_TOOLS.includes(value.toolName)) {
+      if (typeof value.toolName === 'string' && HOST_ALLOWED_TOOLS.includes(value.toolName)) {
         return { type: 'tool.select', toolName: value.toolName };
       }
       return null;
     case 'panel.open':
-      if (typeof value.panelId === 'string' && PLAYGROUND_ALLOWED_PANELS.includes(value.panelId)) {
+      if (typeof value.panelId === 'string' && HOST_ALLOWED_PANELS.includes(value.panelId)) {
         return { type: 'panel.open', panelId: value.panelId };
       }
       return null;
-    case 'bridge.teardown':
-      return { type: 'bridge.teardown' };
     default:
       return null;
   }
 }
 
-export function parseTutorialHostEnvelope(
+export function parseHostCommandEnvelope(
   event: MessageEvent,
   win: AnyWindow = currentWindow()
-): TutorialHostEnvelope | null {
-  if (!isPlaygroundMode(win)) {
-    return null;
-  }
-  if (!isTrustedHostMessage(event, win)) {
+): HostCommandEnvelope | null {
+  if (!isTrustedHostBridgeMessage(event, win)) {
     return null;
   }
   const data = event?.data;
   if (!isPlainRecord(data)) {
     return null;
   }
-  if (data.source !== TUTORIAL_BRIDGE_SOURCE_HOST || data.version !== TUTORIAL_BRIDGE_VERSION) {
+  if (data.source !== HOST_BRIDGE_SOURCE_HOST || data.version !== HOST_BRIDGE_VERSION) {
     return null;
   }
-  const command = parseHostCommand(data.command);
+  const allowMicControl = resolveHartrenConfig(win).hostBridge.allowMicControl;
+  const command = parseHostCommand(data.command, allowMicControl);
   if (!command) {
     return null;
   }
   return {
-    source: TUTORIAL_BRIDGE_SOURCE_HOST,
-    version: TUTORIAL_BRIDGE_VERSION,
+    source: HOST_BRIDGE_SOURCE_HOST,
+    version: HOST_BRIDGE_VERSION,
     command,
   };
 }
 
-function findAnchorElement(doc: Document, anchorId: string): HTMLElement | null {
-  for (const el of Array.from(doc.querySelectorAll('[data-tour]'))) {
-    if (el.getAttribute('data-tour') === anchorId && el instanceof HTMLElement) {
+function findSlotElement(doc: Document, slotId: string): HTMLElement | null {
+  for (const el of Array.from(doc.querySelectorAll(`[${HOST_SLOT_ATTR}]`))) {
+    if (el.getAttribute(HOST_SLOT_ATTR) === slotId && el instanceof HTMLElement) {
       return el;
     }
   }
@@ -444,14 +465,14 @@ function findAnchorElement(doc: Document, anchorId: string): HTMLElement | null 
 }
 
 /**
- * Lightweight, tutorial-agnostic DOM spotlight ring rendered inside the viewer iframe.
- * Uses pointer-events: none so the user always interacts directly with the real control.
+ * Passive DOM highlight ring rendered inside the viewer iframe.
+ * Uses `pointer-events: none` so the user always interacts directly with the real control.
  */
-function createSpotlightController(
+function createHighlightController(
   win: AnyWindow,
-  emit: (event: TutorialViewerEvent) => void
+  emit: (event: HostViewerEvent) => void
 ) {
-  let activeAnchorId: string | null = null;
+  let activeSlotId: string | null = null;
   let activeElement: HTMLElement | null = null;
   let ringEl: HTMLDivElement | null = null;
   let resizeObserver: ResizeObserver | null = null;
@@ -472,7 +493,7 @@ function createSpotlightController(
       return ringEl;
     }
     const el = doc.createElement('div');
-    el.setAttribute(PLAYGROUND_SPOTLIGHT_ATTR, 'true');
+    el.setAttribute(HOST_HIGHLIGHT_ATTR, 'true');
     el.setAttribute('aria-hidden', 'true');
     el.style.position = 'fixed';
     el.style.pointerEvents = 'none';
@@ -505,15 +526,15 @@ function createSpotlightController(
     if (ring.style.height !== nextHeight) ring.style.height = nextHeight;
   };
 
-  const onAnchorClick = () => {
-    if (activeAnchorId) {
-      emit({ type: 'anchor.clicked', anchorId: activeAnchorId });
+  const onSlotClick = () => {
+    if (activeSlotId) {
+      emit({ type: 'slot.clicked', slotId: activeSlotId });
     }
   };
 
   const detachElement = () => {
     if (activeElement) {
-      activeElement.removeEventListener('click', onAnchorClick, true);
+      activeElement.removeEventListener('click', onSlotClick, true);
     }
     activeElement = null;
     resizeObserver?.disconnect();
@@ -528,7 +549,7 @@ function createSpotlightController(
     }
     detachElement();
     activeElement = el;
-    el.addEventListener('click', onAnchorClick, true);
+    el.addEventListener('click', onSlotClick, true);
     try {
       if (typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
@@ -544,11 +565,11 @@ function createSpotlightController(
     }
   };
 
-  const syncAnchor = (forceEmitStatus: boolean) => {
-    if (!activeAnchorId || !win?.document) {
+  const syncSlot = (forceEmitStatus: boolean) => {
+    if (!activeSlotId || !win?.document) {
       return;
     }
-    const el = findAnchorElement(win.document, activeAnchorId);
+    const el = findSlotElement(win.document, activeSlotId);
     const found = Boolean(el);
     if (el) {
       attachElement(el);
@@ -557,14 +578,14 @@ function createSpotlightController(
     }
     if (forceEmitStatus || lastFoundState !== found) {
       lastFoundState = found;
-      emit({ type: 'anchor.status', anchorId: activeAnchorId, found });
+      emit({ type: 'slot.status', slotId: activeSlotId, found });
     }
   };
 
   const onViewportChange = () => positionRing();
 
   const clear = () => {
-    activeAnchorId = null;
+    activeSlotId = null;
     lastFoundState = null;
     detachElement();
     mutationObserver?.disconnect();
@@ -573,15 +594,14 @@ function createSpotlightController(
     win?.document?.removeEventListener?.('scroll', onViewportChange, true);
   };
 
-  const set = (anchorId: string | null) => {
+  const show = (slotId: string) => {
     clear();
-    if (!anchorId || !anchorId.trim()) {
-      return;
-    }
-    activeAnchorId = anchorId.trim();
+    const trimmed = slotId.trim();
+    if (!trimmed) return;
+    activeSlotId = trimmed;
     win?.addEventListener?.('resize', onViewportChange);
     win?.document?.addEventListener?.('scroll', onViewportChange, true);
-    syncAnchor(true);
+    syncSlot(true);
 
     const MutationObs = win.MutationObserver ?? (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
     if (MutationObs && win?.document?.body) {
@@ -591,37 +611,38 @@ function createSpotlightController(
           records.length > 0 &&
           records.every(r => {
             const t = r.target;
-            return t === ringEl || (t instanceof Element && t.hasAttribute(PLAYGROUND_SPOTLIGHT_ATTR));
+            return t === ringEl || (t instanceof Element && t.hasAttribute(HOST_HIGHLIGHT_ATTR));
           });
         if (onlyRing) return;
-        syncAnchor(false);
+        syncSlot(false);
       });
       mutationObserver.observe(win.document.body, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['data-tour', 'hidden', 'style', 'class'],
+        attributeFilter: [HOST_SLOT_ATTR, 'hidden', 'style', 'class'],
       });
     }
   };
 
-  return { set, clear };
+  return { show, clear };
 }
 
 /**
- * Creates the tutorial-agnostic v1 Playground host bridge. Active ONLY in Playground mode
- * when the framing parent origin is trusted.
+ * Creates the opt-in v1 parent-application host bridge.
+ * Active ONLY when `window.config.hartren.hostBridge.enabled === true` and the framing parent
+ * origin matches `hostBridge.allowedOrigins`.
  */
-export function createPlaygroundHostBridge(
-  options: PlaygroundHostBridgeOptions = {},
+export function createHostBridge(
+  options: HostBridgeOptions = {},
   win: AnyWindow = currentWindow()
-): PlaygroundHostBridge {
-  const noop: PlaygroundHostBridge = {
+): HostBridge {
+  const noop: HostBridge = {
     emit: () => {},
     destroy: () => {},
   };
 
-  if (!win || !isPlaygroundMode(win)) {
+  if (!win || !isHostBridgeEnabled(win)) {
     return noop;
   }
 
@@ -633,12 +654,20 @@ export function createPlaygroundHostBridge(
   let destroyed = false;
   let lastDisplayedStudyUid: string | undefined;
   let studyDisplayedOnce = false;
+  let wasSigned = false;
 
-  const emit = (event: TutorialViewerEvent) => {
+  const capabilities = (): readonly string[] => {
+    const hb = resolveHartrenConfig(win).hostBridge;
+    return hb.allowMicControl
+      ? [...HOST_BRIDGE_BASE_CAPABILITIES, 'mic.start']
+      : [...HOST_BRIDGE_BASE_CAPABILITIES];
+  };
+
+  const emit = (event: HostViewerEvent) => {
     if (destroyed) return;
-    const envelope: TutorialViewerEnvelope = {
-      source: TUTORIAL_BRIDGE_SOURCE_VIEWER,
-      version: TUTORIAL_BRIDGE_VERSION,
+    const envelope: HostViewerEnvelope = {
+      source: HOST_BRIDGE_SOURCE_VIEWER,
+      version: HOST_BRIDGE_VERSION,
       event,
     };
     try {
@@ -648,31 +677,60 @@ export function createPlaygroundHostBridge(
     }
   };
 
-  const spotlight = createSpotlightController(win, emit);
+  const highlight = createHighlightController(win, emit);
   const { servicesManager, commandsManager, handlers } = options;
+  const startMicOnce = createHostMicStarter(servicesManager?.services?.ohifAssistantService);
 
   const getStudyUid = (): string | undefined =>
     handlers?.getStudyInstanceUid?.() ?? readActiveStudyInstanceUid(servicesManager, win);
 
-  let pendingComposer: { insertion: PlaygroundComposerInsertion; context: string } | null = null;
+  let pendingComposer: { insertion: HostComposerInsertion; context: string } | null = null;
 
   const composerContext = (): string => {
     try {
       const assistant = servicesManager?.services?.ohifAssistantService;
       if (typeof assistant?.getClientId === 'function') return String(assistant.getClientId());
     } catch {
-      // use the viewport or address below
+      // fall through to study UID
     }
     return getStudyUid() ?? '';
   };
+
+  let lastKnownSessionId: string | null = null;
+  const readActiveSessionId = (): string | null => {
+    try {
+      const id = servicesManager?.services?.ohifAssistantService?.getSessionId?.();
+      return typeof id === 'string' && id.trim() ? id.trim() : null;
+    } catch {
+      return null;
+    }
+  };
+  lastKnownSessionId = readActiveSessionId();
+
+  const clearPendingComposer = () => {
+    pendingComposer = null;
+  };
+
   const checkComposerContext = () => {
     if (pendingComposer && pendingComposer.context !== composerContext()) {
       pendingComposer = null;
     }
   };
+
+  const onSessionChanged = () => {
+    checkComposerContext();
+    const nextSessionId = readActiveSessionId();
+    if (lastKnownSessionId && nextSessionId !== lastKnownSessionId) {
+      pendingComposer = null;
+    }
+    lastKnownSessionId = nextSessionId;
+  };
+
   const reportLocked = (): boolean =>
     servicesManager?.services?.reportingStateService?.getState?.()?.status === 'signed' ||
     Boolean(servicesManager?.services?.ohifAssistantService?.isReportLocked?.());
+
+  wasSigned = reportLocked();
 
   const flushComposer = () => {
     if (destroyed || !pendingComposer) return;
@@ -701,7 +759,6 @@ export function createPlaygroundHostBridge(
     const assistantState = services?.assistantStateService;
     const panelService = services?.panelService;
     if (panelId === 'assistant') {
-      // An expanded report hides the side panels that hold the Assistant chat.
       if (reportingState?.getState?.()?.mode === 'expanded') {
         reportingState.dock?.();
       }
@@ -714,7 +771,6 @@ export function createPlaygroundHostBridge(
     if (panelId !== 'reporting' && panelId !== 'reporting-data' && panelId !== 'reporting-preview') {
       return;
     }
-    // Reporting is normally its own column. Some layouts may also register it as an OHIF side panel.
     reportingState?.open?.();
     if (panelId === 'reporting-data') reportingState?.setView?.('data');
     if (panelId === 'reporting-preview') reportingState?.setView?.('reporting');
@@ -740,21 +796,34 @@ export function createPlaygroundHostBridge(
     emit({ type: 'study.displayed', studyInstanceUid: uid });
   };
 
-  const handleCommand = (command: TutorialHostCommand) => {
+  const handleCommand = (command: HostBridgeCommand) => {
     switch (command.type) {
       case 'bridge.ping':
         emit({
           type: 'bridge.ready',
-          version: TUTORIAL_BRIDGE_VERSION,
-          capabilities: [...PLAYGROUND_BRIDGE_CAPABILITIES],
+          version: HOST_BRIDGE_VERSION,
+          capabilities: capabilities(),
         });
         if (studyDisplayedOnce) {
           emit({ type: 'study.displayed', studyInstanceUid: lastDisplayedStudyUid ?? getStudyUid() });
         }
         return;
 
-      case 'spotlight.set':
-        spotlight.set(command.anchorId);
+      case 'mic.start':
+        if (!resolveHartrenConfig(win).hostBridge.allowMicControl) return;
+        if (handlers?.startMic) {
+          handlers.startMic();
+        } else {
+          startMicOnce();
+        }
+        return;
+
+      case 'highlight.show':
+        highlight.show(command.slotId);
+        return;
+
+      case 'highlight.clear':
+        highlight.clear();
         return;
 
       case 'composer.insert': {
@@ -769,8 +838,6 @@ export function createPlaygroundHostBridge(
         }
         pendingComposer = { insertion: { text: command.text, submit }, context: composerContext() };
         if (mountedComposers.has(win)) {
-          // If the mounted panel is still loading its session, nothing is applied now:
-          // the single pending insertion waits until that session has loaded.
           flushComposer();
         } else {
           try {
@@ -783,7 +850,7 @@ export function createPlaygroundHostBridge(
       }
 
       case 'tool.select':
-        if (!PLAYGROUND_ALLOWED_TOOLS.includes(command.toolName)) return;
+        if (!HOST_ALLOWED_TOOLS.includes(command.toolName)) return;
         if (handlers?.selectTool) {
           handlers.selectTool(command.toolName);
         } else {
@@ -796,7 +863,7 @@ export function createPlaygroundHostBridge(
         return;
 
       case 'panel.open':
-        if (!PLAYGROUND_ALLOWED_PANELS.includes(command.panelId)) return;
+        if (!HOST_ALLOWED_PANELS.includes(command.panelId)) return;
         if (handlers?.openPanel) {
           handlers.openPanel(command.panelId);
         } else {
@@ -806,18 +873,23 @@ export function createPlaygroundHostBridge(
 
       case 'viewport.cue.show':
       case 'viewport.cue.clear':
-        // Image-space viewport cues are wired in Phase 2 (not advertised in capabilities yet).
         return;
 
       case 'bridge.teardown':
         pendingComposer = null;
-        spotlight.clear();
+        highlight.clear();
         return;
     }
   };
 
   const onMessage = (event: MessageEvent) => {
-    const envelope = parseTutorialHostEnvelope(event, win);
+    if (isPlainRecord(event?.data) && event.data.type === 'hartren:viewer-account-changed') {
+      if (isTrustedHostBridgeMessage(event, win)) {
+        clearPendingComposer();
+      }
+      return;
+    }
+    const envelope = parseHostCommandEnvelope(event, win);
     if (!envelope) return;
     handleCommand(envelope.command);
   };
@@ -827,17 +899,22 @@ export function createPlaygroundHostBridge(
   };
 
   const onCustomViewerEvent = (event: Event) => {
-    const detail = (event as CustomEvent<TutorialViewerEvent>).detail;
+    const detail = (event as CustomEvent<HostViewerEvent>).detail;
     if (isPlainRecord(detail) && typeof detail.type === 'string') {
-      emit(detail as TutorialViewerEvent);
+      emit(detail as HostViewerEvent);
     }
   };
 
   win.addEventListener('message', onMessage);
   win.document?.addEventListener?.(IMAGE_RENDERED_EVENT, onImageRendered, true);
-  win.addEventListener(PLAYGROUND_VIEWER_EVENT_NAME, onCustomViewerEvent);
+  win.addEventListener(HOST_VIEWER_EVENT_NAME, onCustomViewerEvent);
 
   const subscriptions: Array<{ unsubscribe?: () => void }> = [];
+  const assistantService = servicesManager?.services?.ohifAssistantService;
+  if (typeof assistantService?.onChatCleared === 'function') {
+    const unsubscribe = assistantService.onChatCleared(clearPendingComposer);
+    subscriptions.push({ unsubscribe });
+  }
   win.addEventListener('hashchange', checkComposerContext);
   win.addEventListener('popstate', checkComposerContext);
   const subscribe = (service: any, event: string | undefined, handler: (payload: any) => void) => {
@@ -864,9 +941,9 @@ export function createPlaygroundHostBridge(
     subscribe(
       assistantState,
       assistantState?.EVENTS?.ACTIVE_SESSION_CHANGED ?? 'event::AssistantStateService:activeSessionChanged',
-      checkComposerContext
+      onSessionChanged
     );
-    subscribe(services?.reportingDataService, 'event::ReportingDataService:sessionChanged', checkComposerContext);
+    subscribe(services?.reportingDataService, 'event::ReportingDataService:sessionChanged', onSessionChanged);
     for (const service of [services?.viewportGridService, services?.displaySetService]) {
       for (const name of [
         'ACTIVE_VIEWPORT_ID_CHANGED',
@@ -906,7 +983,7 @@ export function createPlaygroundHostBridge(
     if (reportingDataService?.subscribe) {
       subscriptions.push(
         reportingDataService.subscribe('event::ReportingDataService:reportGenerated', () => {
-          emit({ type: 'report.generated' });
+          emit({ type: 'report.drafted' });
         })
       );
       subscriptions.push(
@@ -920,6 +997,35 @@ export function createPlaygroundHostBridge(
           }
         })
       );
+      subscriptions.push(
+        reportingDataService.subscribe('event::ReportingDataService:letterChanged', () => {
+          const signedNow =
+            reportingDataService.isSigned?.() === true ||
+            services?.reportingStateService?.getState?.()?.status === 'signed';
+          if (signedNow && !wasSigned) {
+            wasSigned = true;
+            emit({ type: 'report.signed' });
+          } else if (!signedNow) {
+            wasSigned = false;
+          }
+        })
+      );
+    }
+    const reportingStateService = services?.reportingStateService;
+    if (reportingStateService?.subscribe) {
+      const stateChangedEvent =
+        reportingStateService.EVENTS?.STATE_CHANGED ?? 'event::ReportingStateService:stateChanged';
+      subscriptions.push(
+        reportingStateService.subscribe(stateChangedEvent, () => {
+          const signedNow = reportingStateService.getState?.()?.status === 'signed';
+          if (signedNow && !wasSigned) {
+            wasSigned = true;
+            emit({ type: 'report.signed' });
+          } else if (!signedNow) {
+            wasSigned = false;
+          }
+        })
+      );
     }
   } catch {
     // defensive: optional OHIF services
@@ -928,8 +1034,8 @@ export function createPlaygroundHostBridge(
   // Proactively announce readiness on mount as well as responding to bridge.ping.
   emit({
     type: 'bridge.ready',
-    version: TUTORIAL_BRIDGE_VERSION,
-    capabilities: [...PLAYGROUND_BRIDGE_CAPABILITIES],
+    version: HOST_BRIDGE_VERSION,
+    capabilities: capabilities(),
   });
 
   const destroy = () => {
@@ -937,12 +1043,12 @@ export function createPlaygroundHostBridge(
     destroyed = true;
     pendingComposer = null;
     if (composerBridges.get(win) === flushComposer) composerBridges.delete(win);
-    spotlight.clear();
+    highlight.clear();
     win.removeEventListener('message', onMessage);
     win.removeEventListener('hashchange', checkComposerContext);
     win.removeEventListener('popstate', checkComposerContext);
     win.document?.removeEventListener?.(IMAGE_RENDERED_EVENT, onImageRendered, true);
-    win.removeEventListener(PLAYGROUND_VIEWER_EVENT_NAME, onCustomViewerEvent);
+    win.removeEventListener(HOST_VIEWER_EVENT_NAME, onCustomViewerEvent);
     for (const sub of subscriptions) {
       try {
         sub?.unsubscribe?.();

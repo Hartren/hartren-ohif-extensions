@@ -29,7 +29,7 @@ import useResizablePanels from '@ohif/extension-default/src/ViewerLayout/Resizab
 import Assistant from '../ui/Assistant';
 import { sideForAssistantPanel, initialTabIndex } from '../commands/activateAssistant';
 import { useReportingState } from './useReportingState';
-import { investigationalUseDialogConfiguration } from '../utils/playgroundBridge';
+import { investigationalUseDialogConfiguration } from '../utils/hostBridge';
 import './ViewerLayout.css';
 
 const resizableHandleClassName = 'mt-[1px] bg-background';
@@ -404,8 +404,7 @@ function ViewerLayout({
           </ResizablePanelGroup>
         </React.Fragment>
       </div>
-      {/* No launch tour: the viewer opens straight to the study. */}
-      {/* The Playground frames the viewer with playground=1: no investigational-use dialog there. */}
+      {/* Hosts can suppress the investigational-use dialog via window.config.hartren.showInvestigationalUseDialog = false. */}
       <InvestigationalUseDialog
         dialogConfiguration={investigationalUseDialogConfiguration(appConfig?.investigationalUseDialog)}
       />

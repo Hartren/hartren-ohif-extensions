@@ -70,7 +70,7 @@ export default function ReportCheckControls({
   };
   const dispatchViewerEvent = (detail: Record<string, unknown>) => {
     if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('hartren:playground-viewer-event', { detail }));
+      window.dispatchEvent(new CustomEvent('hartren:host-viewer-event', { detail }));
     }
   };
   const dismiss = () => {
@@ -101,7 +101,7 @@ export default function ReportCheckControls({
       role="region"
       aria-label={REPORT_CHECK_HEADING}
       data-testid="report-check-panel"
-      data-tour="reporting-check-drawer"
+      data-hartren-slot="reporting.check-drawer"
       style={{ '--rpt-check-max': `${presentation.reportCheckMaxHeight}%` } as React.CSSProperties}
       onKeyDown={event => {
         if (overlay && event.key === 'Escape') {
@@ -156,7 +156,7 @@ export default function ReportCheckControls({
         ) : !breakdownOpen ? (
           <ul className="rr-check-list">
             {result?.items.map(item => (
-              <li key={item.id} data-tour="reporting-check-item" className={`rr-check-item rr-check-item--${item.severity}`}>
+              <li key={item.id} data-hartren-slot="reporting.check-item" className={`rr-check-item rr-check-item--${item.severity}`}>
                 <div className="rr-check-item-main">
                   <span className="rr-check-cat">{reportCheckCategoryLabel(item.category)}</span>
                   {item.section ? (
@@ -196,7 +196,7 @@ export default function ReportCheckControls({
                 {entry.items.length > 0 ? (
                   <ul className="rr-check-list rr-check-cat-items">
                     {entry.items.map(item => (
-                      <li key={item.id} data-tour="reporting-check-item" className={`rr-check-item rr-check-item--${item.severity}`}>
+                      <li key={item.id} data-hartren-slot="reporting.check-item" className={`rr-check-item rr-check-item--${item.severity}`}>
                         <div className="rr-check-item-main">
                           {item.section ? (
                             <button type="button" className="rr-link rr-check-jump" onClick={() => jump(item.section, item.id, item.category)}>
@@ -239,7 +239,7 @@ export default function ReportCheckControls({
                 type="button"
                 className="rr-review-btn"
                 data-testid="check-report-btn"
-                data-tour="reporting-check"
+                data-hartren-slot="reporting.check"
                 disabled={state.loading}
                 aria-label={name}
                 title={tip}
@@ -265,7 +265,7 @@ export default function ReportCheckControls({
               type="button"
               className="rr-review-btn rr-review-btn--subtle rr-highlight-toggle"
               data-testid="toggle-ai-highlights"
-              data-tour="reporting-ai-highlights"
+              data-hartren-slot="reporting.ai-highlights"
               aria-pressed={highlightsVisible}
               aria-label="AI highlights"
               title={highlightTip}

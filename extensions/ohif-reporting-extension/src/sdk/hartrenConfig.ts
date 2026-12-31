@@ -20,15 +20,27 @@ export interface ExportHeaderConfig {
 
 export type { HartrenPresentationConfig, ResolvedPresentationConfig } from './presentationConfig';
 
-export const PLAYGROUND_PARAM = 'playground';
-export const PLAYGROUND_SIGN_DISABLED_MESSAGE = 'Sign is disabled in the Playground';
 export const SIGN_DISABLED_MESSAGE = 'Signing is disabled in this viewer';
 export const DEFAULT_HARTREN_WEB_URL = 'https://www.hartren.com';
 export const DEFAULT_SIGNED_BANNER_TEXT = 'This report is signed and cannot be edited.';
 export const DEFAULT_START_NEW_REPORT_LABEL = 'Start new report';
 
 export type SessionStartMode = 'resume' | 'new';
-export type HartrenPreset = 'playground';
+
+export interface HartrenHostBridgeConfig {
+  /** Opt-in to the parent-application postMessage bridge (`hartren-host` / `hartren-viewer`). Defaults to `false`. */
+  readonly enabled?: boolean;
+  /** Exact trusted parent origins allowed to communicate with the host bridge. Required for the bridge to activate. */
+  readonly allowedOrigins?: readonly string[];
+  /** Allow a trusted parent host to start the viewer microphone via `mic.start`. Defaults to `false`. */
+  readonly allowMicControl?: boolean;
+}
+
+export interface ResolvedHartrenHostBridgeConfig {
+  readonly enabled: boolean;
+  readonly allowedOrigins: readonly string[];
+  readonly allowMicControl: boolean;
+}
 
 export interface HartrenLayoutConfig {
   /** Whether the right Assistant panel opens by default on desktop. Defaults to `true`. */
@@ -97,8 +109,6 @@ export interface HartrenLabelsConfig {
 }
 
 export interface HartrenExtensionConfig {
-  /** Named preset (e.g. `'playground'`). Explicit options override preset defaults. */
-  preset?: HartrenPreset;
   /** Base URL for the Hartren API. */
   apiUrl?: string;
   /** Optional dedicated report API base URL (canonical replacement for `ohifBaseUrl`). */
@@ -113,20 +123,22 @@ export interface HartrenExtensionConfig {
   clientId?: string;
   /** OAuth authorize URL override. */
   authorizeUrl?: string;
-  /** Trusted parent origins allowed to send host postMessages (canonical replacement for `hartrenAuthHostOrigins`). */
+  /** Trusted parent origins allowed to send auth/visibility postMessages (canonical replacement for `hartrenAuthHostOrigins`). */
   hostOrigins?: string | string[];
   /** Optional pre-supplied bearer token. */
   accessToken?: string;
-  /** Whether opening a study resumes the latest session ('resume') or starts a fresh one ('new'). */
+  /** Whether opening a study resumes the latest session ('resume') or starts a fresh one ('new'). Defaults to `'resume'`. */
   sessionStartMode?: SessionStartMode;
-  /** Whether the Reporting panel connects to the tenant's FHIRcast hub. */
+  /** Whether the Reporting panel connects to the tenant's FHIRcast hub. Defaults to `true`. */
   fhircast?: boolean;
-  /** Whether signing reports is enabled in this viewer. */
+  /** Whether signing reports is enabled in this viewer. Defaults to `true`. */
   allowSign?: boolean;
-  /** Whether to show OHIF's investigational-use dialog. `false` suppresses it; `undefined` keeps OHIF's configured default. */
+  /** Optional host-supplied message shown when signing is disabled via `allowSign: false`. */
+  signDisabledMessage?: string;
+  /** Whether to show OHIF's investigational-use dialog. `false` suppresses it; `true` or `undefined` keeps OHIF's configured default. */
   showInvestigationalUseDialog?: boolean;
-  /** Allow a trusted parent host page to trigger mic start and receive study-displayed events. Defaults to `false` (`true` under `preset: 'playground'`). */
-  hostMicControl?: boolean;
+  /** Strictly opt-in parent-application postMessage bridge configuration. */
+  hostBridge?: HartrenHostBridgeConfig;
   /** Default desktop panel layout options. */
   layout?: HartrenLayoutConfig;
   /** Reporting panel behavior options (canonical replacement for top-level `window.config.reporting`). */
@@ -142,13 +154,13 @@ export interface HartrenExtensionConfig {
 }
 
 export interface ResolvedHartrenExtensionConfig {
-  readonly preset: HartrenPreset | undefined;
   readonly sessionStartMode: SessionStartMode;
   readonly fhircast: boolean;
   readonly allowSign: boolean;
+  readonly signDisabledMessage: string | undefined;
   readonly noticeBanner: string | undefined;
   readonly showInvestigationalUseDialog: boolean | undefined;
-  readonly hostMicControl: boolean;
+  readonly hostBridge: ResolvedHartrenHostBridgeConfig;
   readonly webUrl: string;
   readonly templateBuilderUrl: string;
   readonly reportingWebUrl: string;
@@ -199,12 +211,9 @@ export function safeLinkUrl(value: unknown): string {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
   if (!trimmed) return '';
-  // Browsers strip ASCII tab/LF/CR (and ignore other control characters) when parsing URLs,
-  // so "/\t/evil.example" becomes "//evil.example". Reject any control character up front.
   if (/[\u0000-\u001F\u007F]/.test(trimmed)) return '';
   if (trimmed.startsWith('/')) {
-    // Reject protocol-relative (//host) and backslash variants that browsers treat as another origin.
-    if (/^\/[/\\]/.test(trimmed)) return '';
+    if (/^\/[\/\\]/.test(trimmed)) return '';
     return trimmed.replace(/\/+$/, '') || '/';
   }
   let parsed: URL;
@@ -273,23 +282,15 @@ export function readSuggestionsFragment(win: WindowLike | undefined = currentWin
   );
 }
 
-function hasPlaygroundQueryParam(win: WindowLike | undefined): boolean {
-  try {
-    return new URLSearchParams(win?.location?.search ?? '').get(PLAYGROUND_PARAM) === '1';
-  } catch {
-    return false;
+function parseHostBridgeConfig(raw: unknown): ResolvedHartrenHostBridgeConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { enabled: false, allowedOrigins: [], allowMicControl: false };
   }
-}
-
-/**
- * True when this viewer runs with `window.config.hartren.preset === 'playground'`
- * or the deprecated `?playground=1` query parameter.
- */
-export function isPlaygroundMode(win: WindowLike | undefined = currentWindow()): boolean {
-  if (win?.config?.hartren && typeof win.config.hartren === 'object' && win.config.hartren.preset === 'playground') {
-    return true;
-  }
-  return hasPlaygroundQueryParam(win);
+  const obj = raw as Record<string, unknown>;
+  const enabled = obj.enabled === true;
+  const allowedOrigins = resolveSuggestions(obj.allowedOrigins);
+  const allowMicControl = obj.allowMicControl === true;
+  return { enabled, allowedOrigins, allowMicControl };
 }
 
 /**
@@ -297,11 +298,7 @@ export function isPlaygroundMode(win: WindowLike | undefined = currentWindow()):
  * (or an explicit override object).
  *
  * Defaults:
- *   - Normal viewer: `{ sessionStartMode: 'resume', fhircast: true, allowSign: true, hostMicControl: false }`
- *   - Playground preset (`preset: 'playground'` or deprecated `?playground=1`):
- *     `{ sessionStartMode: 'new', fhircast: false, allowSign: false, showInvestigationalUseDialog: false, hostMicControl: true }`
- *
- * Any option explicitly set on `window.config.hartren` takes precedence over the preset default.
+ *   `{ sessionStartMode: 'resume', fhircast: true, allowSign: true, hostBridge: { enabled: false, allowedOrigins: [], allowMicControl: false } }`
  */
 export function resolveHartrenConfig(
   win: WindowLike | undefined = currentWindow(),
@@ -312,28 +309,16 @@ export function resolveHartrenConfig(
     ...(override && typeof override === 'object' ? override : {}),
   };
 
-  const preset: HartrenPreset | undefined =
-    raw.preset === 'playground' || (!('preset' in raw) && hasPlaygroundQueryParam(win))
-      ? 'playground'
-      : undefined;
-  const playground = preset === 'playground';
-
   const sessionStartMode: SessionStartMode =
     raw.sessionStartMode === 'new' || raw.sessionStartMode === 'resume'
       ? raw.sessionStartMode
-      : playground
-        ? 'new'
-        : 'resume';
+      : 'resume';
 
-  const fhircast = typeof raw.fhircast === 'boolean' ? raw.fhircast : !playground;
-  const allowSign = typeof raw.allowSign === 'boolean' ? raw.allowSign : !playground;
+  const fhircast = typeof raw.fhircast === 'boolean' ? raw.fhircast : true;
+  const allowSign = typeof raw.allowSign === 'boolean' ? raw.allowSign : true;
   const showInvestigationalUseDialog =
-    typeof raw.showInvestigationalUseDialog === 'boolean'
-      ? raw.showInvestigationalUseDialog
-      : playground
-        ? false
-        : undefined;
-  const hostMicControl = typeof raw.hostMicControl === 'boolean' ? raw.hostMicControl : playground;
+    typeof raw.showInvestigationalUseDialog === 'boolean' ? raw.showInvestigationalUseDialog : undefined;
+  const hostBridge = parseHostBridgeConfig(raw.hostBridge);
 
   const webUrl = safeLinkUrl(raw.webUrl) || DEFAULT_HARTREN_WEB_URL;
   const templateBuilderUrl = safeLinkUrl(raw.templateBuilderUrl) || joinUrlPath(webUrl, '/user/templateBuilder');
@@ -382,43 +367,58 @@ export function resolveHartrenConfig(
   const getSmartPriorsContext =
     typeof smartContextRaw === 'function' ? (smartContextRaw as SmartPriorsContextProvider) : undefined;
 
+  const noticeBanner = nonEmptyString(
+    'noticeBanner' in raw
+      ? raw.noticeBanner
+      : 'noticeBanner' in rawReporting
+        ? rawReporting.noticeBanner
+        : legacyReporting.noticeBanner
+  );
+
   const rawLabels = raw.labels && typeof raw.labels === 'object' ? (raw.labels as Record<string, unknown>) : {};
+  const signDisabledMessage =
+    nonEmptyString(raw.signDisabledMessage) ?? nonEmptyString(rawLabels.signDisabledReason);
   const labels = {
-    signDisabledReason: nonEmptyString(rawLabels.signDisabledReason),
+    signDisabledReason: signDisabledMessage,
     signedBannerText: nonEmptyString(rawLabels.signedBannerText) ?? DEFAULT_SIGNED_BANNER_TEXT,
     startNewReportLabel: nonEmptyString(rawLabels.startNewReportLabel) ?? DEFAULT_START_NEW_REPORT_LABEL,
   };
 
-  // Host-supplied notice text only. Query parameters are not read here.
-  const noticeBanner =
-    raw.noticeBanner !== undefined
-      ? nonEmptyString(raw.noticeBanner)
-      : rawReporting.noticeBanner !== undefined
-        ? nonEmptyString(rawReporting.noticeBanner)
-        : nonEmptyString(legacyReporting.noticeBanner);
-
   return {
-    preset,
     sessionStartMode,
     fhircast,
     allowSign,
+    signDisabledMessage,
     noticeBanner,
     showInvestigationalUseDialog,
-    hostMicControl,
+    hostBridge,
     webUrl,
     templateBuilderUrl,
     reportingWebUrl,
     layout,
-    reporting: { measurementSync, showJumpBar, suggestions, showFormattingToolbar, dicomSr, autoLoadPriors, priorLookbackYears, getSmartPriorsContext, enableReportCheck, enableTemplateRecommendations, enableAiHighlight, presentation: resolvePresentationConfig(rawReporting.presentation), ...(exportHeader ? { exportHeader } : {}) },
+    reporting: {
+      measurementSync,
+      showJumpBar,
+      suggestions,
+      showFormattingToolbar,
+      dicomSr,
+      autoLoadPriors,
+      priorLookbackYears,
+      getSmartPriorsContext,
+      enableReportCheck,
+      enableTemplateRecommendations,
+      enableAiHighlight,
+      presentation: resolvePresentationConfig(rawReporting.presentation),
+      ...(exportHeader ? { exportHeader } : {}),
+    },
     labels,
   };
 }
 
-/** User-facing message when signing is disabled by configuration or Playground preset. */
+/** User-facing message when signing is disabled by configuration. */
 export function signDisabledReason(win: WindowLike | undefined = currentWindow()): string {
   const resolved = resolveHartrenConfig(win);
-  if (resolved.labels.signDisabledReason) return resolved.labels.signDisabledReason;
-  return resolved.preset === 'playground' ? PLAYGROUND_SIGN_DISABLED_MESSAGE : SIGN_DISABLED_MESSAGE;
+  return resolved.signDisabledMessage ?? resolved.labels.signDisabledReason ?? SIGN_DISABLED_MESSAGE;
 }
 
 export function resolveTemplateBuilderUrl(win: WindowLike | undefined = currentWindow()): string {

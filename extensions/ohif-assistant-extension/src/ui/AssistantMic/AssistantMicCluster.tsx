@@ -192,6 +192,7 @@ export default function AssistantMicCluster({
         )) : (
         <button
           type="button"
+          data-hartren-slot="assistant.mic"
           className={`htrn-mic-pill ${micState}`}
           onClick={onToggleMic}
           onKeyDown={onPillKeyDown(onToggleMic, micDisabled)}

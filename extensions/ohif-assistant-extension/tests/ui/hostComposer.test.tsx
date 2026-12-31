@@ -1,14 +1,14 @@
 /**
- * Playground host commands against the real Assistant chat panel. Synthetic data only.
+ * Host bridge commands against the real Assistant chat panel. Synthetic data only.
  */
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import OHIFAssistantService from '../../src/services/OHIFAssistantService/OHIFAssistantService';
 import AssistantChatPanel from '../../src/ui/AssistantChatPanel/AssistantChatPanel';
 import {
-  createPlaygroundHostBridge,
-  type PlaygroundHostBridge,
-} from '../../src/utils/playgroundBridge';
+  createHostBridge,
+  type HostBridge,
+} from '../../src/utils/hostBridge';
 import { ASSISTANT_PANEL_ID } from '../../src/commands/activateAssistant';
 import { created, control } from '../__mocks__/assistant';
 
@@ -78,8 +78,8 @@ const HOST = 'https://portal.example.org';
 let cleanup: Array<() => Promise<void> | void> = [];
 
 beforeEach(() => {
-  window.history.replaceState(null, '', '/viewer?StudyInstanceUIDs=1.2.3&playground=1');
-  (window as any).config = { hartrenApiUrl: 'https://api.example/api', hartrenAuthHostOrigins: [HOST] };
+  window.history.replaceState(null, '', '/viewer?StudyInstanceUIDs=1.2.3');
+  (window as any).config = { hartrenApiUrl: 'https://api.example/api', hartren: { hostBridge: { enabled: true, allowedOrigins: [HOST] } } };
 });
 
 afterEach(async () => {
@@ -141,11 +141,11 @@ function setup(options: { holdSessions?: boolean; bridgeFirst?: boolean } = {}) 
   }
   const added = jest.spyOn(service, 'addMessage').mockImplementation(() => undefined);
 
-  let bridge: PlaygroundHostBridge | null = null;
+  let bridge: HostBridge | null = null;
   const startBridge = () => {
 
-    Object.defineProperty(document, 'referrer', { configurable: true, value: HOST + '/playground' });
-    bridge = createPlaygroundHostBridge({ servicesManager });
+    Object.defineProperty(document, 'referrer', { configurable: true, value: HOST + '/embed' });
+    bridge = createHostBridge({ servicesManager });
   };
 
   let mounted: { container: HTMLDivElement; root: ReturnType<typeof createRoot> } | null = null;
@@ -179,7 +179,7 @@ function setup(options: { holdSessions?: boolean; bridgeFirst?: boolean } = {}) 
   const command = async (commandValue: unknown) => {
     const event = new MessageEvent('message', {
       origin: HOST,
-      data: { source: 'hartren-tutorial-host', version: 1, command: commandValue },
+      data: { source: 'hartren-host', version: 1, command: commandValue },
     });
     Object.defineProperty(event, 'source', { value: parent });
     await act(async () => {
@@ -197,11 +197,11 @@ function setup(options: { holdSessions?: boolean; bridgeFirst?: boolean } = {}) 
 
   return {
     service, servicesManager, assistantStateService, added, reporting,
-    mount, unmount, command, box, type, events, release, startBridge,
+    mount, unmount, command, box, type, events, release, startBridge, restartBridge: () => { bridge?.destroy(); startBridge(); },
   };
 }
 
-describe('Playground host commands and the real Assistant chat panel', () => {
+describe('Host bridge commands and the real Assistant chat panel', () => {
   it('opens a closed panel and inserts the queued text after the panel mounts and loads', async () => {
     const t = setup({ holdSessions: true });
     await t.command({ type: 'panel.open', panelId: 'assistant' });
@@ -271,10 +271,53 @@ describe('Playground host commands and the real Assistant chat panel', () => {
   });
 });
 
-describe('Assistant chat panel outside Playground mode', () => {
+describe('Host bridge and real Assistant service clearing', () => {
+  it('discards a closed panel insertion on local clearChatTranscripts()', async () => {
+    const t = setup();
+    await t.command({ type: 'composer.insert', text: 'previous account', submit: true });
+    t.service.clearChatTranscripts();
+    await t.mount();
+    expect(t.box().value).toBe('');
+    expect(t.added).not.toHaveBeenCalled();
+  });
+
+  it.each(['signed-out', 'tenant-changed'])('discards a loading panel insertion when auth status becomes %s', async status => {
+    const w = window as any;
+    let notify: (status: string) => void = () => {};
+    w.hartrenViewerAuth = {
+      getStatus: () => 'signed-in',
+      subscribe: (fn: (status: string) => void) => { notify = fn; return () => {}; },
+    };
+    try {
+      const t = setup({ holdSessions: true });
+      await t.command({ type: 'composer.insert', text: 'previous account', submit: true });
+      await t.mount(false);
+      await act(async () => { notify(status); });
+      await act(async () => { t.release(); });
+      await flush();
+      expect(t.box().value).toBe('');
+      expect(t.added).not.toHaveBeenCalled();
+    } finally {
+      delete w.hartrenViewerAuth;
+    }
+  });
+
+  it('discards a loading panel insertion when the bridge is destroyed', async () => {
+    const t = setup({ holdSessions: true });
+    await t.command({ type: 'composer.insert', text: 'discard me', submit: true });
+    await t.mount(false);
+    t.restartBridge();
+    await act(async () => { t.release(); });
+    await flush();
+    expect(t.box().value).toBe('');
+    expect(t.added).not.toHaveBeenCalled();
+  });
+});
+
+describe('Assistant chat panel when hostBridge is disabled', () => {
   it('does not apply host insertions or emit local bridge events', async () => {
     window.history.replaceState(null, '', '/viewer?StudyInstanceUIDs=1.2.3');
-    (window as any).config.hartren = { hostMicControl: true };
+    (window as any).config.hartren = { hostBridge: { enabled: false, allowedOrigins: [HOST], allowMicControl: true } };
     const t = setup();
     await t.mount();
     await t.command({ type: 'composer.insert', text: 'not allowed', submit: true });
@@ -282,7 +325,7 @@ describe('Assistant chat panel outside Playground mode', () => {
     expect(t.added).not.toHaveBeenCalled();
 
     const local = jest.fn();
-    window.addEventListener('hartren:playground-viewer-event', local);
+    window.addEventListener('hartren:host-viewer-event', local);
     try {
       await t.type('typed by user');
       await act(async () => {
@@ -292,7 +335,7 @@ describe('Assistant chat panel outside Playground mode', () => {
       expect(local).not.toHaveBeenCalled();
       expect(t.events()).toEqual([]);
     } finally {
-      window.removeEventListener('hartren:playground-viewer-event', local);
+      window.removeEventListener('hartren:host-viewer-event', local);
     }
   });
 });
