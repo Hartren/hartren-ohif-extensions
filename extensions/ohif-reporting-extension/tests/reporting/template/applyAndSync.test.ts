@@ -261,7 +261,7 @@ describe('applyResults', () => {
     );
   });
 
-  it('an MRRT citation does not hide an orphan, even when the input is marked FINDING', () => {
+  it('a non-empty write to an MRRT textarea marked FINDING counts as placement', () => {
     const { root } = mount();
     const notes = root.querySelector('#notes') as HTMLTextAreaElement;
     notes.setAttribute('data-content-type', 'FINDING');
@@ -275,11 +275,109 @@ describe('applyResults', () => {
       },
       result(null, null, ['F2']),
     ]);
+    expect(outcome.unplacedItemIds).toEqual([]);
+  });
+
+  it('an MRRT input or select citation does not hide an orphan, even when marked FINDING', () => {
+    const { root } = mount();
+    const input = document.createElement('input');
+    input.id = 'mrrt-side';
+    input.setAttribute('data-content-type', 'FINDING');
+    root.querySelector('#notes')!.parentElement!.appendChild(input);
+    const outcome = applyResults(root, [
+      result("//*[@id='brain']", '<p>Brain text</p>', ['F1']),
+      { xpath: "//input[@id='mrrt-side']/@value", value: 'Left', itemIds: ['F2'], contentType: 'FINDING' },
+      result(null, null, ['F2']),
+    ]);
     expect(outcome.unplacedItemIds).toEqual(['F2']);
-    expect(renderUnplacedFindings(root, [items[1]])).toBe(true);
-    expect(root.querySelector('#Other')!.textContent).toContain(
-      'Mucosal thickening in the left maxillary sinus.'
-    );
+  });
+
+  describe('legacy MRRT Findings textarea', () => {
+    // Shaped like a legacy MRRT template: plain textareas, the Findings textarea marked with typed metadata,
+    // plus the Other field the editor adds to the Findings section. Synthetic text only.
+    const legacyRoot = (findingsAttrs = ' data-content-type="finding"') => {
+      const root = document.createElement('div');
+      root.innerHTML =
+        '<section data-section-name="Technique"><p><textarea id="T2" name="Technique">Synthetic technique.</textarea></p></section>' +
+        '<section data-section-name="Findings"><p><textarea id="T4" name="Findings"' +
+        findingsAttrs +
+        '>Synthetic default.</textarea></p>' +
+        '<div id="Other" data-field-type="GENERATIVE" data-content-type="finding"><div data-generative=""></div></div></section>' +
+        '<section data-section-name="Impression"><p><textarea id="T5" name="Impression" data-content-type="impression">Synthetic default.</textarea></p></section>';
+      document.body.innerHTML = '';
+      document.body.appendChild(root);
+      return root;
+    };
+    const four = ['R1', 'R2', 'R3', 'R4'];
+    const allText = 'Synthetic finding one. Synthetic finding two. Synthetic finding three. Synthetic finding four.';
+
+    it('all four findings written to the Findings textarea produce no Other block', () => {
+      const root = legacyRoot();
+      const outcome = applyResults(root, [
+        { xpath: "//textarea[@id='T4']", value: allText, itemIds: four, contentType: 'finding' },
+        { xpath: "//textarea[@id='T5']", value: 'Synthetic impression.', itemIds: ['I1', 'R1'], contentType: 'impression' },
+        result(null, null, four),
+      ]);
+      expect(outcome.unplacedItemIds).toEqual([]);
+      const shown = outcome.unplacedItemIds.map(id => items.find(item => item.itemID === id)!).filter(Boolean);
+      renderUnplacedFindings(root, shown);
+      expect(root.querySelectorAll('[data-rr-unplaced]')).toHaveLength(0);
+      expect((root.querySelector('#T4') as HTMLTextAreaElement).value).toBe(allText);
+    });
+
+    it('findings addressed by name on the marked textarea also count', () => {
+      const root = legacyRoot();
+      const outcome = applyResults(root, [
+        { xpath: "//textarea[@name='Findings']", value: allText, itemIds: four, contentType: null },
+        result(null, null, four),
+      ]);
+      expect(outcome.unplacedItemIds).toEqual([]);
+    });
+
+    it('an unmarked Findings textarea does not count (no guessing from names)', () => {
+      const root = legacyRoot('');
+      const outcome = applyResults(root, [
+        { xpath: "//textarea[@id='T4']", value: allText, itemIds: four, contentType: 'finding' },
+        result(null, null, four),
+      ]);
+      expect(outcome.unplacedItemIds).toEqual(four);
+    });
+
+    it('impression-only and uncited findings stay unplaced', () => {
+      const root = legacyRoot();
+      const outcome = applyResults(root, [
+        { xpath: "//textarea[@id='T4']", value: 'Synthetic finding one. Synthetic finding two.', itemIds: ['R1', 'R2'], contentType: 'finding' },
+        { xpath: "//textarea[@id='T5']", value: 'Synthetic impression.', itemIds: ['I1', 'R3'], contentType: 'impression' },
+        result(null, null, ['R3', 'R4']),
+      ]);
+      expect(outcome.unplacedItemIds).toEqual(['R3', 'R4']);
+    });
+
+    it('an empty write to the Findings textarea leaves its findings unplaced', () => {
+      const root = legacyRoot();
+      const outcome = applyResults(root, [
+        { xpath: "//textarea[@id='T4']", value: '', itemIds: four, contentType: 'finding' },
+        result(null, null, four),
+      ]);
+      expect(outcome.unplacedItemIds).toEqual(four);
+    });
+
+    it('a rejected write to a protected Findings textarea leaves its findings unplaced', () => {
+      const root = legacyRoot();
+      const textarea = root.querySelector('#T4') as HTMLTextAreaElement;
+      // A section title is protected from Generate writes.
+      const title = root.ownerDocument.createElement('h4');
+      const paragraph = textarea.parentElement!;
+      paragraph.replaceWith(title);
+      title.appendChild(textarea);
+      const outcome = applyResults(root, [
+        { xpath: "//textarea[@id='T4']", value: allText, itemIds: four, contentType: 'finding' },
+        result(null, null, four),
+      ]);
+      expect(textarea.value).not.toBe(allText);
+      expect(outcome.unplacedItemIds).toEqual(four);
+    });
+
   });
 
   it('uses the letter field type, not the result contentType, and ignores attribute xpaths', () => {

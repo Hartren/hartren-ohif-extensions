@@ -1,6 +1,6 @@
 {
   "name": "@hartren/ohif-reporting-extension",
-  "version": "0.4.2-dev.1",
+  "version": "0.4.2-dev.2",
   "description": "Reporting extension for the OHIF viewer: Report data, report preview, Generate and Update from a template, Prelim, Sign and export.",
   "author": "Hartren LLC",
   "license": "MIT",

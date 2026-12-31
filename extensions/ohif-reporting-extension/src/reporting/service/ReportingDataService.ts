@@ -2890,7 +2890,7 @@ export default class ReportingDataService extends PubSubService {
   }
 
   /** Reloads the items from the server (after the recorder wrote some). */
-  async reloadItems(): Promise<void> {
+  async reloadItems(options?: { ignoreIds?: ReadonlySet<string> }): Promise<void> {
     const session = this.requireSession();
     const epoch = this.epoch;
     const reportId = await this.ensureReportId();
@@ -2898,6 +2898,7 @@ export default class ReportingDataService extends PubSubService {
     if (epoch !== this.epoch) {
       return;
     }
+    const ignoreIds = options?.ignoreIds;
     const keyOf = (item: ReportItem) => `${item.itemType}:${item.itemText}`;
     const before = new Map(this.items.map(item => [itemId(item), item]));
     const after = new Map(report.items.map(item => [itemId(item), item]));
@@ -2905,14 +2906,17 @@ export default class ReportingDataService extends PubSubService {
     for (const [id, item] of after) {
       const old = before.get(id);
       if (!old || keyOf(old) !== keyOf(item)) {
+        if (ignoreIds?.has(id)) {
+          continue;
+        }
         this.markDirty(item);
-        changed = changed || !isImageItem(item);
+        changed = changed || (!isImageItem(item) && !isAutomaticStudyItem(item));
       }
     }
     for (const [id, item] of before) {
       if (!after.has(id)) {
         this.markDirty(item);
-        changed = changed || !isImageItem(item);
+        changed = changed || (!isImageItem(item) && !isAutomaticStudyItem(item));
       }
     }
     this.items = report.items;
@@ -3269,7 +3273,7 @@ export default class ReportingDataService extends PubSubService {
       // back first. A sentence that renders a finding linked to a viewer measurement keeps that link; links to
       // deleted measurements are removed. The draft saved below then carries the links.
       if (this.items.some(item => item.itemType === 'Finding') && this.items.some(item => item.itemType === 'Measurement')) {
-        await this.reloadItems().catch(() => undefined);
+        await this.reloadItems({ ignoreIds: this.cited }).catch(() => undefined);
       }
       if (!superseded() && this.editor === editor) {
         try {

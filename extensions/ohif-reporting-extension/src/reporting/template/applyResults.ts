@@ -173,16 +173,17 @@ function writeValue(target: Element, value: string): boolean {
   return true;
 }
 
+const ATTRIBUTE_STEP = /\/@[\w-]+$/;
+
 /**
  * True when a Generate result's xpath names a Findings-type AI field in the letter: the node it
  * selects is a GENERATIVE field whose data-content-type names a finding (any case; templates use
- * "FINDING" and "finding"). Attribute xpaths (/@value, /@checked, /@selected) and MRRT inputs
- * (input, textarea, select) never count. The type comes from the letter, not from the result:
- * batch results carry no contentType.
+ * "FINDING" and "finding"). Attribute xpaths (/@value, /@checked, /@selected) never count. The type
+ * comes from the letter, not from the result: batch results carry no contentType.
  */
 function isFindingsFieldResult(root: HTMLElement, result: GenerateReportResult): boolean {
   const selector = result?.xpath;
-  if (!selector || /\/@[\w-]+$/.test(selector)) {
+  if (!selector || ATTRIBUTE_STEP.test(selector)) {
     return false;
   }
   const node = findTarget(root, selector);
@@ -190,6 +191,32 @@ function isFindingsFieldResult(root: HTMLElement, result: GenerateReportResult):
     return false;
   }
   return /finding/i.test(node.getAttribute('data-content-type') || '');
+}
+
+/**
+ * True when a Generate result writes into a legacy MRRT Findings textarea: the node it selects is a
+ * <textarea> outside every GENERATIVE field whose own data-content-type names a finding. Only this
+ * explicit typed metadata marks a legacy textarea as a Findings field; names, labels and text are
+ * not used. Attribute xpaths never count.
+ */
+function isLegacyFindingsTextAreaResult(root: HTMLElement, result: GenerateReportResult): boolean {
+  const selector = result?.xpath;
+  if (!selector || ATTRIBUTE_STEP.test(selector)) {
+    return false;
+  }
+  const node = findTarget(root, selector);
+  if (!node?.getAttribute || node.tagName.toLowerCase() !== 'textarea') {
+    return false;
+  }
+  if (node.closest('[data-field-type="GENERATIVE" i], [data-generative]')) {
+    return false;
+  }
+  return /finding/i.test(node.getAttribute('data-content-type') || '');
+}
+
+/** True when a result value carries visible text once markup is removed. */
+function hasWrittenText(value: string | null | undefined): boolean {
+  return typeof value === 'string' && plainText(value).trim() !== '';
 }
 
 export const SOURCE_ITEMS_ATTRIBUTE = 'data-source-items';
@@ -240,6 +267,9 @@ export function applyResults(root: HTMLElement, results: GenerateReportResult[])
   const noTarget = list.filter(result => !result.xpath);
   const placed = list.filter(result => !!result.xpath);
 
+  // Results whose write was accepted: target found, non-empty value, not protected, written.
+  const written = new Set<GenerateReportResult>();
+
   for (const suggestion of groupCheckboxes(root, placed)) {
     if ('type' in suggestion && suggestion.type === 'checkbox-group') {
       for (const item of suggestion.items) {
@@ -270,15 +300,21 @@ export function applyResults(root: HTMLElement, results: GenerateReportResult[])
       target.classList.add(APPLIED_CLASS);
       setSourceItems(target, result.itemIds);
       outcome.applied += 1;
+      written.add(result);
     }
   }
 
-  // Findings the API listed under "no target", minus the findings a Findings-type field cited.
-  // A finding cited only by the Impression, a Recommendation or an MRRT input is still listed:
-  // citing it there does not put it in the Findings text.
+  // Findings the API listed under "no target", minus the findings a Findings-type field cited,
+  // minus the findings written (non-empty, accepted) into a legacy MRRT Findings textarea.
+  // A finding cited only by the Impression, a Recommendation or another MRRT control is still
+  // listed: citing it there does not put it in the Findings text.
   const cited = new Set(
     placed
-      .filter(result => isFindingsFieldResult(root, result))
+      .filter(
+        result =>
+          isFindingsFieldResult(root, result) ||
+          (written.has(result) && hasWrittenText(result.value) && isLegacyFindingsTextAreaResult(root, result))
+      )
       .flatMap(result => result.itemIds ?? [])
       .map(id => String(id).toLowerCase())
   );

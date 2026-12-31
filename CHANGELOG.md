@@ -4,6 +4,14 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.4.2-dev.2] - 2026-12-31
+
+Dev prerelease.
+
+### Fixed
+- **Findings written to a legacy MRRT Findings textarea repeated under Other:** The viewer Reporting panel now counts a finding as placed when it was written (non-empty, accepted) into a legacy MRRT `<textarea>` whose `data-content-type` names a finding, so findings already in the Findings textarea are no longer listed again under Other. Impression-only, recommendation-only, uncited findings and empty or rejected writes still go under Other. Same behaviour as the standalone Reporting page.
+- **Stale indicator after Generate:** Automatic study-context items no longer mark a report stale when report items reload, and items already cited by the render that just finished are excluded during the post-Generate finding-link refresh, so freshly generated reports do not immediately show "Update · new dictation".
+
 ## [0.4.2-dev.1] - 2026-12-30
 
 Dev prerelease.

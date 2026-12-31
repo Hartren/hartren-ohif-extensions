@@ -904,6 +904,56 @@ describe('ReportingDataService', () => {
       await service.reloadItems(); // nothing new this time
       expect(service.isReportStale()).toBe(false);
     });
+
+    it('reloadItems does not mark the report stale when only an automatic study item arrives', async () => {
+      const withAuto = [
+        ...fixtureItems.map(item => ({ ...item })),
+        { itemID: 'AUTO1', itemType: 'PatientInfo', itemText: 'Sex: other sex.', source: 'Dicom' },
+      ];
+      const getReport = jest
+        .fn()
+        .mockResolvedValueOnce({ reportID: 'r1', items: fixtureItems })
+        .mockResolvedValue({ reportID: 'r1', items: withAuto });
+      const { service } = await ready({ api: makeApi({ getReport }) });
+      await service.updateReport();
+      expect(service.isReportStale()).toBe(false);
+
+      await service.reloadItems();
+      expect(service.getItems().map(item => item.itemID)).toContain('AUTO1');
+      expect(service.isReportStale()).toBe(false);
+    });
+
+    it('post-Generate link reload does not mark the report stale for items already cited by render, but still marks stale for uncited new items', async () => {
+      const initial = [
+        ...fixtureItems.map(item => ({ ...item })),
+        { itemID: 'M1', itemType: 'Measurement', itemText: '{"name":"Long Axis","value":17.7,"unit":"mm"}' },
+      ];
+      const afterRender = [
+        ...initial.map(item => ({ ...item })),
+        { itemID: 'DICTATED_BEFORE_GEN', itemType: 'Finding', itemText: '17.7 mm solid RLL nodule.' },
+      ];
+      const afterRenderPlusNew = [
+        ...afterRender.map(item => ({ ...item })),
+        { itemID: 'DICTATED_DURING_GEN', itemType: 'Finding', itemText: 'New finding during render.' },
+      ];
+      const getReport = jest
+        .fn()
+        .mockResolvedValueOnce({ reportID: 'r1', items: initial })
+        .mockResolvedValueOnce({ reportID: 'r1', items: afterRender })
+        .mockResolvedValueOnce({ reportID: 'r1', items: afterRenderPlusNew });
+      const render = jest.fn().mockResolvedValue([
+        { xpath: '//div[@id="findings"]', value: '<p>17.7 mm solid RLL nodule.</p>', itemIds: ['DICTATED_BEFORE_GEN', 'M1'] },
+      ]);
+      const { service } = await ready({ api: makeApi({ getReport, render }) });
+
+      await service.updateReport();
+      expect(service.getItems().map(item => item.itemID)).toContain('DICTATED_BEFORE_GEN');
+      expect(service.isReportStale()).toBe(false);
+
+      await service.updateReport();
+      expect(service.getItems().map(item => item.itemID)).toContain('DICTATED_DURING_GEN');
+      expect(service.isReportStale()).toBe(true);
+    });
   });
 
   describe('session (D3, A18)', () => {
