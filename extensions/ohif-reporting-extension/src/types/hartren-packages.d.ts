@@ -115,8 +115,20 @@ declare module '@hartren/reporting-ui' {
     name: string;
     confidence: 'high' | 'medium' | 'low';
   }
+  export type TemplateContrast = 'with' | 'without' | 'with-and-without' | 'not-applicable';
+  export interface ProcedureCodeRef {
+    code: string;
+    scheme?: string;
+  }
+  export interface TemplateRecommendOrderContext {
+    procedureCodes?: ProcedureCodeRef[];
+    contrast?: TemplateContrast;
+    modality?: string;
+    bodyPart?: string;
+  }
   export interface TemplateRecommendRequest {
     studyContext?: TemplateRecommendStudyContext;
+    orderContext?: TemplateRecommendOrderContext;
     technique?: string;
     templates?: TemplateRecommendCandidate[];
   }

@@ -111,8 +111,10 @@ export interface Report {
   /** The report's DICOM Study Instance UID when the server has one. */
   studyID?: string | null;
   items: ReportItem[];
-  /** The template the saved letter was written in. */
+  /** The template the saved draft or letter uses. */
   templateId?: string;
+  /** How the draft's template was chosen: manual, accepted, dismissed, or automatic. */
+  templateChoiceState?: 'manual' | 'accepted' | 'dismissed' | 'automatic' | null;
   /** The saved letter, as the server stored (and sanitised) it. Empty until a letter was saved. */
   letterHtml?: string;
   /** True when the saved report body has hand edits since the last Generate. */

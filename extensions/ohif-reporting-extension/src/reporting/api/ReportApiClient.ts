@@ -595,6 +595,26 @@ export class ReportApiClient {
     return this.readJson(response);
   }
 
+  /** Persists the draft's selected template and typed choice state (PUT /StructuredReport/Template). */
+  async saveTemplateChoice(
+    session: string,
+    reportId: string,
+    templateId: string | null | undefined,
+    choiceState: 'manual' | 'accepted' | 'dismissed' | 'automatic',
+  ): Promise<Report> {
+    const response = await this.send(
+      `/StructuredReport/Template?${query({ session, structuredReportId: reportId })}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...(templateId ? { templateId } : {}),
+          choiceState,
+        }),
+      },
+    );
+    return this.toReport(await this.readJson(response));
+  }
+
   /** Recommends up to 3 published templates matching non-PHI study metadata and/or technique text. */
   async recommendTemplates(payload: Record<string, unknown>): Promise<unknown> {
     const response = await this.send('/StructuredReportTemplate/Recommend', {

@@ -4,6 +4,14 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.4.2-dev.3] - 2026-12-31
+
+Dev prerelease.
+
+### Added
+- **Draft template persistence and configurable fallback template:** The viewer Reporting panel saves each draft's selected template and how it was chosen, and restores that choice when the draft is reopened. Writes are serialized per report so an automatic choice cannot overwrite an explicit pick. Hosts can set `reporting.fallbackTemplateId` to choose the template used when no other template applies. Only explicit template picks carry over to subsequent reports.
+- **Order-based template recommendations:** When a confirmed order belongs to the current report, its coded procedure is sent as structured `orderContext.procedureCodes` for template recommendation. Responses from superseded requests are discarded. Without a confirmed order, recommendations continue to use DICOM metadata.
+
 ## [0.4.2-dev.2] - 2026-12-31
 
 Dev prerelease.

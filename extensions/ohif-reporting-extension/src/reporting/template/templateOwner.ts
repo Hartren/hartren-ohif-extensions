@@ -222,6 +222,15 @@ export function effectiveDefaultTemplate(
  *  6. the first published template, as a last resort (not called a default)
  * Last used never beats a set default.
  */
+export const TEMPLATE_CHOICE_STATES = ['manual', 'accepted', 'dismissed', 'automatic'] as const;
+export type TemplateChoiceState = (typeof TEMPLATE_CHOICE_STATES)[number];
+
+export function normalizeTemplateChoiceState(value: unknown): TemplateChoiceState | null {
+  if (typeof value !== 'string') return null;
+  const norm = value.trim().toLowerCase();
+  return (TEMPLATE_CHOICE_STATES as readonly string[]).includes(norm) ? (norm as TemplateChoiceState) : null;
+}
+
 export function pickInitialTemplate(
   templates: ReportTemplate[],
   options: {
@@ -229,14 +238,16 @@ export function pickInitialTemplate(
     preferredTemplateId?: string | null;
     defaults?: TemplateDefaults | null;
     lastTemplateId?: string | null;
+    fallbackTemplateId?: string | null;
   }
 ): ReportTemplate | undefined {
-  const { savedTemplateId, preferredTemplateId, defaults, lastTemplateId } = options;
+  const { savedTemplateId, preferredTemplateId, defaults, lastTemplateId, fallbackTemplateId } = options;
   return (
     findListedTemplate(templates, savedTemplateId) ??
     findPreferredTemplate(templates, preferredTemplateId) ??
     effectiveDefaultTemplate(templates, defaults) ??
     (lastTemplateId ? templates.find(t => t.templateId === lastTemplateId) : undefined) ??
+    findPreferredTemplate(templates, fallbackTemplateId) ??
     templates.find(t => t.selected) ??
     templates[0]
   );
