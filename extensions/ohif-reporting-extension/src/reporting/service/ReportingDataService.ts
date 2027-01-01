@@ -1,3 +1,5 @@
+import { srSourceKeyOfItem } from '../measurementDisplay';
+import { candidateReviewState, isExternalAiCandidateItem } from '../externalAi';
 import { PubSubService } from '@ohif/core';
 import { OrderStatus } from '../orders/OrderStatus';
 import { accessionOf, isActiveOrder } from '../orders/orderMatch';
@@ -37,6 +39,7 @@ import {
   normalizeDicomSrPriorText,
   parseDicomSrFile,
   resolveDicomSrReferences,
+  resolvePriorStudyExamMetadata,
   type ParsedDicomSr,
 } from '../dicomSr';
 import type { PriorFileLike } from '../priorReport';
@@ -1238,8 +1241,13 @@ export default class ReportingDataService extends PubSubService {
 
   // ---- the letter -------------------------------------------------------------------------
 
-  /** The line that identifies the open study (patient, id, date), or an empty string. */
+  /** The line that identifies the report's own bound study (patient, id, date), falling back to the active viewport study when unbound. */
   getStudyLine(): string {
+    const boundUid = this.reportStudyInstanceUid ?? this.reportStudy ?? null;
+    const bound = this.dicomStudyForExport(boundUid);
+    if (bound?.instance) {
+      return studyLineOf(bound.instance);
+    }
     return studyLineOf(this.getStudyMetadata?.()?.instance);
   }
 
@@ -2869,6 +2877,75 @@ export default class ReportingDataService extends PubSubService {
     return this.updateItem(itemID, { review: { state: 'pending' } });
   }
 
+  /**
+   * Accepts every pending candidate item belonging to `sourceId` (e.g. a DICOM SR SOPInstanceUID).
+   * Already-reviewed items and items from other sources are not touched.
+   */
+  acceptAllCandidatesBySource(sourceId: string): Promise<ReportItem[]> {
+    return this.bulkReviewCandidatesBySource(sourceId, 'accept');
+  }
+
+  /**
+   * Rejects every pending candidate item belonging to `sourceId` (e.g. a DICOM SR SOPInstanceUID).
+   * Already-reviewed items and items from other sources are not touched.
+   */
+  rejectAllCandidatesBySource(sourceId: string): Promise<ReportItem[]> {
+    return this.bulkReviewCandidatesBySource(sourceId, 'reject');
+  }
+
+  private async bulkReviewCandidatesBySource(sourceId: string, action: 'accept' | 'reject'): Promise<ReportItem[]> {
+    this.assertEditable();
+    const key = sourceId.trim();
+    if (!key) return [];
+    const targets = this.items.filter(
+      item =>
+        isExternalAiCandidateItem(item) &&
+        candidateReviewState(item) === 'pending' &&
+        srSourceKeyOfItem(item) === key,
+    );
+    const updated: ReportItem[] = [];
+    const attempted: typeof targets = [];
+    const epoch = this.epoch;
+    try {
+      for (const item of targets) {
+        attempted.push(item);
+        const result =
+          action === 'accept'
+            ? await this.acceptCandidateItem(item.itemID)
+            : await this.rejectCandidateItem(item.itemID);
+        updated.push(result);
+      }
+    } catch (error) {
+      const rollbackFailures: string[] = [];
+      if (epoch === this.epoch) {
+        for (const item of [...attempted].reverse()) {
+          try {
+            await this.updateItem(item.itemID, { review: { state: 'pending' } });
+          } catch {
+            rollbackFailures.push(item.itemID);
+          }
+        }
+      } else {
+        rollbackFailures.push(...attempted.map(item => item.itemID));
+      }
+      if (rollbackFailures.length > 0) {
+        throw new Error(
+          `Could not review the candidates, and ${rollbackFailures.length} item(s) could not be restored to pending.`,
+        );
+      }
+      throw error;
+    }
+    if (updated.length > 0) {
+      this.broadcast(ReportingDataService.EVENTS.CANDIDATES_BULK_REVIEWED, {
+        sourceId: key,
+        action,
+        items: updated,
+        count: updated.length,
+      });
+    }
+    return updated;
+  }
+
   /** Imports a parsed TID 1500 DICOM SR into Report Data as unverified candidate items. */
   async importDicomSrToReportData(parsed: ParsedDicomSr): Promise<{ added: ReportItem[]; skipped: number }> {
     this.assertEditable();
@@ -2891,21 +2968,50 @@ export default class ReportingDataService extends PubSubService {
     return { added, skipped: candidates.length - fresh.length };
   }
 
-  /** Imports a parsed TID 1500 or TID 2000 DICOM SR into Priors, skipping exact duplicates. */
+  /** Imports a parsed TID 1500 or TID 2000 DICOM SR into Priors, persisting typed prior lesions & exam name and enriching existing text-only priors without duplicating. */
   async importDicomSrToPriors(parsed: ParsedDicomSr): Promise<{ item: ReportItem; alreadyLoaded: boolean }> {
     this.assertEditable();
-    const target = normalizeDicomSrPriorText(parsed.priorText);
-    const existing = this.items.find(
-      it => it.itemType === 'PriorReport' && normalizeDicomSrPriorText(it.itemText ?? '') === target,
-    );
+    const displaySets = this.getDisplaySets?.() ?? [];
+    const resolved = displaySets.length > 0
+      ? resolvePriorStudyExamMetadata(parsed, displaySets as unknown as Record<string, unknown>[])
+      : parsed;
+    const target = normalizeDicomSrPriorText(resolved.priorText);
+    const existing = this.items.find((it) => {
+      if (it.itemType !== 'PriorReport') return false;
+      const rec = it as unknown as Record<string, unknown>;
+      if (resolved.sopInstanceUid && rec.srSopInstanceUid === resolved.sopInstanceUid) return true;
+      return normalizeDicomSrPriorText(it.itemText ?? '') === target;
+    });
+    const typedMeta: Record<string, unknown> = {
+      ...(resolved.priorLesions && resolved.priorLesions.length > 0 ? { priorLesions: resolved.priorLesions } : {}),
+      ...(resolved.examName ? { examName: resolved.examName } : {}),
+      ...(resolved.examMetadata ? { examMetadata: resolved.examMetadata } : {}),
+      ...(resolved.studyDate ? { studyDate: resolved.studyDate } : {}),
+      ...(resolved.sopInstanceUid ? { srSopInstanceUid: resolved.sopInstanceUid } : {}),
+    };
     if (existing) {
+      const existingRec = existing as unknown as Record<string, unknown>;
+      const needsEnrich =
+        (Array.isArray(resolved.priorLesions) && resolved.priorLesions.length > 0 && !Array.isArray(existingRec.priorLesions)) ||
+        (!!resolved.examName && !existingRec.examName);
+      if (needsEnrich) {
+        const id = itemId(existing);
+        if (id && typeof this.updateItem === 'function') {
+          const enriched = await this.updateItem(id, {
+            itemText: resolved.priorText,
+            ...typedMeta,
+          } as Parameters<ReportingDataService['updateItem']>[1]);
+          return { item: enriched ?? existing, alreadyLoaded: true };
+        }
+      }
       return { item: existing, alreadyLoaded: true };
     }
     const created = await this.createItem({
       itemType: 'PriorReport',
-      itemText: parsed.priorText,
+      itemText: resolved.priorText,
       source: DICOM_SR_SOURCE,
-    });
+      ...typedMeta,
+    } as Parameters<ReportingDataService['createItem']>[0]);
     return { item: created, alreadyLoaded: false };
   }
 

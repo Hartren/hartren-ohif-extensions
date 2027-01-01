@@ -23,6 +23,44 @@
 
 export const IMAGE_SLICE_SYNC_ID = 'IMAGE_SLICE_SYNC';
 
+const CROSS_STUDY_SYNC_STATE_KEY = Symbol.for('hartren.reporting.crossStudySyncState');
+
+function getCrossStudySyncState(): { depth: number } {
+  const g = globalThis as Record<symbol, { depth: number } | undefined>;
+  if (!g[CROSS_STUDY_SYNC_STATE_KEY]) {
+    g[CROSS_STUDY_SYNC_STATE_KEY] = { depth: 0 };
+  }
+  return g[CROSS_STUDY_SYNC_STATE_KEY]!;
+}
+
+/** Returns true while a programmatic matched-lesion jump is overriding cross-study slice sync. */
+export function isCrossStudySyncSuppressed(): boolean {
+  return getCrossStudySyncState().depth > 0;
+}
+
+/**
+ * Runs a programmatic current+prior lesion jump without relative cross-study scroll sync fighting it.
+ * Keeps suppression active until async callbacks settle.
+ */
+export function runWithoutCrossStudySync<T>(fn: () => T): T {
+  const state = getCrossStudySyncState();
+  state.depth += 1;
+  let result: T;
+  try {
+    result = fn();
+  } catch (err) {
+    state.depth = Math.max(0, state.depth - 1);
+    throw err;
+  }
+  if (result && typeof (result as unknown as PromiseLike<unknown>).then === 'function') {
+    return Promise.resolve(result).finally(() => {
+      state.depth = Math.max(0, state.depth - 1);
+    }) as unknown as T;
+  }
+  state.depth = Math.max(0, state.depth - 1);
+  return result;
+}
+
 const STACK_NEW_IMAGE = 'CORNERSTONE_STACK_NEW_IMAGE';
 const VOLUME_NEW_IMAGE = 'CORNERSTONE_VOLUME_NEW_IMAGE';
 
@@ -297,6 +335,7 @@ export function watchCrossStudySliceSync(servicesManager: AnyRecord): () => void
     const original = sync._eventHandler;
     wrappedSynchronizers.set(sync, original);
     sync._eventHandler = function (synchronizer: AnyRecord, source: ViewportInfo, target: ViewportInfo, ...rest: unknown[]) {
+      if (isCrossStudySyncSuppressed()) { return; }
       const s = findTracked(source?.viewportId);
       const t = findTracked(target?.viewportId);
       if (s && t && !sharesFrameOfReference(s, t)) {

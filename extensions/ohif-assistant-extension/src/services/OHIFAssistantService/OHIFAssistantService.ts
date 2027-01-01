@@ -17,7 +17,7 @@ import {
 import { resolveHartrenApiUrl } from '../../utils/hartrenApiUrl';
 import { installPopupSignIn } from '../../utils/popupSignIn';
 import { reviseUserBubble, userMessageOf } from '../../utils/reviseUserBubble';
-import { studyContextFieldsOf, type StudyContextFields } from './studyContext';
+import { imageStudyContextFromDisplaySets, studyContextFieldsOf, type StudyContextFields } from './studyContext';
 import { resolveHartrenConfig } from '../../utils/hartrenConfig';
 
 declare global {
@@ -1951,8 +1951,15 @@ export default class OHIFAssistantService {
             return false;
         }
         // DICOM values only: the server merges the report's confirmed order, so a new order reason is a resend trigger.
-        const fieldsNow = () =>
-            studyContextFieldsOf(this._getStudyInstance(studyInstanceUID), this._getSeriesDescriptions(studyInstanceUID));
+        const fieldsNow = () => {
+            const summary = imageStudyContextFromDisplaySets(this._getStudyDisplaySets(studyInstanceUID));
+            return studyContextFieldsOf(
+                summary.primaryInstance ?? this._getStudyInstance(studyInstanceUID),
+                summary.imageSeriesDescriptions,
+                summary.imageModalities,
+                summary.imageSeries,
+            );
+        };
         if (!fieldsNow()) {
             return false;
         }
@@ -2053,38 +2060,28 @@ export default class OHIFAssistantService {
         }
     }
 
-    /** The series descriptions of a loaded study's display sets. */
-    private _getSeriesDescriptions(studyInstanceUID: string): unknown[] {
+    /** Display sets belonging to the named study, else the only loaded study's display sets. */
+    private _getStudyDisplaySets(studyInstanceUID: string): any[] {
         try {
             const services = this._servicesManager.services;
             const displaySetService = services.displaySetService ?? services.DisplaySetService;
             const sets: any[] = displaySetService?.getActiveDisplaySets?.() ?? [];
-            // As _getStudyInstance: the named study's series, else the only loaded study's.
             const ofStudy = sets.filter(ds => ds?.StudyInstanceUID === studyInstanceUID);
             const onlyStudy = new Set(sets.map(ds => ds?.StudyInstanceUID)).size === 1;
-            return (ofStudy.length || !onlyStudy ? ofStudy : sets)
-                .map(ds => ds?.SeriesDescription ?? ds?.instances?.[0]?.SeriesDescription ?? ds?.instance?.SeriesDescription);
+            return ofStudy.length || !onlyStudy ? ofStudy : sets;
         } catch {
             return [];
         }
     }
 
-    /** One naturalised instance of a loaded study: the active viewport's, else any display set of it. */
+    /** Image series descriptions of a loaded study's display sets (non-image and synthetic KO sets excluded). */
+    private _getSeriesDescriptions(studyInstanceUID: string): unknown[] {
+        return imageStudyContextFromDisplaySets(this._getStudyDisplaySets(studyInstanceUID)).imageSeriesDescriptions;
+    }
+
+    /** One naturalised instance of a loaded study, preferring image display sets over non-image objects. */
     private _getStudyInstance(studyInstanceUID: string): unknown {
-        try {
-            const services = this._servicesManager.services;
-            const displaySetService = services.displaySetService ?? services.DisplaySetService;
-            if (!displaySetService) {
-                return null;
-            }
-            const sets: any[] = displaySetService.getActiveDisplaySets?.() ?? [];
-            // Only that study: with several studies loaded, another one's patient must not name it.
-            const onlyStudy = new Set(sets.map(ds => ds?.StudyInstanceUID)).size === 1 ? sets[0] : null;
-            const set = sets.find(ds => ds?.StudyInstanceUID === studyInstanceUID) ?? onlyStudy;
-            return set?.instances?.[0] ?? set?.instance ?? null;
-        } catch {
-            return null;
-        }
+        return imageStudyContextFromDisplaySets(this._getStudyDisplaySets(studyInstanceUID)).primaryInstance;
     }
 
     /**

@@ -36,7 +36,12 @@ describe('LesionComparisonSection', () => {
     const { getByTestId, container } = render(<LesionComparisonSection rows={rows} onJump={() => {}} />);
     expect(getByTestId('lesion-comparison-table')).toBeTruthy();
     expect(container.textContent).toContain('SUVmax');
-    expect(container.textContent).toContain('+4 mm (+50%)');
+    const matched = getByTestId('lesion-comparison-row-C-L1');
+    expect(matched.querySelector('.lesion-cell-current')?.textContent).toBe('12 mm, SUVmax 5.6');
+    expect(matched.querySelector('.lesion-cell-prior')?.textContent).toBe('8 mm, SUVmax 3.2');
+    expect(matched.querySelector('.lesion-cell-change')?.textContent).toBe('8 → 12 mm (+50%); SUVmax 3.2 → SUVmax 5.6 (+75%)');
+    const unmatchedRow = getByTestId('lesion-comparison-row-SYNTH-NEW');
+    expect(unmatchedRow.querySelector('.lesion-cell-prior')?.textContent).toBe('\u2014');
     expect(container.textContent).toContain('No prior match, confirm');
   });
 

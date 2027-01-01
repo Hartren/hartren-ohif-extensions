@@ -1,3 +1,4 @@
+import { formatMeasurementDisplayValue } from './measurementDisplay';
 import type { ReportItem } from './types';
 import { readFindingSiteCode, type StoredFindingSiteCode } from './findingSiteCode';
 import { readSrGeometry, type SrGeometry } from '@hartren/reporting-ui';
@@ -424,7 +425,8 @@ function titleCase(text: string): string {
 
 /** A measurement as one line of text, e.g. `Liver span: 16.2 cm` or `RLL nodule: 23.4 mm (series 3, image 112)`. */
 export function describeMeasurement(measurement: Measurement): string {
-  const amount = [measurement.value, measurement.unit].filter(part => part.trim() !== '').join(' ');
+  const displayValue = formatMeasurementDisplayValue(measurement.value, measurement.unit, measurement.name);
+  const amount = [displayValue, measurement.unit].filter(part => part.trim() !== '').join(' ');
   const core = [measurement.name, amount].filter(part => part.trim() !== '').join(': ');
   const location = measurement.location?.trim() || measurementLocationText(measurement);
   return location ? `${core} (${location})` : core;

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useWheelScrollX } from '../../hooks/useWheelScrollX';
 import LesionComparisonSection from './LesionComparisonSection';
-import type { PriorComparisonRow } from '../priorComparison';
+import { priorLesionsFromItem, type PriorComparisonRow, type PriorLesion } from '../priorComparison';
 import { toFailure } from '../api/ReportApiError';
 import {
   DRAFT_GROUPS,
@@ -26,6 +26,13 @@ import {
 import type { CurrentImageSource, ViewportImageAvailability } from '../currentImage';
 import { ADD_IMAGE_ANSWERS } from '../assistant/commands';
 import { PRIOR_ACCEPT, priorReportLabel } from '../priorReport';
+import {
+  formatImagePosition,
+  formatMeasurementDisplay,
+  groupMeasurementCandidatesByLesion,
+  imageReferenceFromItem,
+  srSourceKeyOfItem,
+} from '../measurementDisplay';
 import { priorReportSourceLabel, priorReportSourceMark } from '../autoLoadPriors';
 import {
   DICOM_SR_BADGE_LABEL,
@@ -38,6 +45,7 @@ import {
 import {
   candidateDraftText,
   candidateProvenanceLabel,
+  candidateProvenanceTooltip,
   candidateReviewState,
   candidateViewportTarget,
   isExternalAiCandidateItem,
@@ -505,6 +513,7 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
     : sourceLabel === 'DICOM'
       ? "From the images' DICOM header"
       : 'From the confirmed HL7 order';
+  const badgeTooltip = aiCandidate ? candidateProvenanceTooltip(item) : sourceTitle;
   const classes = ['rr-item', cited ? 'rr-item--cited' : '', dirty ? 'rr-item--hot' : '', aiCandidate ? 'rr-item--dicom-sr' : ''].filter(Boolean).join(' ');
   const jumpToCandidate = () => {
     if (candidateTarget && candidateBridge) {
@@ -568,7 +577,7 @@ function ItemRow({ item, ordinal, cited, dirty, locked, service, onError, reques
                   type="button"
                   className="rr-tag rr-source-tag rr-dicom-sr-tag rr-candidate-jump"
                   data-testid="jump-candidate"
-                  title="Show candidate in the viewer"
+                  title={`${badgeTooltip} — Show candidate in the viewer`}
                   onClick={jumpToCandidate}
                 >
                   {effectiveSourceLabel}
@@ -846,30 +855,40 @@ function InstructionsGroup({ group, items, dirty, register, locked, service, onE
 function MeasurementRow({ item, dirty, locked, service, onError, requestRemove, candidateBridge }: ViewProps & { item: ReportItem; dirty: boolean }) {
   const [, write] = useWrite(onError);
   const stored = parseMeasurement(item.itemText);
-  const context = measurementContextLine(stored);
-  const [draft, setDraft] = useState(stored);
+  const display = formatMeasurementDisplay(stored.value, stored.unit, stored.name);
+  const imgRef = imageReferenceFromItem(item);
+  const imgPosText =
+    imgRef && candidateBridge
+      ? formatImagePosition(candidateBridge.resolveImagePosition(imgRef))
+      : '';
+  const context = [measurementContextLine(stored), imgPosText].filter(Boolean).join(' · ');
+  const [draft, setDraft] = useState(() => ({ ...stored, value: display.displayValue }));
 
   // Follow the stored text (the assistant may change it) unless the user is typing in a box.
   useEffect(() => {
-    setDraft(parseMeasurement(item.itemText));
+    const next = parseMeasurement(item.itemText);
+    const nextDisplay = formatMeasurementDisplay(next.value, next.unit, next.name);
+    setDraft({ ...next, value: nextDisplay.displayValue });
   }, [item.itemText]);
 
   const save = async () => {
-    const changed = draft.name !== stored.name || draft.value !== stored.value || draft.unit !== stored.unit;
+    const valueChanged = draft.value.trim() !== display.displayValue;
+    const changed = draft.name !== stored.name || valueChanged || draft.unit !== stored.unit;
     if (!changed) {
       return;
     }
-    // Keep sourceUid and the other viewer fields. A later viewer change overwrites this hand edit.
-    const text = formatMeasurement(draft);
+    // Keep sourceUid, stored precision (when value was not edited), and other viewer fields.
+    const nextToStore = { ...draft, value: valueChanged ? draft.value : stored.value };
+    const text = formatMeasurement(nextToStore);
     if (text === null) {
-      setDraft(stored); // a measurement needs a name or a value
+      setDraft({ ...stored, value: display.displayValue }); // a measurement needs a name or a value
       return;
     }
     try {
       await service.updateItem(item.itemID, { itemText: text });
       onError(null);
     } catch (error) {
-      setDraft(stored);
+      setDraft({ ...stored, value: display.displayValue });
       onError(message(error, 'Failed to update the measurement.'));
     }
   };
@@ -880,6 +899,7 @@ function MeasurementRow({ item, dirty, locked, service, onError, requestRemove, 
       aria-label={label}
       placeholder={label}
       value={draft[key]}
+      title={key === 'value' && display.rounded ? `Stored value: ${display.rawValue}${stored.unit ? ` ${stored.unit}` : ''}` : undefined}
       disabled={locked}
       onChange={event => setDraft({ ...draft, [key]: event.target.value })}
       onBlur={save}
@@ -926,6 +946,7 @@ function MeasurementRow({ item, dirty, locked, service, onError, requestRemove, 
         const target = candidateViewportTarget(item);
         const draftNarrative = candidateDraftText(item);
         const badgeLabel = candidateProvenanceLabel(item);
+        const badgeTooltip = candidateProvenanceTooltip(item);
         const jump = () => {
           if (target && candidateBridge) {
             void candidateBridge.onJump(target);
@@ -965,7 +986,7 @@ function MeasurementRow({ item, dirty, locked, service, onError, requestRemove, 
                 <span
                   className="rr-tag rr-source-tag rr-dicom-sr-tag"
                   data-testid="candidate-badge"
-                  title="External AI candidate. Accept, edit, or reject before Generate and Sign."
+                  title={badgeTooltip}
                 >
                   {badgeLabel}
                 </span>
@@ -1027,11 +1048,93 @@ function MeasurementsGroup({ group, items, dirty, register, ...view }: GroupProp
         {group.label} <span className="rr-group-hint">The draft can use these</span>
       </h3>
       <p className="rr-why">Values from this study. Generate may place them in findings. They are not findings yet.</p>
-      <ul className="rr-meas-list" aria-label="Measurements">
-        {items.map(item => (
-          <MeasurementRow key={itemKey(item)} item={item} dirty={dirty.has(itemKey(item))} {...view} />
-        ))}
-      </ul>
+      {(() => {
+        const pendingBySr = new Map<string, ReportItem[]>();
+        for (const item of items) {
+          if (!isExternalAiCandidateItem(item) || candidateReviewState(item) !== 'pending') continue;
+          const srKey = srSourceKeyOfItem(item);
+          if (!srKey) continue;
+          const bucket = pendingBySr.get(srKey) ?? [];
+          bucket.push(item);
+          pendingBySr.set(srKey, bucket);
+        }
+        const srBuckets = Array.from(pendingBySr.entries());
+        const bulkAction = (srKey: string, pendingItems: ReportItem[], action: 'accept' | 'reject') => {
+          const fn = async () => {
+            if (action === 'accept' && service.acceptAllCandidatesBySource) {
+              await service.acceptAllCandidatesBySource(srKey);
+              return;
+            }
+            if (action === 'reject' && service.rejectAllCandidatesBySource) {
+              await service.rejectAllCandidatesBySource(srKey);
+              return;
+            }
+            for (const target of pendingItems) {
+              if (action === 'accept') {
+                await (service.acceptCandidateItem ? service.acceptCandidateItem(target.itemID) : service.acceptDicomSrItem(target.itemID));
+              } else if (service.rejectCandidateItem) {
+                await service.rejectCandidateItem(target.itemID);
+              }
+            }
+          };
+          write(
+            action === 'accept' ? 'Failed to accept candidates from DICOM SR.' : 'Failed to reject candidates from DICOM SR.',
+            fn,
+          );
+        };
+        const groupedEntries = groupMeasurementCandidatesByLesion(items);
+        return (
+          <>
+            {srBuckets.map(([srKey, pendingItems], srIndex) => (
+              <div key={srKey} className="rr-dicom-sr-bulk-bar" data-testid="dicom-sr-bulk-bar" data-sr-source={srKey}>
+                <span className="rr-dicom-sr-bulk-label">
+                  {srBuckets.length > 1 ? `From DICOM SR (${srIndex + 1})` : 'From DICOM SR'}
+                </span>
+                <button
+                  type="button"
+                  className="rr-dicom-sr-accept"
+                  data-testid="accept-all-sr"
+                  disabled={locked}
+                  onClick={() => bulkAction(srKey, pendingItems, 'accept')}
+                >
+                  Accept all ({pendingItems.length})
+                </button>
+                <button
+                  type="button"
+                  className="rr-candidate-reject"
+                  data-testid="reject-all-sr"
+                  disabled={locked}
+                  onClick={() => bulkAction(srKey, pendingItems, 'reject')}
+                >
+                  Reject all ({pendingItems.length})
+                </button>
+              </div>
+            ))}
+            <ul className="rr-meas-list" aria-label="Measurements">
+              {groupedEntries.map(entry =>
+                entry.kind === 'lesion' ? (
+                  <li key={entry.key} className="rr-lesion-group" data-testid="lesion-group" data-lesion-key={entry.key}>
+                    <h4
+                      className="rr-lesion-heading"
+                      data-testid="lesion-group-heading"
+                      title={entry.trackingId ? `Tracking ID: ${entry.trackingId}` : undefined}
+                    >
+                      {entry.heading}
+                    </h4>
+                    <ul className="rr-meas-list">
+                      {entry.items.map(item => (
+                        <MeasurementRow key={itemKey(item)} item={item} dirty={dirty.has(itemKey(item))} {...view} />
+                      ))}
+                    </ul>
+                  </li>
+                ) : (
+                  <MeasurementRow key={itemKey(entry.item)} item={entry.item} dirty={dirty.has(itemKey(entry.item))} {...view} />
+                ),
+              )}
+            </ul>
+          </>
+        );
+      })()}
       <form
         className="rr-meas rr-meas--new"
         onSubmit={event => {
@@ -1076,7 +1179,8 @@ function PriorReportsGroup({ group, items, dirty, register, locked, service, onE
       <p className="rr-why">PDF, HTML, text, or DICOM SR (.dcm). The draft reads the text. The report never shows it.</p>
       <ul className="rr-files" aria-label="Prior reports" data-hartren-slot="reporting.prior-preview">
         {items.map((item, index) => {
-          const label = priorReportLabel(index, item.itemText);
+          const itemRec = item as unknown as Record<string, unknown>;
+          const label = priorReportLabel(index, item.itemText, { source: item.source, examName: typeof itemRec.examName === 'string' ? itemRec.examName : undefined });
           const sourceMark = priorReportSourceMark(item.source);
           const sourceLabel = priorReportSourceLabel(item.source);
           return (
@@ -1596,7 +1700,60 @@ export default function ReportDataView({
     const item = row.currentCandidateId ? items.find(i => i.itemID === row.currentCandidateId) : undefined;
     const target = item ? candidateViewportTarget(item) : null;
     if (target && candidateBridge) {
-      void candidateBridge.onJump(target);
+      // Resolve a prior image only for matched rows. Prefer the row's prior candidate: either a plain
+      // report item ID or <PriorReport item ID>:<lesion key> for a lesion saved inside a PriorReport.
+      type PriorImage = Partial<{ studyInstanceUid: string; seriesInstanceUid: string; sopInstanceUid: string; frame: number }>;
+      const imageOfPriorLesion = (lesion: PriorLesion | undefined): PriorImage | null => {
+        if (!lesion || !(lesion.studyInstanceUid || lesion.seriesInstanceUid || lesion.sopInstanceUid)) return null;
+        return {
+          ...(lesion.studyInstanceUid ? { studyInstanceUid: lesion.studyInstanceUid } : {}),
+          ...(lesion.seriesInstanceUid ? { seriesInstanceUid: lesion.seriesInstanceUid } : {}),
+          ...(lesion.sopInstanceUid ? { sopInstanceUid: lesion.sopInstanceUid } : {}),
+          ...(typeof lesion.frame === 'number' ? { frame: lesion.frame } : {}),
+        };
+      };
+      let priorImage: PriorImage | null = null;
+      if (row.matchStatus === 'matched') {
+        if (row.priorCandidateId) {
+          const separator = row.priorCandidateId.indexOf(':');
+          if (separator >= 0) {
+            const priorItemId = row.priorCandidateId.slice(0, separator);
+            const lesionKey = row.priorCandidateId.slice(separator + 1);
+            const priorItem = items.find(i => i.itemID === priorItemId);
+            if (priorItem && lesionKey) {
+              const lesions: readonly PriorLesion[] = priorLesionsFromItem(priorItem);
+              priorImage = imageOfPriorLesion(
+                lesions.find(l => l.trackingUid === lesionKey) ??
+                lesions.find(l => l.trackingId === lesionKey)
+              );
+            }
+          } else {
+            const priorItem = items.find(i => i.itemID === row.priorCandidateId);
+            const priorTarget = priorItem ? candidateViewportTarget(priorItem) : null;
+            if (priorTarget?.image) {
+              priorImage = priorTarget.image;
+            }
+          }
+        } else {
+          // No explicit prior candidate: search every PriorReport for the tracking UID first.
+          const lesions: PriorLesion[] = items
+            .filter(i => i.itemType === 'PriorReport')
+            .flatMap(i => priorLesionsFromItem(i));
+          const rowTrackingUid = row.trackingUniqueIdentifier || null;
+          const byUid = rowTrackingUid ? lesions.find(l => l.trackingUid === rowTrackingUid) : undefined;
+          const byId = !byUid && row.trackingId
+            ? lesions.find(l =>
+                l.trackingId === row.trackingId &&
+                (!rowTrackingUid || !l.trackingUid || l.trackingUid === rowTrackingUid))
+            : undefined;
+          priorImage = imageOfPriorLesion(byUid ?? byId);
+        }
+      }
+      void candidateBridge.jumpToComparisonLesion({
+        current: target.image ?? {},
+        currentGeometry: target.geometry,
+        prior: priorImage,
+      });
     }
     if (row.currentCandidateId && typeof document !== 'undefined') {
       const element = Array.from(document.querySelectorAll('[data-item-id]')).find(
@@ -1689,6 +1846,8 @@ export default function ReportDataView({
             <LesionComparisonSection
               rows={comparisonRows}
               onJump={jumpToComparisonRow}
+              hasPriorStudy={(groups.PriorReport ?? []).length > 0}
+              resolveImagePosition={candidateBridge ? (ref) => candidateBridge.resolveImagePosition(ref) : undefined}
               reportId={typeof service.getPriorComparisonReportId === 'function' ? service.getPriorComparisonReportId() : null}
               onPriorLink={
                 typeof service.setPriorLesionLink === 'function' ? request => service.setPriorLesionLink(request) : undefined
@@ -1723,7 +1882,7 @@ export default function ReportDataView({
                       : candidateDraftText(item) || item.itemText;
                     return (
                       <li key={itemKey(item)} className="rr-rejected-candidate-row" data-testid={`rejected-candidate-${item.itemID}`}>
-                        <span className="rr-tag rr-source-tag rr-dicom-sr-tag">{candidateProvenanceLabel(item)}</span>
+                        <span className="rr-tag rr-source-tag rr-dicom-sr-tag" title={candidateProvenanceTooltip(item)}>{candidateProvenanceLabel(item)}</span>
                         <span className="rr-rejected-candidate-text">{summaryText}</span>
                         {service.restoreCandidateItem && (
                           <button

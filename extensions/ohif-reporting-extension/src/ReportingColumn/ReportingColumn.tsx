@@ -46,6 +46,10 @@ import FhircastStatus from './FhircastStatus';
 import { resolveHartrenConfig, signDisabledReason } from '../sdk/hartrenConfig';
 import { CandidateViewportBridge } from '../sdk/CandidateViewportBridge';
 import { OhifViewerAdapter } from '../sdk/OhifViewerAdapter';
+import { createOhifSrAxisAnnotationManager, type SrAxisItemInput } from '../sdk/srAxisAnnotations';
+import { candidateReviewState, candidateViewportTarget, isExternalAiCandidateItem } from '../reporting/externalAi';
+import { imageReferenceFromItem, srSourceKeyOfItem } from '../reporting/measurementDisplay';
+import { parseMeasurement } from '../reporting/itemGroups';
 import { REPORT_PREVIEW_LABEL } from '../reporting/ui/labels';
 import { AUTO_GENERATE_KEY, WARN_HAND_EDITS_KEY, readSetting, writeSetting } from '../reporting/assistantEdits';
 import { REPORTING_EVENTS } from '../reporting/service/events';
@@ -335,6 +339,12 @@ function LockIcon() {
   );
 }
 
+// In-progress SEG preloads per adapter, shared by successive runs of the overlay effect.
+const segPreloadQueues = new WeakMap<OhifViewerAdapter, Map<string, Promise<void>>>();
+
+/** Maximum preload attempts per lesion SEG display set before giving up until the report changes. */
+const MAX_SEG_PRELOAD_ATTEMPTS = 3;
+
 export default function ReportingColumn({ servicesManager }) {
   const columnRef = useRef<HTMLElement | null>(null);
   const docked = useDockedWidth(columnRef);
@@ -344,13 +354,13 @@ export default function ReportingColumn({ servicesManager }) {
     () => currentImageSourceFromServices(servicesManager, reportingDataService),
     [servicesManager, reportingDataService]
   );
-  const candidateBridge = useMemo(
-    () => new CandidateViewportBridge(new OhifViewerAdapter(servicesManager)),
-    [servicesManager]
-  );
+  const viewerAdapter = useMemo(() => new OhifViewerAdapter(servicesManager), [servicesManager]);
+  const candidateBridge = useMemo(() => new CandidateViewportBridge(viewerAdapter), [viewerAdapter]);
+  const srAxisManager = useMemo(() => createOhifSrAxisAnnotationManager(servicesManager), [servicesManager]);
   useEffect(() => () => {
-    candidateBridge.clear();
-  }, [candidateBridge]);
+    srAxisManager.clearAll();
+    candidateBridge.dispose();
+  }, [candidateBridge, srAxisManager]);
 
   const state = useReportingState(reportingStateService);
   const [downloadOpen, setDownloadOpen] = useState(false);
@@ -416,6 +426,167 @@ export default function ReportingColumn({ servicesManager }) {
       for (const s of subs) s?.unsubscribe?.();
     };
   }, [servicesManager, sessionId]);
+  // Sync locked SR axis annotations and preload referenced lesion SEGs across report load,
+  // SR import (current & prior), reject/delete, display-set load, report switch, and mode exit.
+  useEffect(() => {
+    // SEG display sets successfully overlaid for the open report, keyed by display set UID.
+    const loadedSegUids = new Set<string>();
+    const inFlightSegUids = new Set<string>();
+    const segAttempts = new Map<string, number>();
+    let segGeneration = 0;
+    let latestWantedSegUids = new Set<string>();
+
+    const detachSeg = (dsUid: string) => {
+      viewerAdapter.removePreloadedSeg(dsUid);
+      loadedSegUids.delete(dsUid);
+      segAttempts.delete(dsUid);
+    };
+
+    const syncSrViewerOverlays = () => {
+      const items = typeof reportingDataService?.getItems === 'function' ? reportingDataService.getItems() : [];
+      const activeItems = items.filter(
+        (it: any) => !(isExternalAiCandidateItem(it) && candidateReviewState(it) === 'rejected')
+      );
+
+      // 1. Reconcile locked SR axis annotations
+      const axisItems: SrAxisItemInput[] = [];
+      for (const it of activeItems) {
+        const parsed = it.itemType === 'Measurement' ? parseMeasurement(it.itemText) : null;
+        const srGeometry = (parsed as any)?.srGeometry ?? (it as any)?.srGeometry;
+        if (!srGeometry) continue;
+        const imgRef = imageReferenceFromItem(it);
+        axisItems.push({
+          itemId: String(it.itemID ?? ''),
+          srKey: srSourceKeyOfItem(it) ?? 'sr',
+          sopInstanceUid: imgRef?.sopUid,
+          seriesInstanceUid: imgRef?.seriesUid,
+          studyInstanceUid: imgRef?.studyUid,
+          frame: imgRef?.frame,
+          label: parsed?.name,
+          srGeometry,
+        });
+      }
+      srAxisManager.reconcileItems(axisItems);
+
+      // 2. Preload referenced lesion SEG display sets across study viewports
+      const displaySetService = servicesManager?.services?.displaySetService ?? servicesManager?.services?.DisplaySetService;
+      const activeSets = displaySetService?.getActiveDisplaySets?.() ?? [];
+
+      const wantedSegSeries = new Set<string>();
+      for (const it of activeItems) {
+        const target = candidateViewportTarget(it);
+        if (target?.geometry?.kind === 'seg' && target.geometry.seriesInstanceUid) {
+          wantedSegSeries.add(target.geometry.seriesInstanceUid);
+        }
+        const parsed = it.itemType === 'Measurement' ? parseMeasurement(it.itemText) : null;
+        if (typeof (parsed as any)?.segSeriesUid === 'string' && (parsed as any).segSeriesUid) {
+          wantedSegSeries.add((parsed as any).segSeriesUid);
+        }
+      }
+
+      const wantedSegUids = new Set<string>();
+      const wantedSets: Array<{ dsUid: string; ds: any }> = [];
+      for (const ds of activeSets) {
+        const mod = typeof ds?.Modality === 'string' ? ds.Modality.toUpperCase() : '';
+        const seriesUid = typeof ds?.SeriesInstanceUID === 'string' ? ds.SeriesInstanceUID : '';
+        const dsUid = typeof ds?.displaySetInstanceUID === 'string' ? ds.displaySetInstanceUID : seriesUid;
+        if (!dsUid) continue;
+        if (wantedSegSeries.has(seriesUid) || (mod === 'SEG' && wantedSegSeries.has(dsUid))) {
+          wantedSegUids.add(dsUid);
+          wantedSets.push({ dsUid, ds });
+        }
+      }
+
+      // Detach SEGs preloaded for a previous report or for items no longer referenced
+      // (for example after a report switch to a report without SEG references).
+      latestWantedSegUids = wantedSegUids;
+      for (const dsUid of Array.from(loadedSegUids)) {
+        if (!wantedSegUids.has(dsUid)) detachSeg(dsUid);
+      }
+      for (const dsUid of Array.from(segAttempts.keys())) {
+        if (!wantedSegUids.has(dsUid)) segAttempts.delete(dsUid);
+      }
+
+      for (const { dsUid, ds } of wantedSets) {
+        if (loadedSegUids.has(dsUid) || inFlightSegUids.has(dsUid)) continue;
+        const attempts = segAttempts.get(dsUid) ?? 0;
+        if (attempts >= MAX_SEG_PRELOAD_ATTEMPTS) continue;
+        segAttempts.set(dsUid, attempts + 1);
+        inFlightSegUids.add(dsUid);
+        const generation = segGeneration;
+        const obsolete = () => generation !== segGeneration || !latestWantedSegUids.has(dsUid);
+        let queues = segPreloadQueues.get(viewerAdapter);
+        if (!queues) {
+          queues = new Map<string, Promise<void>>();
+          segPreloadQueues.set(viewerAdapter, queues);
+        }
+        const adapterQueues = queues;
+        const previous = adapterQueues.get(dsUid) ?? Promise.resolve();
+        // Serialize loads of the same SEG across effect restarts, so a torn-down effect finishes
+        // its cleanup before the next effect loads that SEG again.
+        const loading = previous
+          .then(() => (obsolete() ? null : viewerAdapter.preloadAndOverlaySeg(ds)))
+          .then(result => {
+            inFlightSegUids.delete(dsUid);
+            if (!result) return; // Failed or unavailable: retried on the next display set or viewport change.
+            if (obsolete()) {
+              // The report changed or the panel closed while the SEG was loading.
+              viewerAdapter.removePreloadedSeg(result.segmentationId);
+              if (result.segmentationId !== dsUid) viewerAdapter.removePreloadedSeg(dsUid);
+              return;
+            }
+            loadedSegUids.add(dsUid);
+            segAttempts.delete(dsUid);
+          })
+          .catch(() => {
+            inFlightSegUids.delete(dsUid);
+          });
+        adapterQueues.set(dsUid, loading);
+        void loading.then(() => {
+          if (adapterQueues.get(dsUid) === loading) adapterQueues.delete(dsUid);
+        });
+      }
+    };
+
+    syncSrViewerOverlays();
+
+    const subs: Array<{ unsubscribe?: () => void } | undefined> = [];
+    if (typeof reportingDataService?.subscribe === 'function') {
+      subs.push(reportingDataService.subscribe(REPORTING_EVENTS.INIT_STATE_CHANGED, syncSrViewerOverlays));
+      subs.push(reportingDataService.subscribe(REPORTING_EVENTS.ITEMS_CHANGED, syncSrViewerOverlays));
+    }
+    const displaySetService = servicesManager?.services?.displaySetService ?? servicesManager?.services?.DisplaySetService;
+    for (const evt of [
+      displaySetService?.EVENTS?.DISPLAY_SETS_ADDED,
+      displaySetService?.EVENTS?.DISPLAY_SETS_CHANGED,
+    ]) {
+      if (evt && typeof displaySetService?.subscribe === 'function') {
+        subs.push(
+          displaySetService.subscribe(evt, () => {
+            srAxisManager.retryPending();
+            syncSrViewerOverlays();
+          })
+        );
+      }
+    }
+    const csViewportService = servicesManager?.services?.cornerstoneViewportService;
+    if (csViewportService?.EVENTS?.VIEWPORT_DATA_CHANGED && typeof csViewportService?.subscribe === 'function') {
+      subs.push(
+        csViewportService.subscribe(csViewportService.EVENTS.VIEWPORT_DATA_CHANGED, () => {
+          srAxisManager.retryPending();
+          syncSrViewerOverlays();
+        })
+      );
+    }
+
+    return () => {
+      for (const s of subs) s?.unsubscribe?.();
+      segGeneration += 1;
+      srAxisManager.clearAll();
+      viewerAdapter.clearPreloadedSegs();
+    };
+  }, [servicesManager, reportingDataService, sessionId, srAxisManager, viewerAdapter]);
+
   // A check may finish while the Sign dialog is already open.
   const [, setReportCheckVersion] = useState(0);
   useEffect(() => {

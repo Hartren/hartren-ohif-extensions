@@ -297,12 +297,10 @@ html.rpt-compact .rpt-resize {
 /* Who the report is for: patient, id and study date. It is also the first line of the letter. */
 .rpt-study {
   margin: 0;
-  max-width: 230px;
-  overflow: hidden;
   color: var(--rpt-muted);
   font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   line-height: 14px;
 }
 

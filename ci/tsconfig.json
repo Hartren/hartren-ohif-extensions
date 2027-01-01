@@ -11,13 +11,15 @@
     ],
     "skipLibCheck": true,
     "isolatedModules": true,
-    "types": []
+    "types": [],
+    "paths": {
+      "@hartren/*": ["./node_modules/@hartren/*"]
+    }
   },
   "files": [
     "../extensions/ohif-reporting-extension/src/sdk/viewerAdapterContract.ts",
     "../extensions/ohif-reporting-extension/src/sdk/ohifLaunchContext.ts",
     "../extensions/ohif-reporting-extension/src/sdk/hartrenConfig.ts",
-    "../extensions/ohif-reporting-extension/src/sdk/CandidateViewportBridge.ts",
-    "../extensions/ohif-reporting-extension/src/types/hartren-packages.d.ts"
+    "../extensions/ohif-reporting-extension/src/sdk/CandidateViewportBridge.ts"
   ]
 }

@@ -61,34 +61,41 @@ describe('LesionComparisonSection prior links', () => {
     expect(matchedRow.availablePriorLinks).toBeUndefined();
   });
 
-  it('shows suggested matches on an unmatched row without changing Prior or Change', () => {
+  it('previews the top suggested prior on an unmatched row without treating it as a confirmed match', () => {
     const rows = parsePriorComparisonRows(unmatched);
     const { getByTestId } = render(
       <LesionComparisonSection rows={rows} onJump={() => {}} reportId="r1" onPriorLink={async () => ({})} />
     );
     const row = getByTestId('lesion-comparison-row-C-L1');
     expect(row.getAttribute('data-match-status')).toBe('unmatched');
-    expect(row.querySelectorAll('td')[1].textContent).toBe('\u2014');
-    expect(row.querySelectorAll('td')[3].textContent).toBe('\u2014');
-    const suggestion = getByTestId('lesion-suggestion-C-L1-P1:L2');
-    expect(suggestion.textContent).toContain('Lung upper lobe');
-    expect(suggestion.textContent).toContain('high confidence');
-    expect(suggestion.textContent).toContain('same anatomical site');
-    expect(getByTestId('lesion-manual-link-select-C-L1')).toBeTruthy();
+    const priorCell = row.querySelector('.lesion-cell-prior') as HTMLElement;
+    expect(priorCell.getAttribute('data-preview')).toBe('true');
+    expect(priorCell.textContent).toContain('Suggested');
+    expect(priorCell.textContent).toContain('Prior lesion 1 · Lung upper lobe');
+    // The suggestion has no measurements, so no preview change is shown.
+    expect((row.querySelector('.lesion-cell-change') as HTMLElement).textContent).toBe('\u2014');
+    expect(getByTestId('lesion-confirm-C-L1').textContent).toBe('Confirm');
+    const options = Array.from((getByTestId('lesion-different-prior-C-L1') as HTMLSelectElement).options).map(o => o.textContent);
+    expect(options).toEqual(['Different prior lesion…', 'Prior lesion 1 · Lung upper lobe', 'Prior lesion 2 · Lung lower lobe']);
+    expect(getByTestId('lesion-new-C-L1').textContent).toBe('New lesion');
+    // Match reasoning is available from the details button, not as inline prose.
+    expect(getByTestId('lesion-reason-C-L1').getAttribute('title')).toContain('same anatomical site');
   });
 
-  it('shows suggestions read-only when linking is unavailable or the report is locked', () => {
+  it('shows the suggestion preview read-only when linking is unavailable or the report is locked', () => {
     const rows = parsePriorComparisonRows(unmatched);
     const plain = render(<LesionComparisonSection rows={rows} onJump={() => {}} />);
-    expect(plain.getByTestId('lesion-suggestion-C-L1-P1:L2')).toBeTruthy();
-    expect(plain.queryByTestId('lesion-link-suggestion-C-L1-P1:L2')).toBeNull();
+    expect(plain.getByTestId('lesion-comparison-row-C-L1').querySelector('.lesion-cell-prior')?.textContent).toContain('Suggested');
+    expect(plain.queryByTestId('lesion-confirm-C-L1')).toBeNull();
+    expect(plain.queryByTestId('lesion-different-prior-C-L1')).toBeNull();
     const lockedView = render(
       <LesionComparisonSection rows={rows} onJump={() => {}} reportId="r1" onPriorLink={async () => ({})} locked />
     );
-    expect(lockedView.queryByTestId('lesion-link-suggestion-C-L1-P1:L2')).toBeNull();
+    expect(lockedView.queryByTestId('lesion-confirm-C-L1')).toBeNull();
+    expect(lockedView.queryByTestId('lesion-new-C-L1')).toBeNull();
   });
 
-  it('Link to prior sends the linked decision, reports the response, and does not jump', async () => {
+  it('Confirm links the top suggested prior, reports the response, and does not jump', async () => {
     const rows = parsePriorComparisonRows(unmatched);
     const calls: unknown[] = [];
     const saved: unknown[] = [];
@@ -105,14 +112,14 @@ describe('LesionComparisonSection prior links', () => {
         onPriorLinkSaved={response => saved.push(response)}
       />
     );
-    fireEvent.click(getByTestId('lesion-link-suggestion-C-L1-P1:L2'));
+    fireEvent.click(getByTestId('lesion-confirm-C-L1'));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(calls).toEqual([{ reportId: 'r1', currentItemId: 'C-L1', decision: 'linked', priorCandidateId: 'P1:L2' }]);
     expect(saved[0]).toBe(linked);
     expect(jumps).toHaveLength(0);
   });
 
-  it('Not a match and the manual picker send the right decisions', async () => {
+  it('choosing a different prior lesion and marking New lesion send the right decisions', async () => {
     const rows = parsePriorComparisonRows(unmatched);
     const calls: unknown[] = [];
     const { getByTestId } = render(
@@ -126,15 +133,13 @@ describe('LesionComparisonSection prior links', () => {
         }}
       />
     );
-    fireEvent.click(getByTestId('lesion-reject-suggestion-C-L1-P1:L2'));
+    fireEvent.change(getByTestId('lesion-different-prior-C-L1'), { target: { value: '1' } });
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect((getByTestId('lesion-manual-link-C-L1') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(getByTestId('lesion-manual-link-select-C-L1'), { target: { value: 'P1:L3' } });
-    fireEvent.click(getByTestId('lesion-manual-link-C-L1'));
+    fireEvent.click(getByTestId('lesion-new-C-L1'));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls).toEqual([
-      { reportId: 'r1', currentItemId: 'C-L1', decision: 'notAMatch', priorCandidateId: 'P1:L2' },
       { reportId: 'r1', currentItemId: 'C-L1', decision: 'linked', priorCandidateId: 'P1:L3' },
+      { reportId: 'r1', currentItemId: 'C-L1', decision: 'new' },
     ]);
   });
 
@@ -150,7 +155,7 @@ describe('LesionComparisonSection prior links', () => {
         }}
       />
     );
-    fireEvent.click(getByTestId('lesion-link-suggestion-C-L1-P1:L2'));
+    fireEvent.click(getByTestId('lesion-confirm-C-L1'));
     const error = await waitFor(() => getByTestId('lesion-link-error-C-L1'));
     expect(error.textContent).toContain('signed');
     expect(getByTestId('lesion-comparison-row-C-L1').getAttribute('data-match-status')).toBe('unmatched');
@@ -167,13 +172,14 @@ describe('LesionComparisonSection prior links', () => {
         onPriorLink={() => new Promise(done => (resolve = done))}
       />
     );
-    fireEvent.click(getByTestId('lesion-link-suggestion-C-L1-P1:L2'));
+    fireEvent.click(getByTestId('lesion-confirm-C-L1'));
     await waitFor(() => getByTestId('lesion-link-pending-C-L1'));
+    expect((getByTestId('lesion-confirm-C-L1') as HTMLButtonElement).disabled).toBe(true);
     resolve(linked);
     await waitFor(() => expect(queryByTestId('lesion-link-pending-C-L1')).toBeNull());
   });
 
-  it('a row matched by a confirmed link offers Unlink', async () => {
+  it('a row matched by a confirmed link shows Matched and offers Unlink', async () => {
     const rows = parsePriorComparisonRows(linked);
     const calls: unknown[] = [];
     const { getByTestId } = render(
@@ -187,7 +193,8 @@ describe('LesionComparisonSection prior links', () => {
         }}
       />
     );
-    expect(getByTestId('lesion-match-status').textContent).toContain('Linked to prior');
+    expect(getByTestId('lesion-status-C-L1').textContent).toBe('Matched');
+    expect(getByTestId('lesion-comparison-row-C-L1').querySelector('.lesion-cell-prior')?.textContent).toBe('8 mm');
     fireEvent.click(getByTestId('lesion-unlink-C-L1'));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls).toEqual([{ reportId: 'r1', currentItemId: 'C-L1', decision: 'unlink' }]);
