@@ -104,7 +104,8 @@ The Assistant does not read the viewer's screen and has no viewer commands. Apar
 | `studyDate` | `StudyDate` |
 | `modality` | `ModalitiesInStudy`, `Modality` |
 | `studyDescription` | `StudyDescription` |
-| `seriesDescriptions` | `SeriesDescription` of the study's series |
+| `seriesDescriptions` | `SeriesDescription` of the study's image series |
+| `series` | Image series only, each as `{ modality, description }` from `Modality` and `SeriesDescription`; excludes SR, KO, SEG, PR, REG, RTSTRUCT, DOC, OT and synthesized key-object display sets |
 | `bodyPart` | `BodyPartExamined` |
 | `contrast` | `ContrastBolusAgent` |
 | `indication` | `ReasonForTheRequestedProcedure`, `RequestedProcedureDescription` |

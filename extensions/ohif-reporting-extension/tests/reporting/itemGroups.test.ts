@@ -117,7 +117,7 @@ describe('measurements', () => {
     expect(describeMeasurement({ name: '', value: '4', unit: 'mm' })).toBe('4 mm');
     expect(
       describeMeasurement({ name: 'RLL nodule', value: '23.4', unit: 'mm', location: 'series 3, image 112' })
-    ).toBe('RLL nodule: 23.4 mm (series 3, image 112)');
+    ).toBe('RLL nodule: 23 mm (series 3, image 112)');
   });
 
   it('builds a visible location from the series number or description and the image number', () => {

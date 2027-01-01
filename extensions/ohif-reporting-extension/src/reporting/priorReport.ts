@@ -5,6 +5,7 @@
  * a .txt file is read in the browser. Messages are written for the radiologist and never contain
  * the file name or any of its text, both of which can carry patient data.
  */
+import { priorSummaryDisplayFromData, renderPriorSummary, type PriorSummary } from './measurementDisplay';
 
 export const PRIOR_MAX_BYTES = 10 * 1024 * 1024;
 export const PRIOR_MAX_TEXT_CHARS = 200000;
@@ -212,7 +213,83 @@ export async function readPriorReportText(
 }
 
 /** A neutral row label: "Prior report N" and a character count, never the file name or its text. */
-export function priorReportLabel(index: number, text: string): { title: string; detail: string } {
+export interface PriorReportLabelOptions {
+  readonly source?: string | null;
+  readonly examName?: string | null;
+  readonly examMetadata?: { readonly examName?: string | null } | null;
+  readonly summary?: { readonly text: string; readonly examName?: string } | PriorSummary | string | null;
+}
+
+/**
+ * Extracts the deterministic Summary header line written by formatDicomSrPriorText
+ * for a TID 1500 DICOM SR prior. Pure exact-prefix check, no free-text parsing.
+ */
+function extractPriorSummary(text: string | null | undefined, display: boolean): string {
+  const raw = String(text || "");
+  const lines = raw.split(/\r?\n/);
+  if (!lines[0] || !lines[0].startsWith("DICOM SR Prior (TID 1500")) {
+    return "";
+  }
+  let summary = "";
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line === "") break;
+    if (line.startsWith("Summary: ")) {
+      summary = line.slice("Summary: ".length).trim();
+    } else if (display && line.startsWith("Summary data: ")) {
+      const rendered = priorSummaryDisplayFromData(line.slice("Summary data: ".length));
+      if (rendered) return rendered;
+    }
+  }
+  return summary;
+}
+
+/** Returns the persisted summary without rounding. */
+export function extractDicomSrPriorSummary(text: string | null | undefined): string {
+  return extractPriorSummary(text, false);
+}
+
+function extractPriorExamName(text: string | null | undefined, options: PriorReportLabelOptions): string {
+  const fromSummary = typeof options.summary === 'object' && options.summary ? options.summary.examName : undefined;
+  const explicit = String(options.examName ?? options.examMetadata?.examName ?? fromSummary ?? '').trim();
+  if (explicit) return explicit;
+  const raw = String(text || '');
+  const lines = raw.split(/\r?\n/);
+  if (!lines[0] || !lines[0].startsWith('DICOM SR Prior (')) return '';
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line === '') break;
+    if (line.startsWith('Exam: ')) return line.slice('Exam: '.length).trim();
+  }
+  return '';
+}
+
+export function priorReportLabel(
+  index: number,
+  text: string | null | undefined,
+  options: PriorReportLabelOptions = {},
+): { title: string; detail: string } {
+  const examName = extractPriorExamName(text, options);
+  const title = examName ? `Prior report ${index + 1} · ${examName}` : `Prior report ${index + 1}`;
+  const explicit =
+    typeof options.summary === 'string'
+      ? options.summary.trim()
+      : typeof options.summary?.text === 'string'
+        ? options.summary.text.trim()
+        : '';
+  if (options.summary && typeof options.summary === "object" && "lesions" in options.summary && Array.isArray(options.summary.lesions)) {
+    return { title, detail: renderPriorSummary(options.summary, "display") };
+  }
+  if (explicit) {
+    return { title, detail: explicit };
+  }
+  const source = String(options.source ?? '').trim().toLowerCase();
+  if (source === 'dicomsr' || String(text || '').startsWith('DICOM SR Prior (TID 1500')) {
+    const srSummary = extractPriorSummary(text, true);
+    if (srSummary) {
+      return { title, detail: srSummary };
+    }
+  }
   const count = String(text || '').length.toLocaleString('en-US');
-  return { title: `Prior report ${index + 1}`, detail: `${count} characters` };
+  return { title, detail: `${count} characters` };
 }

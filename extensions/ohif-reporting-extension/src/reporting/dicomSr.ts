@@ -16,6 +16,17 @@ import {
   type SrEvidence,
   type SrGeometry,
 } from "@hartren/reporting-ui";
+import {
+  buildPriorExamName,
+  formatDicomSrPriorSummary,
+  formatMeasurementDisplay,
+  groupMeasurementCandidatesByLesion,
+  serializePriorSummaryData,
+  type DicomCodedConcept,
+  type PriorStudyExamMetadata,
+  type PriorSummary,
+} from './measurementDisplay';
+import type { ParseDicomSrOptions, PriorLesion, PriorLesionMeasurement } from '@hartren/reporting-ui';
 
 export const DICOM_SR_MAX_BYTES = 10 * 1024 * 1024;
 export const DICOM_SR_ACCEPT = ".dcm,application/dicom";
@@ -96,10 +107,12 @@ export interface DicomSrMeasurement {
   name: string;
   value: string;
   unit: string;
+  unitCode?: DicomCodedConcept;
   conceptCode?: DicomSrConceptCode;
   findingSite?: string;
   findingSiteCode?: DicomSrFindingSiteCode;
   laterality?: string;
+  lateralityCode?: DicomCodedConcept;
   trackingId?: string;
   trackingUid?: string;
   studyUid?: string;
@@ -153,7 +166,11 @@ export interface ParsedDicomSr {
   measurements: DicomSrMeasurement[];
   findings: DicomSrFinding[];
   sections: DicomSrSection[];
+  examName?: string;
+  examMetadata?: PriorStudyExamMetadata;
+  priorLesions?: readonly PriorLesion[];
   priorText: string;
+  priorSummary?: PriorSummary;
 }
 
 export interface DicomSrCandidateItem {
@@ -729,6 +746,7 @@ interface GroupContext {
   findingSite?: string;
   findingSiteCode?: DicomSrFindingSiteCode;
   laterality?: string;
+  lateralityCode?: DicomCodedConcept;
   sopUid?: string;
   frame?: number;
   segSeriesUid?: string;
@@ -788,11 +806,17 @@ function extractTid1500(
         if (isCodeMatch(scConcept, LATERALITY_CODES, /^laterality$/i)) {
           const lat = readCodeSequence(sc, "ConceptCodeSequence", "0040A168");
           if (lat?.meaning) localCtx.laterality = lat.meaning;
+          if (lat?.value) {
+            localCtx.lateralityCode = { scheme: lat.scheme, code: lat.value, ...(lat.meaning ? { meaning: lat.meaning } : {}) };
+          }
         }
       }
     } else if (vt === "CODE" && isCodeMatch(concept, LATERALITY_CODES, /^laterality$/i)) {
       const codeVal = readCodeSequence(node, "ConceptCodeSequence", "0040A168");
       if (codeVal?.meaning) localCtx.laterality = codeVal.meaning;
+      if (codeVal?.value) {
+        localCtx.lateralityCode = { scheme: codeVal.scheme, code: codeVal.value, ...(codeVal.meaning ? { meaning: codeVal.meaning } : {}) };
+      }
     } else if (vt === "TEXT" && isCodeMatch(concept, ALGORITHM_NAME_CODES, /^algorithm name$/i)) {
       const algName = firstString(getField(node, "TextValue", "0040A160"));
       if (algName) localCtx.modelName = algName;
@@ -891,14 +915,20 @@ function extractTid1500(
         const srGeometry = evidence || (!sopUid && !segSopUid)
           ? readSrMeasurementGeometry(node, localCtx.inMeasurementGroup ? nodes : [], sopUid)
           : undefined;
+        const structuredUnitCode: DicomCodedConcept | undefined =
+          unitCode && unitCode.scheme && unitCode.value
+            ? { scheme: unitCode.scheme, code: unitCode.value, ...(unitCode.meaning ? { meaning: unitCode.meaning } : {}) }
+            : undefined;
         measurements.push({
           name: plainName,
           value: rawValue,
           unit,
+          ...(structuredUnitCode ? { unitCode: structuredUnitCode } : {}),
           ...(conceptCode ? { conceptCode } : {}),
           ...(localCtx.findingSite ? { findingSite: localCtx.findingSite } : {}),
           ...(localCtx.findingSiteCode ? { findingSiteCode: localCtx.findingSiteCode } : {}),
           ...(localCtx.laterality ? { laterality: localCtx.laterality } : {}),
+          ...(localCtx.lateralityCode ? { lateralityCode: localCtx.lateralityCode } : {}),
           ...(localCtx.trackingId ? { trackingId: localCtx.trackingId } : {}),
           ...(localCtx.trackingUid ? { trackingUid: localCtx.trackingUid } : {}),
           ...(measStudyUid ? { studyUid: measStudyUid } : {}),
@@ -1029,21 +1059,130 @@ export function normalizeDicomSrPriorText(text: string): string {
   return text.replace(/\r\n/g, "\n").trim();
 }
 
+export function extractPriorLesionsFromDicomSr(
+  parsed: Pick<ParsedDicomSr, "studyDate" | "studyInstanceUid" | "measurements">,
+): PriorLesion[] {
+  const grouped = groupMeasurementCandidatesByLesion(parsed.measurements, (m) => ({
+    trackingUid: m.trackingUid,
+    trackingId: m.trackingId,
+    findingSite: m.findingSite || m.findingSiteCode?.meaning,
+    findingSiteCode: m.findingSiteCode,
+    laterality: m.laterality || m.lateralityCode?.meaning,
+    lateralityCode: m.lateralityCode,
+  }));
+
+  const lesions: PriorLesion[] = [];
+  for (const entry of grouped) {
+    const items = entry.kind === "lesion" ? entry.items : [entry.item];
+    const first = items[0];
+    const measurements: PriorLesionMeasurement[] = [];
+    for (const m of items) {
+      const numeric = Number(m.value);
+      if (!Number.isFinite(numeric)) continue;
+      measurements.push({
+        name: m.name,
+        value: numeric,
+        rawValue: m.value,
+        unit: m.unit,
+        ...(m.unitCode ? { unitCode: m.unitCode } : {}),
+        ...(m.conceptCode ? { conceptCode: m.conceptCode } : {}),
+      });
+    }
+    if (measurements.length === 0) continue;
+    const locationParts = [first.laterality, first.findingSite].filter(Boolean);
+    lesions.push({
+      ...(entry.kind === "lesion" && entry.trackingId ? { trackingId: entry.trackingId } : first.trackingId ? { trackingId: first.trackingId } : {}),
+      ...(entry.kind === "lesion" && entry.trackingUid ? { trackingUid: entry.trackingUid } : first.trackingUid ? { trackingUid: first.trackingUid } : {}),
+      ...(first.laterality ? { laterality: first.laterality } : {}),
+      ...(first.lateralityCode ? { lateralityCode: first.lateralityCode } : {}),
+      ...(first.findingSite ? { findingSite: first.findingSite } : {}),
+      ...(first.findingSiteCode ? { findingSiteCode: first.findingSiteCode } : {}),
+      ...(locationParts.length > 0 ? { location: locationParts.join(" ") } : {}),
+      ...(parsed.studyDate ? { studyDate: parsed.studyDate } : {}),
+      ...(first.studyUid || parsed.studyInstanceUid ? { studyInstanceUid: first.studyUid || parsed.studyInstanceUid } : {}),
+      ...(first.seriesUid ? { seriesInstanceUid: first.seriesUid } : {}),
+      ...(first.sopUid ? { sopInstanceUid: first.sopUid } : {}),
+      ...(first.frame !== undefined ? { frame: first.frame } : {}),
+      measurements,
+    });
+  }
+  return lesions;
+}
+
+/**
+ * Resolves a prior study's own image modalities and radiopharmaceutical code from loaded display sets,
+ * strictly scoped to parsed.studyInstanceUid (never reading another study's display sets).
+ */
+export function resolvePriorStudyExamMetadata(
+  parsed: ParsedDicomSr,
+  displaySets: readonly Record<string, unknown>[],
+): ParsedDicomSr {
+  if (!parsed.studyInstanceUid || !Array.isArray(displaySets) || displaySets.length === 0) {
+    return parsed;
+  }
+  const modalities: string[] = [...(parsed.examMetadata?.modalities ?? [])];
+  let radioCode: DicomCodedConcept | undefined = parsed.examMetadata?.radiopharmaceuticalCode ?? undefined;
+
+  for (const ds of displaySets) {
+    const dsStudy = firstString(ds.StudyInstanceUID ?? (isRecord(ds.instance) ? ds.instance.StudyInstanceUID : undefined));
+    if (!dsStudy || dsStudy !== parsed.studyInstanceUid) continue;
+    const mod = firstString(ds.Modality ?? (isRecord(ds.instance) ? ds.instance.Modality : undefined));
+    if (mod) modalities.push(mod);
+    if (!radioCode && isRecord(ds.instance)) {
+      const seq = asSequence(getField(ds.instance, "RadiopharmaceuticalInformationSequence", "00540016"));
+      for (const item of seq) {
+        const code = readCodeSequence(item, "RadiopharmaceuticalCodeSequence", "00540304");
+        if (code?.value) {
+          radioCode = { scheme: code.scheme, code: code.value, ...(code.meaning ? { meaning: code.meaning } : {}) };
+          break;
+        }
+      }
+    }
+  }
+
+  const rawMeta: PriorStudyExamMetadata = {
+    ...(modalities.length > 0 ? { modalities } : {}),
+    ...(radioCode ? { radiopharmaceuticalCode: radioCode } : {}),
+    ...(parsed.studyDescription ? { studyDescription: parsed.studyDescription } : {}),
+  };
+  const examName = buildPriorExamName(rawMeta);
+  if (!examName && !radioCode && modalities.length === 0) return parsed;
+  const examMetadata: PriorStudyExamMetadata = { ...rawMeta, ...(examName ? { examName } : {}) };
+  const updated: ParsedDicomSr = {
+    ...parsed,
+    ...(examName ? { examName } : {}),
+    examMetadata,
+  };
+  const priorSummary = formatDicomSrPriorSummary(updated) ?? undefined;
+  return {
+    ...updated,
+    ...(priorSummary ? { priorSummary } : {}),
+    priorText: formatDicomSrPriorText(updated),
+  };
+}
+
 export function formatDicomSrPriorText(parsed: Omit<ParsedDicomSr, "priorText">, maxChars = 200000): string {
   const lines: string[] = [];
   const label = parsed.template === "TID1500" ? "TID 1500 Measurement Report" : "TID 2000 Basic Text SR";
   lines.push(`DICOM SR Prior (${label})`);
+  if (parsed.examName) lines.push(`Exam: ${parsed.examName}`);
   if (parsed.studyDate) lines.push(`Study Date: ${parsed.studyDate}`);
-  if (parsed.studyDescription) lines.push(`Study: ${parsed.studyDescription}`);
+  const summary = formatDicomSrPriorSummary(parsed);
+  if (summary) {
+    lines.push("Summary: " + summary.text);
+    lines.push("Summary data: " + serializePriorSummaryData(summary));
+  }
   if (parsed.documentTitle) lines.push(`Title: ${parsed.documentTitle}`);
 
   if (parsed.measurements.length > 0) {
     lines.push("", "Measurements:");
     for (const m of parsed.measurements) {
-      const qty = m.unit ? `${m.value} ${m.unit}` : m.value;
+      const disp = formatMeasurementDisplay(m.value, m.unit, m.name, m.unitCode);
+      const qty = disp.formatted || (m.unit ? `${m.value} ${m.unit}` : m.value);
       const meta: string[] = [];
-      if (m.findingSite && !m.name.toLowerCase().includes(m.findingSite.toLowerCase())) {
-        meta.push(m.findingSite);
+      const siteParts = [m.laterality, m.findingSite].filter(Boolean).join(" ");
+      if (siteParts && !m.name.toLowerCase().includes(siteParts.toLowerCase())) {
+        meta.push(siteParts);
       }
       if (m.trackingId) meta.push(`ID: ${m.trackingId}`);
       const suffix = meta.length > 0 ? ` (${meta.join(", ")})` : "";
@@ -1072,7 +1211,33 @@ export function formatDicomSrPriorText(parsed: Omit<ParsedDicomSr, "priorText">,
 /**
  * Parses a naturalised DICOM SR dataset object (e.g. from parseDicomBuffer or OHIF metadata).
  */
-export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
+function readDatasetModalities(input: Record<string, unknown>): string[] {
+  const raw = getField(input, "ModalitiesInStudy", "00080061");
+  const out: string[] = [];
+  if (Array.isArray(raw)) {
+    for (const v of raw) {
+      const s = firstString(v);
+      if (s) out.push(...s.split("\\").map((p) => p.trim()).filter(Boolean));
+    }
+  } else {
+    const s = firstString(raw);
+    if (s) out.push(...s.split("\\").map((p) => p.trim()).filter(Boolean));
+  }
+  return out;
+}
+
+function readDatasetRadiopharmaceutical(input: Record<string, unknown>): DicomCodedConcept | undefined {
+  const seq = asSequence(getField(input, "RadiopharmaceuticalInformationSequence", "00540016"));
+  for (const item of seq) {
+    const code = readCodeSequence(item, "RadiopharmaceuticalCodeSequence", "00540304");
+    if (code?.value) {
+      return { scheme: code.scheme, code: code.value, ...(code.meaning ? { meaning: code.meaning } : {}) };
+    }
+  }
+  return undefined;
+}
+
+export function parseDicomSrDataset(input: unknown, options?: ParseDicomSrOptions): ParsedDicomSr {
   if (!isRecord(input)) {
     throw new DicomSrError("not_dicom");
   }
@@ -1138,7 +1303,7 @@ export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
     findings.find((f) => f.producer)?.producer ??
     docProv.producer;
 
-  const base: Omit<ParsedDicomSr, "priorText"> = {
+  const base: Omit<ParsedDicomSr, "priorText" | "priorSummary"> = {
     template,
     ...(sopClassUid ? { sopClassUid } : {}),
     ...(sopInstanceUid ? { sopInstanceUid } : {}),
@@ -1156,28 +1321,54 @@ export function parseDicomSrDataset(input: unknown): ParsedDicomSr {
     sections,
   };
 
-  return {
+  const datasetModalities = readDatasetModalities(input);
+  const hostModalities = options?.priorStudyContext?.modalities ?? [];
+  const mergedModalities = [...datasetModalities, ...hostModalities];
+  const radiopharmaceuticalCode =
+    options?.priorStudyContext?.radiopharmaceuticalCode ?? readDatasetRadiopharmaceutical(input);
+  const radiopharmaceuticalName = options?.priorStudyContext?.radiopharmaceuticalName ?? undefined;
+  const rawExamMeta: PriorStudyExamMetadata = {
+    ...(mergedModalities.length > 0 ? { modalities: mergedModalities } : {}),
+    ...(radiopharmaceuticalCode ? { radiopharmaceuticalCode } : {}),
+    ...(radiopharmaceuticalName ? { radiopharmaceuticalName } : {}),
+    ...(studyDescription ? { studyDescription } : {}),
+  };
+  const examName = buildPriorExamName(rawExamMeta);
+  const examMetadata: PriorStudyExamMetadata | undefined =
+    examName || mergedModalities.length > 0 || radiopharmaceuticalCode || studyDescription
+      ? { ...rawExamMeta, ...(examName ? { examName } : {}) }
+      : undefined;
+  const enrichedBase = {
     ...base,
-    priorText: formatDicomSrPriorText(base),
+    ...(examName ? { examName } : {}),
+    ...(examMetadata ? { examMetadata } : {}),
+  };
+  const priorLesions = template === "TID1500" ? extractPriorLesionsFromDicomSr(enrichedBase) : [];
+  const priorSummary = formatDicomSrPriorSummary(enrichedBase) ?? undefined;
+  return {
+    ...enrichedBase,
+    ...(priorLesions.length > 0 ? { priorLesions } : {}),
+    priorText: formatDicomSrPriorText(enrichedBase),
+    ...(priorSummary ? { priorSummary } : {}),
   };
 }
 
 /**
  * Parses a raw .dcm binary buffer into a ParsedDicomSr.
  */
-export function parseDicomSrBuffer(input: ArrayBuffer | Uint8Array): ParsedDicomSr {
-  return parseDicomSrDataset(parseDicomBuffer(input));
+export function parseDicomSrBuffer(input: ArrayBuffer | Uint8Array, options?: ParseDicomSrOptions): ParsedDicomSr {
+  return parseDicomSrDataset(parseDicomBuffer(input), options);
 }
 
 /**
  * Parses a browser File (.dcm) into a ParsedDicomSr.
  */
-export async function parseDicomSrFile(file: File): Promise<ParsedDicomSr> {
+export async function parseDicomSrFile(file: File, options?: ParseDicomSrOptions): Promise<ParsedDicomSr> {
   if (file.size > DICOM_SR_MAX_BYTES) {
     throw new DicomSrError("too_large");
   }
   const buffer = await file.arrayBuffer();
-  return parseDicomSrBuffer(buffer);
+  return parseDicomSrBuffer(buffer, options);
 }
 
 /**
@@ -1247,9 +1438,11 @@ export function buildDicomSrReportItems(parsed: ParsedDicomSr): DicomSrCandidate
       unit: m.unit,
       ...(m.conceptCode ? { conceptCode: m.conceptCode } : {}),
       ...(locationParts.length > 0 ? { location: locationParts.join(" ") } : {}),
+      ...(m.unitCode ? { unitCode: m.unitCode } : {}),
       ...(m.findingSite ? { findingSite: m.findingSite } : {}),
       ...(m.findingSiteCode ? { findingSiteCode: m.findingSiteCode } : {}),
       ...(m.laterality ? { laterality: m.laterality } : {}),
+      ...(m.lateralityCode ? { lateralityCode: m.lateralityCode } : {}),
       ...(m.studyUid ? { studyUid: m.studyUid } : {}),
       ...(m.seriesUid ? { seriesUid: m.seriesUid } : {}),
       ...(m.sopUid ? { sopUid: m.sopUid } : {}),
@@ -1257,6 +1450,7 @@ export function buildDicomSrReportItems(parsed: ParsedDicomSr): DicomSrCandidate
       ...(m.trackingId ? { trackingId: m.trackingId } : {}),
       ...(m.trackingUid ? { trackingUid: m.trackingUid } : {}),
       ...(m.srGeometry ? { srGeometry: m.srGeometry } : {}),
+      ...(parsed.sopInstanceUid ? { srSopInstanceUid: parsed.sopInstanceUid } : {}),
     };
     const provenance = buildProvenance(m, parsed);
     const image = buildImageRef(m);

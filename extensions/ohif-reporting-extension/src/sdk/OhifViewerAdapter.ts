@@ -8,6 +8,7 @@
 import { captureActiveViewport } from '../reporting/assistant/captureViewport';
 import { subscribeToActiveViewportImage } from '../reporting/currentImage';
 import { readOhifLaunchContext } from './ohifLaunchContext';
+import type { MeasurementImagePosition, MeasurementImageReference } from '../reporting/measurementDisplay';
 import type {
   AdapterCapabilities,
   BoundingBox,
@@ -59,8 +60,12 @@ interface OhifDisplaySet {
   displaySetInstanceUID?: unknown;
   StudyInstanceUID?: unknown;
   SeriesInstanceUID?: unknown;
+  Modality?: unknown;
+  FrameOfReferenceUID?: unknown;
+  referencedDisplaySetInstanceUID?: unknown;
   instances?: OhifInstance[];
   instance?: OhifInstance;
+  load?(options?: { headers?: Record<string, string> }): Promise<void> | void;
 }
 
 interface OhifSegment {
@@ -149,6 +154,11 @@ interface OhifServices {
     getCornerstoneViewport?(viewportId: string): {
       getCurrentImageIdIndex?(): number;
       setImageIdIndex?(index: number): unknown;
+      setVolumes?(...args: unknown[]): unknown;
+      jumpToWorld?(world: [number, number, number]): unknown;
+      setViewReference?(ref: Record<string, unknown>): unknown;
+      getFrameOfReferenceUID?(): string | undefined;
+      getImageIds?(): string[];
       render?(): void;
       element?: HTMLElement | null;
       /** Cornerstone3D: world (patient) coordinates to canvas CSS pixels. */
@@ -258,7 +268,29 @@ function listen(service: PubSub | undefined, names: readonly string[], onChange:
 const MEASUREMENT_EVENTS = ['MEASUREMENT_ADDED', 'RAW_MEASUREMENT_ADDED', 'MEASUREMENT_UPDATED', 'MEASUREMENT_REMOVED', 'MEASUREMENTS_CLEARED'] as const;
 const STUDY_EVENTS = ['ACTIVE_VIEWPORT_ID_CHANGED', 'GRID_STATE_CHANGED', 'DISPLAY_SETS_ADDED', 'DISPLAY_SETS_CHANGED', 'DISPLAY_SETS_REMOVED'] as const;
 
+export interface SegOverlayOptions {
+  /** When true (default), preloads and overlays matching SEG segments on study viewports. */
+  readonly enabled: boolean;
+  /** Filter selecting which segments are shown (default: lesion/nodule/tumor/target segments only). */
+  readonly segmentFilter: (segment: OhifSegment) => boolean;
+}
+
+const LESION_SEGMENT_KEYWORDS = ['lesion', 'nodule', 'tumor', 'tumour', 'mass', 'target', 'metastasis'];
+
+/** Default segment filter: shows lesion/nodule/tumor/target segments and hides background organs. */
+export function isLesionSegment(segment: OhifSegment | null | undefined): boolean {
+  if (!segment) return false;
+  if (text(segment.trackingUniqueIdentifier) || text(segment.TrackingUniqueIdentifier) || text(segment.trackingId) || text(segment.TrackingID)) {
+    return true;
+  }
+  const label = (text(segment.label) ?? '').toLowerCase();
+  if (!label) return false;
+  return LESION_SEGMENT_KEYWORDS.some((kw) => label.includes(kw));
+}
+
 export interface OhifViewerAdapterOptions {
+  /** Optional initial SEG overlay options; also updatable at runtime via setSegOverlayOptions. */
+  segOverlay?: Partial<SegOverlayOptions>;
   /** The viewer's address, read on every call. Defaults to window.location.href. */
   readonly href?: () => string;
   /** The viewer's window, for hashchange. Defaults to window. */
@@ -466,42 +498,64 @@ export class OhifViewerAdapter implements ViewerAdapter {
    * Finds the open viewport that already displays the target displaySet or study (preferring CT),
    * falling back to the currently active viewport only when no open viewport shows that study.
    */
+  /**
+   * Selects a viewport for navigation:
+   * 1. Keep the currently active viewport if it already shows the target study or display set.
+   * 2. Otherwise pick a viewport of the target study, preferring a fused viewport (>1 display sets), then CT.
+   * Never switches away from an active fused viewport of the same study.
+   */
   private findTargetViewportId(displaySetUid?: string, studyInstanceUid?: string): string | undefined {
     const grid = this.services.viewportGridService;
     const viewports = grid?.getState?.()?.viewports;
+    const activeId = this.activeViewportId();
     if (viewports && viewports.size > 0) {
-      if (displaySetUid) {
-        for (const [vpId, vpState] of viewports.entries()) {
-          if (vpState?.displaySetInstanceUIDs?.includes(displaySetUid)) {
-            return vpId;
-          }
+      const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+      const byUid = new Map<string, OhifDisplaySet>();
+      for (const s of sets) {
+        const u = text(s.displaySetInstanceUID);
+        if (u) byUid.set(u, s);
+      }
+      const resolveDs = (u: string) => byUid.get(u) ?? this.services.displaySetService?.getDisplaySetByUID?.(u);
+      const viewportShowsStudy = (uids: readonly string[], studyUid: string) =>
+        uids.some((u) => text(resolveDs(u)?.StudyInstanceUID) === studyUid);
+
+      // 1. Keep active viewport if it shows the item's study or display set
+      if (activeId && viewports.has(activeId)) {
+        const activeUids = viewports.get(activeId)?.displaySetInstanceUIDs ?? [];
+        if (
+          (displaySetUid && activeUids.includes(displaySetUid)) ||
+          (studyInstanceUid && viewportShowsStudy(activeUids, studyInstanceUid))
+        ) {
+          return activeId;
         }
       }
-      if (studyInstanceUid) {
-        const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
-        const byUid = new Map<string, OhifDisplaySet>();
-        for (const s of sets) {
-          const u = text(s.displaySetInstanceUID);
-          if (u) byUid.set(u, s);
-        }
-        let firstStudyMatch: string | undefined;
-        for (const [vpId, vpState] of viewports.entries()) {
-          const uids = vpState?.displaySetInstanceUIDs ?? [];
-          for (const u of uids) {
-            const ds = byUid.get(u) ?? this.services.displaySetService?.getDisplaySetByUID?.(u);
-            if (!ds || text(ds.StudyInstanceUID) !== studyInstanceUid) continue;
-            if (!firstStudyMatch) firstStudyMatch = vpId;
-            if (text(ds.Modality)?.toUpperCase() === 'CT') {
-              return vpId;
-            }
-          }
-        }
-        if (firstStudyMatch) {
-          return firstStudyMatch;
+
+      // 2. Prefer a fused viewport (>1 displaySetInstanceUIDs) showing the target study or display set
+      let fusedMatch: string | undefined;
+      let ctMatch: string | undefined;
+      let directDsMatch: string | undefined;
+      let firstStudyMatch: string | undefined;
+
+      for (const [vpId, vpState] of viewports.entries()) {
+        const uids = vpState?.displaySetInstanceUIDs ?? [];
+        const hasDs = !!displaySetUid && uids.includes(displaySetUid);
+        const hasStudy = !!studyInstanceUid && viewportShowsStudy(uids, studyInstanceUid);
+        if (!hasDs && !hasStudy) continue;
+
+        if (uids.length > 1 && !fusedMatch) fusedMatch = vpId;
+        if (hasDs && !directDsMatch) directDsMatch = vpId;
+        if (!firstStudyMatch) firstStudyMatch = vpId;
+        if (!ctMatch && uids.some((u) => text(resolveDs(u)?.Modality)?.toUpperCase() === 'CT')) {
+          ctMatch = vpId;
         }
       }
+
+      if (fusedMatch) return fusedMatch;
+      if (directDsMatch) return directDsMatch;
+      if (ctMatch) return ctMatch;
+      if (firstStudyMatch) return firstStudyMatch;
     }
-    return this.activeViewportId();
+    return activeId;
   }
 
   private navigateToImage(image: Partial<ImageRef>): boolean | Promise<boolean> {
@@ -531,15 +585,58 @@ export class OhifViewerAdapter implements ViewerAdapter {
       if (!viewportId) {
         return false;
       }
-      if (viewportId !== this.activeViewportId()) {
-        grid?.setActiveViewportId?.(viewportId);
-      }
       const shown = grid?.getState?.()?.viewports?.get(viewportId)?.displaySetInstanceUIDs ?? [];
       const viewport = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(viewportId);
-      if (shown.includes(uid) && viewport?.setImageIdIndex) {
-        // Cornerstone3D can return a Promise; a rejection is ignored like any other failure here.
+      const targetInstance = instances[Math.max(0, at)] as Record<string, unknown> | undefined;
+      const ipp = targetInstance?.ImagePositionPatient;
+      const worldPoint: [number, number, number] | undefined =
+        Array.isArray(ipp) && ipp.length >= 3 && ipp.every((n) => typeof n === 'number' && Number.isFinite(n))
+          ? [ipp[0], ipp[1], ipp[2]]
+          : undefined;
+      const targetForUid = text(targetInstance?.FrameOfReferenceUID ?? set.FrameOfReferenceUID);
+      const viewportForUid = viewport?.getFrameOfReferenceUID?.();
+      const frameOfRefCompatible = !targetForUid || !viewportForUid || targetForUid === viewportForUid;
+
+      const isVolumeViewport = typeof viewport?.setVolumes === 'function';
+      // 1. Stack viewport in-place slice jump: keep stack viewports on setImageIdIndex and activate target
+      if (!isVolumeViewport && shown.includes(uid) && viewport?.setImageIdIndex) {
+        if (viewportId !== this.activeViewportId()) {
+          grid?.setActiveViewportId?.(viewportId);
+        }
         const settled = settle(viewport.setImageIdIndex(index));
         return settled ? settled.then(() => true) : true;
+      }
+      // 2. Prefer jumpToWorld on volume/fused viewports when frame of reference matches
+      if (viewport?.jumpToWorld && worldPoint && frameOfRefCompatible) {
+        if (viewportId !== this.activeViewportId()) {
+          grid?.setActiveViewportId?.(viewportId);
+        }
+        const settled = settle(viewport.jumpToWorld(worldPoint));
+        viewport.render?.();
+        return settled ? settled.then(() => true) : true;
+      }
+      // 3. Fallback to setViewReference for planar/volume viewports without replacing fused display sets
+      if (viewport?.setViewReference && frameOfRefCompatible) {
+        if (viewportId !== this.activeViewportId()) {
+          grid?.setActiveViewportId?.(viewportId);
+        }
+        const refImageId = text(targetInstance?.imageId);
+        const settled = settle(
+          viewport.setViewReference({
+            ...(targetForUid ? { FrameOfReferenceUID: targetForUid } : {}),
+            ...(refImageId ? { referencedImageId: refImageId } : {}),
+            sliceIndex: index,
+          }),
+        );
+        viewport.render?.();
+        return settled ? settled.then(() => true) : true;
+      }
+      // Never replace a fused viewport's display sets by default.
+      if (shown.length > 1) {
+        return false;
+      }
+      if (viewportId !== this.activeViewportId()) {
+        grid?.setActiveViewportId?.(viewportId);
       }
       const update: ViewportDisplaySetsUpdate = {
         viewportId,
@@ -660,6 +757,266 @@ export class OhifViewerAdapter implements ViewerAdapter {
   }
 
   /** Drops a handover meant for this SEG load when it ends without showing an overlay. */
+
+  private segOverlayOptions: SegOverlayOptions = {
+    enabled: true,
+    segmentFilter: isLesionSegment,
+  };
+  private readonly segOverlayListeners = new Set<(opts: SegOverlayOptions) => void>();
+  private readonly preloadedSegs = new Map<string, { segmentationId: string; studyUid: string; frameOfReferenceUid?: string }>();
+  private layoutReattachUnsub: Subscription = undefined;
+
+  getSegOverlayOptions(): SegOverlayOptions {
+    return { ...this.segOverlayOptions };
+  }
+
+  setSegOverlayOptions(next: Partial<SegOverlayOptions>): void {
+    this.segOverlayOptions = {
+      enabled: next.enabled ?? this.segOverlayOptions.enabled,
+      segmentFilter: next.segmentFilter ?? this.segOverlayOptions.segmentFilter,
+    };
+    for (const listener of this.segOverlayListeners) {
+      listener(this.getSegOverlayOptions());
+    }
+    if (!this.segOverlayOptions.enabled) {
+      this.detachPreloadedSegOverlays();
+    } else {
+      this.reapplyPreloadedSegOverlays();
+    }
+  }
+
+  onSegOverlayOptionsChanged(listener: (opts: SegOverlayOptions) => void): Unsubscribe {
+    this.segOverlayListeners.add(listener);
+    return () => {
+      this.segOverlayListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Resolves a measurement's typed image reference against the referenced display set's instances
+   * in spatial/InstanceNumber order, returning 1-based { index, total } for "Image N of M".
+   * Never treats ReferencedFrameNumber as a slice number for multi-instance series.
+   */
+  resolveImagePosition(ref: MeasurementImageReference | null | undefined): MeasurementImagePosition | null {
+    if (!ref || (!ref.seriesUid && !ref.sopUid)) return null;
+    const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+    const matchingSet =
+      sets.find((s) => (!ref.studyUid || text(s.StudyInstanceUID) === ref.studyUid) && ref.seriesUid && text(s.SeriesInstanceUID) === ref.seriesUid) ??
+      sets.find((s) => (!ref.studyUid || text(s.StudyInstanceUID) === ref.studyUid) && ref.sopUid && (s.instances ?? []).some((i) => text(i.SOPInstanceUID) === ref.sopUid));
+    if (!matchingSet) return null;
+    const instances = matchingSet.instances ?? [];
+    if (instances.length === 0) return null;
+    // Multi-frame single-instance series: frame is the 1-based position.
+    if (instances.length === 1 && typeof ref.frame === 'number' && ref.frame >= 1) {
+      const numFrames = Number((instances[0] as Record<string, unknown>)?.NumberOfFrames ?? 0);
+      if (Number.isFinite(numFrames) && numFrames >= ref.frame) {
+        return { index: Math.floor(ref.frame), total: Math.floor(numFrames) };
+      }
+    }
+    // Reconcile spatial/InstanceNumber order for multi-instance series.
+    const sorted = [...instances].sort((a, b) => {
+      const ai = Number(a.InstanceNumber);
+      const bi = Number(b.InstanceNumber);
+      if (Number.isFinite(ai) && Number.isFinite(bi) && ai !== bi) return ai - bi;
+      return 0;
+    });
+    const idx = ref.sopUid ? sorted.findIndex((i) => text(i.SOPInstanceUID) === ref.sopUid) : -1;
+    if (idx < 0) return null;
+    return { index: idx + 1, total: sorted.length };
+  }
+
+  /**
+   * Jumps to a current lesion in place and, when matched to a prior lesion, also moves the
+   * prior-study viewport to the prior lesion without replacing fused viewports.
+   */
+  async jumpToComparisonLesion(target: {
+    current: Partial<ImageRef>;
+    prior?: Partial<ImageRef> | null;
+    runWithoutSync?: <T>(fn: () => T) => T;
+  }): Promise<{ currentJumped: boolean; priorJumped: boolean }> {
+    const run = async () => {
+      const currentJumped = await Promise.resolve(this.navigateToImage(target.current));
+      let priorJumped = false;
+      if (target.prior && (target.prior.studyInstanceUid || target.prior.seriesInstanceUid || target.prior.sopInstanceUid)) {
+        // Strictly separate prior study navigation from current study frame of reference.
+        priorJumped = await Promise.resolve(this.navigateToImage(target.prior));
+      }
+      return { currentJumped, priorJumped };
+    };
+    if (target.runWithoutSync) {
+      return target.runWithoutSync(run);
+    }
+    return runWithSuppressedCrossStudySync(run);
+  }
+
+  /**
+   * Preloads a lesion SEG display set and overlays only matching lesion segments across
+   * every CT, PET, and fused viewport of the same study and frame of reference.
+   */
+  async preloadAndOverlaySeg(
+    segDisplaySet: OhifDisplaySet,
+    options?: { headers?: Record<string, string> },
+  ): Promise<{ segmentationId: string; attachedViewportIds: string[] } | null> {
+    if (!this.segOverlayOptions.enabled) return null;
+    const segService = this.services.segmentationService;
+    if (!segService) return null;
+
+    if (typeof segDisplaySet.load === 'function') {
+      await segDisplaySet.load(options?.headers ? { headers: options.headers } : undefined);
+    }
+
+    const segmentationId =
+      text(segDisplaySet.displaySetInstanceUID) ??
+      text(segDisplaySet.SeriesInstanceUID);
+    const studyUid = text(segDisplaySet.StudyInstanceUID);
+    if (!segmentationId || !studyUid) return null;
+    const frameOfReferenceUid = text(segDisplaySet.FrameOfReferenceUID);
+
+    this.preloadedSegs.set(segmentationId, {
+      segmentationId,
+      studyUid,
+      ...(frameOfReferenceUid ? { frameOfReferenceUid } : {}),
+    });
+
+    this.ensureLayoutReattachSubscription();
+    const attachedViewportIds = await this.attachSegToStudyViewports(segmentationId, studyUid, frameOfReferenceUid);
+    return { segmentationId, attachedViewportIds };
+  }
+
+  private ensureLayoutReattachSubscription(): void {
+    if (this.layoutReattachUnsub) return;
+    const grid = this.services.viewportGridService;
+    const layoutEvent = grid?.EVENTS?.LAYOUT_CHANGED ?? grid?.EVENTS?.GRID_STATE_CHANGED;
+    if (grid?.subscribe && layoutEvent) {
+      this.layoutReattachUnsub = grid.subscribe(layoutEvent, () => {
+        this.reapplyPreloadedSegOverlays();
+      });
+    }
+  }
+
+  private reapplyPreloadedSegOverlays(): void {
+    if (!this.segOverlayOptions.enabled) {
+      this.detachPreloadedSegOverlays();
+      return;
+    }
+    for (const entry of this.preloadedSegs.values()) {
+      void this.attachSegToStudyViewports(entry.segmentationId, entry.studyUid, entry.frameOfReferenceUid);
+    }
+  }
+
+  private detachPreloadedSegOverlays(): void {
+    const segService = this.services.segmentationService;
+    const grid = this.services.viewportGridService;
+    const viewports = grid?.getState?.()?.viewports;
+    if (!segService || !viewports) return;
+    for (const entry of this.preloadedSegs.values()) {
+      for (const [vpId] of viewports.entries()) {
+        try {
+          segService.removeRepresentationsFromViewport?.(vpId, { segmentationId: entry.segmentationId });
+        } catch {
+          // Ignored on teardown/detach.
+        }
+        const vp = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(vpId);
+        vp?.render?.();
+      }
+    }
+  }
+
+  /** Detaches one preloaded SEG overlay from every viewport and stops tracking it. */
+  removePreloadedSeg(segmentationId: string): void {
+    const entry = this.preloadedSegs.get(segmentationId);
+    if (!entry) return;
+    const segService = this.services.segmentationService;
+    const viewports = this.services.viewportGridService?.getState?.()?.viewports;
+    if (segService && viewports) {
+      for (const [vpId] of viewports.entries()) {
+        try {
+          segService.removeRepresentationsFromViewport?.(vpId, { segmentationId: entry.segmentationId });
+        } catch {
+          // Ignored on detach.
+        }
+        this.services.cornerstoneViewportService?.getCornerstoneViewport?.(vpId)?.render?.();
+      }
+    }
+    this.preloadedSegs.delete(segmentationId);
+  }
+
+  /** Detaches all preloaded SEG overlays, clears tracked SEGs, and unsubscribes layout re-attach. */
+  clearPreloadedSegs(): void {
+    this.detachPreloadedSegOverlays();
+    this.preloadedSegs.clear();
+    if (this.layoutReattachUnsub) {
+      if (typeof this.layoutReattachUnsub === 'function') {
+        this.layoutReattachUnsub();
+      } else {
+        this.layoutReattachUnsub.unsubscribe?.();
+      }
+      this.layoutReattachUnsub = undefined;
+    }
+  }
+
+  /** Cleans up all adapter subscriptions and preloaded overlays (report switch or mode exit). */
+  dispose(): void {
+    this.clearPreloadedSegs();
+    void this.clearOverlay();
+  }
+
+  private async attachSegToStudyViewports(
+    segmentationId: string,
+    studyUid: string,
+    frameOfReferenceUid?: string,
+  ): Promise<string[]> {
+    const segService = this.services.segmentationService;
+    const grid = this.services.viewportGridService;
+    const viewports = grid?.getState?.()?.viewports;
+    if (!segService || !viewports) return [];
+
+    const sets = this.services.displaySetService?.getActiveDisplaySets?.() ?? [];
+    const byUid = new Map<string, OhifDisplaySet>();
+    for (const s of sets) {
+      const u = text(s.displaySetInstanceUID);
+      if (u) byUid.set(u, s);
+    }
+
+    const segmentation = segService.getSegmentation?.(segmentationId) ??
+      (segService.getSegmentations?.() ?? []).find((s) => text(s.segmentationId) === segmentationId);
+
+    const attached: string[] = [];
+    for (const [vpId, vpState] of viewports.entries()) {
+      const uids = vpState?.displaySetInstanceUIDs ?? [];
+      const matchingStudy = uids.some((u) => {
+        const ds = byUid.get(u) ?? this.services.displaySetService?.getDisplaySetByUID?.(u);
+        if (!ds || text(ds.StudyInstanceUID) !== studyUid) return false;
+        const mod = text(ds.Modality)?.toUpperCase();
+        return !mod || mod === 'CT' || mod === 'PT' || mod === 'MR';
+      });
+      if (!matchingStudy) continue;
+
+      const vp = this.services.cornerstoneViewportService?.getCornerstoneViewport?.(vpId);
+      const vpFor = vp?.getFrameOfReferenceUID?.();
+      if (frameOfReferenceUid && vpFor && vpFor !== frameOfReferenceUid) continue;
+
+      const existing = segService.getSegmentationRepresentations?.(vpId) ?? [];
+      if (!existing.some((rep) => text(rep?.segmentationId) === segmentationId)) {
+        const adding = segService.addSegmentationRepresentation?.(vpId, { segmentationId });
+        if (isThenable(adding)) await adding;
+      }
+
+      // Show only lesion segments matching the configured filter
+      if (segmentation?.segments && segService.setSegmentVisibility) {
+        for (const [idxKey, seg] of Object.entries(segmentation.segments)) {
+          const segIdx = Number(seg?.segmentIndex ?? idxKey);
+          if (!Number.isFinite(segIdx) || segIdx < 1) continue;
+          const visible = this.segOverlayOptions.enabled && this.segOverlayOptions.segmentFilter(seg ?? {});
+          segService.setSegmentVisibility(vpId, segmentationId, segIdx, visible);
+        }
+      }
+      vp?.render?.();
+      attached.push(vpId);
+    }
+    return attached;
+  }
+
   private dropUnclaimedHandover(token: number): void {
     if (token === this.overlayToken && this.handedOverRepresentation?.token === token) {
       this.dropHandedOverRepresentation();
@@ -1470,4 +1827,23 @@ function attachDomSliceRangeOverlay(element: HTMLElement | null | undefined, ran
   return () => {
     node.remove();
   };
+}
+
+const CROSS_STUDY_SYNC_STATE_KEY = Symbol.for('hartren.reporting.crossStudySyncState');
+
+function runWithSuppressedCrossStudySync<T>(fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as Record<symbol, { depth: number } | undefined>;
+  if (!g[CROSS_STUDY_SYNC_STATE_KEY]) {
+    g[CROSS_STUDY_SYNC_STATE_KEY] = { depth: 0 };
+  }
+  const state = g[CROSS_STUDY_SYNC_STATE_KEY]!;
+  state.depth += 1;
+  try {
+    return Promise.resolve(fn()).finally(() => {
+      state.depth = Math.max(0, state.depth - 1);
+    });
+  } catch (err) {
+    state.depth = Math.max(0, state.depth - 1);
+    return Promise.reject(err);
+  }
 }

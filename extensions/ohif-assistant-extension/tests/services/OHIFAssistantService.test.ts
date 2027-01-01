@@ -350,6 +350,10 @@ describe('OHIFAssistantService sends the study context once per session', () => 
         modality: 'CT',
         studyDescription: 'CT CHEST WITH CONTRAST',
         seriesDescriptions: ['Axial 1mm', 'Coronal'],
+        series: [
+          { modality: 'CT', description: 'Axial 1mm' },
+          { modality: 'CT', description: 'Coronal' },
+        ],
         bodyPart: 'CHEST',
         contrast: 'Iohexol',
         indication: 'Cough',

@@ -147,6 +147,16 @@ Registered once on the Assistant client: `recordFinding`, `recordReportItem`, `g
 - **Same write path as the other commands:** `createItem` with `fromAssistant`. The server stores the picture and gives the item its address.
 - **Answers in one short sentence.** Never the picture, its image id or the item, and nothing is logged.
 
+## Bulk review of DICOM SR candidates
+
+`ReportingDataService` provides `acceptAllCandidatesBySource(sourceId)` and `rejectAllCandidatesBySource(sourceId)`.
+They act only on pending candidates belonging to that DICOM SR. If a write fails, the service restores every attempted
+candidate to pending and does not publish a bulk-review event.
+
+When at least one item changes successfully, the service publishes
+`ReportingDataService.EVENTS.CANDIDATES_BULK_REVIEWED` (`event::ReportingDataService:candidatesBulkReviewed`)
+with `{ sourceId, action, items, count }`, where `action` is `'accept'` or `'reject'`.
+
 ## Tests
 
 Everything test related lives in one place, the [`tests/`](tests) folder. Nothing under `src/` is a test, a mock or a fixture, so the production code can be reviewed without them.

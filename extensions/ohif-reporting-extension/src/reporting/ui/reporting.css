@@ -2259,3 +2259,114 @@ button.rpt-notice-text { display: flex; flex: 1 1 auto; align-items: center; gap
 @media screen {
   .rpt-column .rr-doc .form-section { margin-bottom: var(--rpt-section-gap, 18px); }
 }
+
+/* Prior lesion comparison themed controls */
+.rpt-panel .lesion-prior-select,
+.lesion-comparison .lesion-prior-select {
+  box-sizing: border-box;
+  max-width: 220px;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+  background: var(--rpt-bg, #10161e);
+  color: var(--rpt-text, #f4efe6);
+  border: 1px solid var(--rpt-border-strong, rgba(236, 232, 224, 0.22));
+  border-radius: 6px;
+  color-scheme: dark;
+  cursor: pointer;
+}
+.rpt-panel .lesion-prior-select:hover:not(:disabled),
+.lesion-comparison .lesion-prior-select:hover:not(:disabled) {
+  border-color: var(--rpt-accent, #c4a574);
+}
+.rpt-panel .lesion-prior-select:focus-visible,
+.lesion-comparison .lesion-prior-select:focus-visible {
+  outline: 2px solid var(--rpt-accent, #c4a574);
+  outline-offset: 1px;
+}
+.rpt-panel .lesion-prior-select:disabled,
+.lesion-comparison .lesion-prior-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.rpt-panel .lesion-prior-select option,
+.lesion-comparison .lesion-prior-select option {
+  background: var(--rpt-surface, #1c2430);
+  color: var(--rpt-text, #f4efe6);
+}
+.lesion-comparison .lesion-actions-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.lesion-comparison .lesion-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lesion-comparison .lesion-preview-tag {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: rgba(196, 165, 116, 0.18);
+  color: var(--rpt-accent, #c4a574);
+  margin-right: 4px;
+}
+.lesion-comparison .lesion-tracking-hint {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  border: 1px solid rgba(236, 232, 224, 0.2);
+  color: var(--rpt-muted, #9aa3b0);
+  cursor: help;
+}
+.lesion-comparison .lesion-image-position,
+.rpt-panel .rpt-image-position {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--rpt-muted, #9aa3b0);
+}
+.lesion-comparison .lesion-reason-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.lesion-comparison .lesion-reason-button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 232, 224, 0.22);
+  background: var(--rpt-surface, #1c2430);
+  color: var(--rpt-muted, #9aa3b0);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.lesion-comparison .lesion-reason-button:hover,
+.lesion-comparison .lesion-reason-button:focus-visible {
+  border-color: var(--rpt-accent, #c4a574);
+  color: var(--rpt-text, #f4efe6);
+}
+.lesion-comparison .lesion-reason-tooltip {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 190px;
+  max-width: 260px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--rpt-bg, #10161e);
+  color: var(--rpt-text, #f4efe6);
+  border: 1px solid rgba(236, 232, 224, 0.22);
+  font-size: 11px;
+  line-height: 1.35;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}

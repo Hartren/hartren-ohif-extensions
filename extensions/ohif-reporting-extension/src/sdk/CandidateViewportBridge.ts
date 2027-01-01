@@ -13,8 +13,40 @@ export interface CandidateViewportTarget {
   readonly geometry?: ExternalAiGeometry | null;
 }
 
+export interface CandidateImageReference {
+  readonly studyUid?: string;
+  readonly seriesUid?: string;
+  readonly sopUid?: string;
+  readonly frame?: number;
+}
+
+export interface CandidateImagePosition {
+  readonly index: number;
+  readonly total: number;
+}
+
+export interface ComparisonLesionJumpTarget {
+  readonly current: Partial<ImageRef>;
+  readonly currentGeometry?: ExternalAiGeometry | null;
+  readonly prior?: Partial<ImageRef> | null;
+  readonly runWithoutSync?: <T>(fn: () => T) => T;
+}
+
 export type CandidateViewportAdapter = Pick<ViewerAdapter, 'showImage' | 'showOverlay' | 'clearOverlay' | 'invokeRefinement'> & {
   readonly capabilities?: Partial<Pick<ViewerAdapter['capabilities'], 'showImage' | 'showOverlay' | 'refinement'>>;
+  resolveImagePosition?(ref: CandidateImageReference | null | undefined): CandidateImagePosition | null;
+  jumpToComparisonLesion?(target: {
+    current: Partial<ImageRef>;
+    prior?: Partial<ImageRef> | null;
+    runWithoutSync?: <T>(fn: () => T) => T;
+  }): Promise<{ currentJumped: boolean; priorJumped: boolean }>;
+  preloadAndOverlaySeg?(
+    segDisplaySet: Record<string, unknown>,
+    options?: { headers?: Record<string, string> },
+  ): Promise<{ segmentationId: string; attachedViewportIds: string[] } | null>;
+  clearPreloadedSegs?(): void;
+  removePreloadedSeg?(segmentationId: string): void;
+  dispose?(): void;
 };
 
 export class CandidateViewportBridge {
@@ -67,9 +99,93 @@ export class CandidateViewportBridge {
     }
   }
 
+  /** Resolves a measurement's image reference to a 1-based { index, total } position for "Image N of M". */
+  resolveImagePosition(ref: CandidateImageReference | null | undefined): CandidateImagePosition | null {
+    if (typeof this.adapter.resolveImagePosition !== 'function') {
+      return null;
+    }
+    try {
+      return this.adapter.resolveImagePosition(ref) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Jumps to a current lesion in place and, when matched to a prior lesion, also moves the
+   * prior-study viewport without replacing fused viewports or fighting cross-study scroll sync.
+   */
+  async jumpToComparisonLesion(target: ComparisonLesionJumpTarget): Promise<{ currentJumped: boolean; priorJumped: boolean }> {
+    if (typeof this.adapter.jumpToComparisonLesion === 'function') {
+      let result = { currentJumped: false, priorJumped: false };
+      try {
+        result = await this.adapter.jumpToComparisonLesion({
+          current: target.current,
+          prior: target.prior,
+          runWithoutSync: target.runWithoutSync,
+        });
+      } catch {
+        // Navigation failure never crashes the UI.
+      }
+      if (target.currentGeometry && this.canShowOverlay()) {
+        try {
+          await this.adapter.showOverlay?.(target.currentGeometry);
+        } catch {
+          // Overlay failure is swallowed.
+        }
+      }
+      return result;
+    }
+    await this.onJump({ image: target.current, geometry: target.currentGeometry });
+    return { currentJumped: Boolean(target.current), priorJumped: false };
+  }
+
+  /** Preloads a lesion SEG display set across matching study viewports when supported. */
+  async preloadAndOverlaySeg(
+    segDisplaySet: Record<string, unknown>,
+    options?: { headers?: Record<string, string> },
+  ): Promise<{ segmentationId: string; attachedViewportIds: string[] } | null> {
+    if (typeof this.adapter.preloadAndOverlaySeg !== 'function') {
+      return null;
+    }
+    try {
+      return await this.adapter.preloadAndOverlaySeg(segDisplaySet, options);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Detaches one preloaded SEG overlay that is no longer referenced by the open report. */
+  removePreloadedSeg(segmentationId: string): void {
+    try {
+      this.adapter.removePreloadedSeg?.(segmentationId);
+    } catch {
+      // Ignored.
+    }
+  }
+
+  /** Clears preloaded SEG overlays and layout re-attach subscriptions when supported. */
+  clearPreloadedSegs(): void {
+    try {
+      this.adapter.clearPreloadedSegs?.();
+    } catch {
+      // Ignored.
+    }
+  }
+
   /** Clears any active candidate overlay in the viewer. */
   clear(): void {
     this.onOverlay(null);
+  }
+
+  /** Cleans up overlays, preloaded SEGs, and adapter subscriptions on teardown. */
+  dispose(): void {
+    this.clear();
+    try {
+      this.adapter.dispose?.();
+    } catch {
+      // Ignored.
+    }
   }
 
   /**

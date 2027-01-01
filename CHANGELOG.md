@@ -4,6 +4,31 @@ All notable changes to the Hartren Assistant and Reporting extensions for OHIF a
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The two extensions and the mode share one version number.
 
+## [0.4.2-dev.5] - 2026-12-31
+
+Dev prerelease.
+
+### Added
+- **DICOM SR lesion grouping:** Measurement candidates from DICOM SR are grouped by lesion using the typed tracking identifier, with headings from the tracking ID, finding site, laterality and location. Untracked items stay ungrouped.
+- **Per-SR bulk review:** Accept all and Reject all controls act on the pending candidates of one DICOM SR. `ReportingDataService` publishes `CANDIDATES_BULK_REVIEWED` when at least one item changes, and restores candidates to pending if a write fails.
+- **DICOM SR prior summary:** TID 1500 SR priors carry a deterministic summary line, shown as the prior report label. Narrative priors are unchanged.
+- **Shared measurement rounding and readable units:** Display rounding comes from `@hartren/reporting-ui` (whole mm, 1-decimal SUV, rounded volume with `mm³`). Stored values keep full precision. DICOM SR candidates show "From DICOM SR", with model provenance in the tooltip.
+- **Prior lesion comparison:** The Reporting panel shows one row per current lesion with top-suggestion previews and Confirm, Different prior lesion and New lesion actions. Prior lesions are saved with the prior exam name and metadata on DICOM SR import, and existing text-only priors are enriched without duplicates. Prior exam names come from the prior study's image modalities and radiopharmaceuticals.
+- **Readable lesion labels:** Lesions are labelled by timepoint and site (for example `Lesion 1 · Left upper lobe`), with raw tracking IDs only in accessible tooltips.
+- **Locked SR axis overlays:** Measurement axes from DICOM SR are drawn as locked length annotations per frame of reference. Hosts can set the overlay options at init and update them at runtime.
+- **Image position:** Measurement and comparison rows show "Image N of M".
+- **Lesion SEG overlays:** Lesion-only SEG segments are preloaded and overlaid on the study's viewports and reattached when the layout changes. Hosts can set the overlay options at init and update them at runtime.
+- **Fused PET/CT hanging protocol:** The reporting mode registers a fused PET/CT axial volume hanging protocol.
+
+### Changed
+- The report header study line shows the report's own bound study, falling back to the active viewport study only when the report is unbound, and wraps instead of truncating.
+- The Assistant study context sends modalities and series descriptions from image series only, excluding SR, KO, SEG, PR, REG, RTSTRUCT, DOC, OT and synthesized key-object display sets.
+- Jumping to a measurement or comparison row moves the camera and slice in place, keeps the active or fused viewport, syncs prior viewports on comparison clicks, and does not trigger cross-study slice sync.
+- Both extensions and the CI test install now use `@hartren/reporting-ui` 0.5.1-dev.6.
+
+### Fixed
+- The prior-lesion selector uses scoped dark-theme styling.
+
 ## [0.4.2-dev.4] - 2026-12-31
 
 Dev prerelease.

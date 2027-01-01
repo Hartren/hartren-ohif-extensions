@@ -280,7 +280,8 @@ describe('DICOM SR import (TID 1500 & TID 2000)', () => {
     expect(priorReportKind(fakeFile)).toBe('dcm');
     const res = await readPriorReportText(fakeFile, async () => ({ text: '' }));
     expect(res.text).toContain('DICOM SR Prior (TID 1500 Measurement Report)');
-    expect(res.text).toContain('9.5 mm');
+    expect(res.text).toContain('10 mm');
+    expect(res.text).toContain('"value":"9.5"');
   });
 
   it('rejects non-SR datasets with a safe DicomSrError', () => {

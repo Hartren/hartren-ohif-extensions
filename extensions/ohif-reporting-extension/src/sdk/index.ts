@@ -1,4 +1,5 @@
-export { OhifViewerAdapter, type OhifServicesManager, type OhifViewerAdapterOptions } from './OhifViewerAdapter';
+export { OhifViewerAdapter, isLesionSegment, type OhifServicesManager, type OhifViewerAdapterOptions, type SegOverlayOptions } from './OhifViewerAdapter';
+export { SrAxisAnnotationManager, createOhifSrAxisAnnotationManager, buildSrAxisAnnotationUid, extractAxisSegmentsFromSrGeometry, type CornerstoneAnnotationApi, type ResolvedImageContext, type SrAxisEventMap, type SrAxisEventName, type SrAxisItemInput, type SrAxisOverlayOptions, type SrAxisSyncResult } from './srAxisAnnotations';
 export {
   CandidateViewportBridge,
   type CandidateViewportAdapter,

@@ -5,6 +5,7 @@ import { assistantToolbarButton } from './assistantButton';
 import legacyInitToolGroups from './initToolGroups';
 import { getLayoutPanelsConfig, watchCompactScreen, watchPhoneToolbar } from './utils';
 import { watchCrossStudySliceSync } from './crossStudySliceSync';
+import { FUSED_PET_CT_PROTOCOL_ID, fusedPetCtHangingProtocol } from './fusedPetCtHangingProtocol';
 import {
   cornerstone,
   basicLayout,
@@ -70,7 +71,7 @@ const modeInstance = {
   displayName: i18n.t('Modes:Reporting Viewer'),
   routes: [hartrenRoute],
   extensions: extensionDependencies,
-  hangingProtocol: ['@ohif/hpCompare', 'default'],
+  hangingProtocol: ['@ohif/hpCompare', FUSED_PET_CT_PROTOCOL_ID, 'default'],
   toolbarButtons: [
     ...basicModeInstance.toolbarButtons,
     assistantToolbarButton,
@@ -99,6 +100,7 @@ const modeInstance = {
     // Before anything renders: the layout and Reporting read `html.rpt-compact`.
     stopWatchingScreen?.();
     stopWatchingScreen = watchCompactScreen();
+    args?.servicesManager?.services?.hangingProtocolService?.addProtocol?.(FUSED_PET_CT_PROTOCOL_ID, fusedPetCtHangingProtocol);
     basicModeInstance.onModeEnter.call(this, args);
     // A phone gets a shorter toolbar. It follows rotation and resizes, from the toolbar just registered.
     stopWatchingToolbar?.();

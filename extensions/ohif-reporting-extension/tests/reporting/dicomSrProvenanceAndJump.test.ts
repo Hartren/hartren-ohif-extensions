@@ -5,7 +5,7 @@ import {
   parseDicomSrDataset,
   resolveDicomSrReferences,
 } from '../../src/reporting/dicomSr';
-import { candidateProvenanceLabel, candidateViewportTarget } from '../../src/reporting/externalAi';
+import { candidateProvenanceLabel, candidateProvenanceTooltip, candidateViewportTarget } from '../../src/reporting/externalAi';
 
 function codeItem(value: string, scheme: string, meaning: string) {
   return [{ CodeValue: value, CodingSchemeDesignator: scheme, CodeMeaning: meaning }];
@@ -160,7 +160,8 @@ describe('DICOM SR TID 1500 provenance and click-to-slice reference resolution',
       provenance: items[0].provenance,
       review: items[0].review,
     });
-    expect(badge).toBe('From DICOM SR · nnUNet-Lung 2.4.1');
+    expect(badge).toBe('From DICOM SR');
+    expect(candidateProvenanceTooltip({ itemID: 'i1', itemType: items[0].itemType, itemText: items[0].itemText, source: items[0].source, provenance: items[0].provenance, review: items[0].review })).toBe('From DICOM SR · nnUNet-Lung 2.4.1');
   });
 
   it('falls back to ContributingEquipmentSequence and then ManufacturerModelName/SoftwareVersions', () => {

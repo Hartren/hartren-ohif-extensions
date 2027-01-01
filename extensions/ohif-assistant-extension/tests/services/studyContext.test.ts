@@ -23,7 +23,7 @@ describe('studyContextFieldsOf', () => {
       patientSex: 'F',
       patientBirthDate: '19700101',
       studyDate: '20261201',
-      modality: 'CT\\SR',
+      modality: 'CT',
       studyDescription: 'X'.repeat(120),
       indication: 'Chest pain',
       seriesDescriptions: ['A', 'B', 'C', 'D', 'E', 'F'],

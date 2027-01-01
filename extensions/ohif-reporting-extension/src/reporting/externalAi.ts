@@ -30,25 +30,38 @@ export function candidateReviewState(item: ReportItem | null | undefined): Candi
   return VALID_REVIEW_STATES.has(state) ? (state as CandidateReviewState) : 'pending';
 }
 
-/** Human-readable provenance + status badge label for an external-AI or DICOM SR candidate. */
-export function candidateProvenanceLabel(item: ReportItem): string {
+function candidateModelLabel(item: ReportItem): string {
   const rawProv = (item.provenance ?? (item as Record<string, unknown>).Provenance) as
     | { modelName?: unknown; ModelName?: unknown; modelVersion?: unknown; ModelVersion?: unknown }
     | undefined;
   const modelName = String(rawProv?.modelName ?? rawProv?.ModelName ?? '').trim();
   const modelVersion = String(rawProv?.modelVersion ?? rawProv?.ModelVersion ?? '').trim();
-  const modelLabel = modelName ? (modelVersion ? `${modelName} ${modelVersion}` : modelName) : '';
-  const base = isDicomSrItem(item)
-    ? modelLabel
-      ? `${DICOM_SR_BADGE_LABEL} · ${modelLabel}`
-      : DICOM_SR_BADGE_LABEL
-    : modelLabel || 'External AI';
+  return modelName ? (modelVersion ? `${modelName} ${modelVersion}` : modelName) : '';
+}
+
+/**
+ * Concise provenance + status badge label for an external-AI or DICOM SR candidate.
+ * DICOM SR candidates display the friendly "From DICOM SR" label; model/algorithm details
+ * are returned by `candidateProvenanceTooltip`.
+ */
+export function candidateProvenanceLabel(item: ReportItem): string {
+  const modelLabel = candidateModelLabel(item);
+  const base = isDicomSrItem(item) ? DICOM_SR_BADGE_LABEL : modelLabel || 'External AI';
 
   const state = candidateReviewState(item);
   if (state === 'accepted') return `${base} · Accepted`;
   if (state === 'edited') return `${base} · Edited`;
   if (state === 'rejected') return `${base} · Rejected`;
   return base;
+}
+
+/** Full provenance tooltip carrying model or algorithm name and version when present. */
+export function candidateProvenanceTooltip(item: ReportItem): string {
+  const modelLabel = candidateModelLabel(item);
+  if (isDicomSrItem(item)) {
+    return modelLabel ? `${DICOM_SR_BADGE_LABEL} · ${modelLabel}` : DICOM_SR_BADGE_LABEL;
+  }
+  return modelLabel ? `External AI · ${modelLabel}` : 'External AI';
 }
 
 /** Optional pre-drafted narrative text carried by a candidate item. */
